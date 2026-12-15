@@ -1,0 +1,43 @@
+name: Haunte Hall - sync game folder
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_url:
+        description: Public URL of the haunte-hall-nightfall zip bundle
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download the bundle
+        run: curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/haunte.zip" "${{ inputs.bundle_url }}"
+      - name: Unpack into haunte-hall-nightfall only
+        run: |
+          set -euo pipefail
+          top=$(unzip -Z1 "$RUNNER_TEMP/haunte.zip" | cut -d/ -f1 | sort -u)
+          echo "bundle top folder: $top"
+          test "$top" = "haunte-hall-nightfall"
+          rm -rf haunte-hall-nightfall
+          unzip -q "$RUNNER_TEMP/haunte.zip" -d .
+          echo "files: $(find haunte-hall-nightfall -type f | wc -l)"
+      - name: Commit the game folder
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add haunte-hall-nightfall
+          if git diff --cached --quiet; then
+            echo "No changes in haunte-hall-nightfall/"
+          else
+            git commit -m "Add Haunte Hall Nightfall 1.2.0 as a separate game folder"
+            git push
+          fi
