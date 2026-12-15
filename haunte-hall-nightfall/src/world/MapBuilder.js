@@ -1,0 +1,1170 @@
+/**
+ * MapBuilder.js — procedural dormitory layouts built on a tile grid.
+ * One layout generator, three configurations, plus a cafeteria, security
+ * office, electrical room, bedrooms and corridors. Walls are instanced;
+ * bedrooms carry doors, build slots and interactive structures.
+ */
+import * as THREE from 'three';
+import { TILE, buildProp, mat, floorTexture, PLANE, BOX, CYL, SPH, TORUS, mesh } from '../core/Assets.js';
+import { ModelLibrary } from '../core/ModelLibrary.js';
+import { MaterialLibrary } from '../core/MaterialLibrary.js';
+import { findPath, lineOfSight, solidTile } from './Nav.js';
+import { makeRng, seedFromString, clamp, pick, damp, lerp } from '../core/utils.js';
+import { ROOM_TRAITS, ROOM_SIZES } from '../data/content.js';
+import { scheduleInteriorDressing, updateInteriorDressing } from './Dressing.js';
+
+export const DOOR_BASE_HP = 240;
+
+// Slot positions as fractions of room width and depth.
+const SLOT_X = {
+  4: [0.14, 0.38, 0.62, 0.86],
+  5: [0.11, 0.305, 0.5, 0.695, 0.89],
+  6: [0.09, 0.254, 0.418, 0.582, 0.746, 0.91],
+  7: [0.075, 0.217, 0.358, 0.5, 0.642, 0.783, 0.925]
+};
+const SLOT_Z = {
+  2: [0.3, 0.7],
+  3: [0.21, 0.5, 0.79],
+  4: [0.16, 0.387, 0.613, 0.84]
+};
+
+// Every door level changes the door model and its colors. Levels past the
+// fifth cycle the five styles with a new hue and add rank studs.
+const DOOR_TIERS = [
+  { frame: '#2e2118', panel: '#8a5a32', wood: '#6e4726', metal: '#6a6f75', trim: '#3a2a1c', glow: null, lamp: '#ffb35c' },
+  { frame: '#2a221c', panel: '#6b4526', wood: '#583a20', metal: '#8a929a', trim: '#2f2b27', glow: null, lamp: '#ffa040' },
+  { frame: '#2c333a', panel: '#7f8b94', wood: '#4a5058', metal: '#a9b3bb', trim: '#39424a', glow: null, lamp: '#ffe6b0' },
+  { frame: '#1c2a38', panel: '#37536e', wood: '#2e4458', metal: '#8faac0', trim: '#22303f', glow: '#6fe0ff', lamp: '#6fe0ff' },
+  { frame: '#1b2030', panel: '#2c3348', wood: '#232838', metal: '#6c7896', trim: '#161a26', glow: '#ff5d4a', lamp: '#ff5d4a' }
+];
+const DOOR_RANK_COLOR = '#f0cf7a';
+
+// Imported door model per upgrade tier: model key, leaf node name (null = the
+// whole model) and an optional turn for leaves modelled sideways.
+const DOOR_MODEL = [
+  { key: 'door:0', node: 'door' },
+  { key: 'door:1', node: 'cell-door' },
+  { key: 'door:2', node: 'door' },
+  { key: 'door:3', node: 'bulkhead', rotY: Math.PI / 2 },
+  { key: 'door:4', node: null }
+];
+
+// Library doors give each upgrade cycle past the fifth a new look. They load
+// on demand, so the code-built or core door shows until the real file arrives.
+const LIB_DOOR_MODEL = [
+  { key: 'lib:carved_door', node: 'carved-entrance-door' },
+  { key: 'lib:armory_door', node: 'armoury-door' },
+  { key: 'lib:hotel_corridor_door', node: 'door' },
+  { key: 'lib:portal_door', node: 'door-leaf-west' },
+  { key: 'lib:cell_door_barred', node: 'cell-door' },
+  { key: 'lib:large_castle_door', node: 'large_castle_door_left' },
+  { key: 'lib:rollershutter_door', node: null },
+  { key: 'lib:door_sheet_leaf', node: 'door-leaf' },
+  { key: 'lib:door_barred_leaf', node: 'door-leaf' }
+];
+
+function libDoorFor(style) {
+  if (style.cycle < 1) return null;
+  const n = LIB_DOOR_MODEL.length;
+  return LIB_DOOR_MODEL[((style.cycle - 1) * 5 + style.idx) % n];
+}
+
+function shiftHex(hex, hue = 0, light = 0, sat = 0) {
+  const c = new THREE.Color(hex);
+  c.offsetHSL(hue, sat, light);
+  return `#${c.getHexString()}`;
+}
+
+export function doorStyle(level) {
+  const lvl = Math.max(1, Math.floor(level) || 1);
+  const idx = (lvl - 1) % DOOR_TIERS.length;
+  const cycle = Math.floor((lvl - 1) / DOOR_TIERS.length);
+  const t = DOOR_TIERS[idx];
+  const hue = (cycle * 0.13) % 1;
+  const light = (cycle % 2) * 0.025;
+  return {
+    level: lvl, idx, cycle, tier: t,
+    frame: shiftHex(t.frame, hue, light, 0.04),
+    panel: shiftHex(t.panel, hue, light),
+    panelDark: shiftHex(t.panel, hue, -0.07 + light),
+    panelLight: shiftHex(t.panel, hue, 0.08 + light),
+    wood: shiftHex(t.wood, hue, light),
+    metal: shiftHex(t.metal, hue, light),
+    trim: shiftHex(t.trim, hue, light),
+    glow: t.glow ? shiftHex(t.glow, hue, 0, 0.05) : '#ffd27a',
+    lamp: t.lamp ? shiftHex(t.lamp, hue, 0, 0.03) : '#ffb35c'
+  };
+}
+
+function addLeaf(leaf, geometry, material, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const m = mesh(geometry, material, x, y, z);
+  m.rotation.set(rx, ry, rz);
+  leaf.add(m);
+  return m;
+}
+
+/** Build the door leaf model for a door style from doorStyle(level). Returns
+ *  true when an imported door model was used. cfgOverride picks a library door. */
+export function buildDoorLeaf(leaf, style, cfgOverride = null) {
+  while (leaf.children.length) leaf.remove(leaf.children[0]);
+  const panel = mat(style.panel);
+  const panelDark = mat(style.panelDark);
+  const panelLight = mat(style.panelLight);
+  const trim = mat(style.trim);
+  const wood = mat(style.wood);
+  const metal = mat(style.metal);
+  const glow = mat(style.glow, { emissive: style.glow, emissiveIntensity: 2.2 });
+  const dark = mat('#10131a');
+  const CX = 0.91;
+  const hinge = (y) => addLeaf(leaf, BOX(0.16, 0.09, 0.035), metal, 0.07, y, 0.085);
+
+  // Real door leaf per tier, fitted into the opening; glow strips, hinges and
+  // rank studs are added on top. Falls back to the code-built leaf below.
+  const cfg = cfgOverride || DOOR_MODEL[style.idx % DOOR_MODEL.length];
+  if (cfg && buildImportedDoor(leaf, style, cfg, CX)) {
+    addImportedDoorDetails(leaf, style, { metal, trim, glow, dark, CX, hinge, panel, panelDark, panelLight, wood });
+    return true;
+  }
+
+  if (style.idx === 0) {
+    // Wooden Door: four rough planks with battens and an iron ring.
+    [-0.68, -0.23, 0.23, 0.68].forEach((dx, i) => {
+      addLeaf(leaf, BOX(0.43, 2.12, 0.12), i % 2 ? panelDark : panel, CX + dx, 1.14, 0);
+    });
+    addLeaf(leaf, BOX(1.76, 0.16, 0.05), wood, CX, 0.46, 0.086);
+    addLeaf(leaf, BOX(1.76, 0.16, 0.05), wood, CX, 1.82, 0.086);
+    addLeaf(leaf, BOX(0.12, 1.95, 0.05), trim, CX, 1.14, 0.086, 0, 0, 0.72);
+    addLeaf(leaf, BOX(0.08, 0.16, 0.035), trim, CX + 0.66, 1.08, 0.095);
+    addLeaf(leaf, TORUS(0.07, 0.02, 8), metal, CX + 0.66, 1.02, 0.12);
+    hinge(0.4); hinge(1.88);
+  } else if (style.idx === 1) {
+    // Reinforced Wood: dark planks under iron bands and rivets.
+    [-0.68, -0.23, 0.23, 0.68].forEach((dx, i) => {
+      addLeaf(leaf, BOX(0.43, 2.12, 0.12), i % 2 ? panel : panelDark, CX + dx, 1.14, 0);
+    });
+    [-0.64, 0, 0.64].forEach((y) => {
+      addLeaf(leaf, BOX(1.84, 0.14, 0.165), metal, CX, 1.14 + y, 0);
+      for (const dx of [-0.66, 0.66]) addLeaf(leaf, SPH(0.032, 4, 3), trim, CX + dx, 1.14 + y, 0.09);
+    });
+    addLeaf(leaf, BOX(0.1, 1.8, 0.045), wood, CX, 1.14, 0.086, 0, 0, -0.65);
+    addLeaf(leaf, CYL(0.07, 0.07, 0.045, 8), trim, CX, 1.76, 0.085, Math.PI / 2);
+    addLeaf(leaf, SPH(0.045, 5, 4), metal, CX, 1.76, 0.1);
+    addLeaf(leaf, BOX(0.09, 0.3, 0.04), trim, CX + 0.64, 1.0, 0.09);
+    addLeaf(leaf, TORUS(0.075, 0.022, 8), metal, CX + 0.64, 0.98, 0.13);
+    hinge(0.36); hinge(1.9);
+  } else if (style.idx === 2) {
+    // Steel Door: riveted plate, barred window and lever handle.
+    addLeaf(leaf, BOX(1.82, 2.16, 0.13), panel, CX, 1.14, 0);
+    addLeaf(leaf, BOX(1.5, 0.07, 0.035), trim, CX, 0.28, 0.075);
+    addLeaf(leaf, BOX(1.5, 0.07, 0.035), trim, CX, 2.0, 0.075);
+    addLeaf(leaf, BOX(0.07, 1.66, 0.035), trim, CX - 0.72, 1.14, 0.075);
+    addLeaf(leaf, BOX(0.07, 1.66, 0.035), trim, CX + 0.72, 1.14, 0.075);
+    for (const [dx, y] of [[-0.62, 0.42], [0.62, 0.42], [-0.62, 1.14], [0.62, 1.14], [-0.62, 1.86], [0.62, 1.86]]) {
+      addLeaf(leaf, SPH(0.032, 4, 3), metal, CX + dx, y, 0.08);
+    }
+    addLeaf(leaf, BOX(0.56, 0.36, 0.05), trim, CX, 1.7, 0.08);
+    addLeaf(leaf, BOX(0.44, 0.26, 0.03), dark, CX, 1.7, 0.095);
+    for (const dx of [-0.13, 0, 0.13]) addLeaf(leaf, BOX(0.03, 0.28, 0.035), metal, CX + dx, 1.7, 0.1);
+    addLeaf(leaf, BOX(1.7, 0.28, 0.045), metal, CX, 0.18, 0.08);
+    addLeaf(leaf, BOX(0.1, 0.3, 0.04), trim, CX + 0.66, 1.08, 0.085);
+    addLeaf(leaf, BOX(0.24, 0.055, 0.06), metal, CX + 0.56, 1.16, 0.14);
+    addLeaf(leaf, SPH(0.045, 5, 4), trim, CX + 0.5, 1.16, 0.15);
+    hinge(0.34); hinge(1.92);
+  } else if (style.idx === 3) {
+    // Electrified Steel: glowing coils, voltage marks and hazard stripes.
+    addLeaf(leaf, BOX(1.82, 2.16, 0.13), panel, CX, 1.14, 0);
+    addLeaf(leaf, BOX(0.11, 2.16, 0.17), trim, CX - 0.85, 1.14, 0);
+    addLeaf(leaf, BOX(0.11, 2.16, 0.17), trim, CX + 0.85, 1.14, 0);
+    for (const y of [0.34, 0.84, 1.44, 1.94]) addLeaf(leaf, BOX(1.5, 0.05, 0.055), glow, CX, y, 0.08);
+    for (const dx of [-0.55, 0.55]) {
+      addLeaf(leaf, CYL(0.1, 0.1, 0.08, 7), metal, CX + dx, 1.14, 0.08, Math.PI / 2);
+      addLeaf(leaf, SPH(0.055, 5, 4), glow, CX + dx, 1.14, 0.125);
+    }
+    addLeaf(leaf, BOX(0.085, 0.42, 0.045), glow, CX - 0.06, 1.35, 0.085, 0, 0, 0.5);
+    addLeaf(leaf, BOX(0.085, 0.42, 0.045), glow, CX + 0.06, 1.14, 0.085, 0, 0, -0.5);
+    addLeaf(leaf, BOX(0.32, 0.08, 0.03), trim, CX - 0.42, 0.28, 0.08, 0, 0, 0.6);
+    addLeaf(leaf, BOX(0.32, 0.08, 0.03), trim, CX + 0.42, 0.28, 0.08, 0, 0, -0.6);
+    addLeaf(leaf, BOX(0.1, 0.3, 0.04), trim, CX + 0.68, 1.04, 0.085);
+    addLeaf(leaf, BOX(0.24, 0.055, 0.08), trim, CX + 0.58, 1.14, 0.14);
+    addLeaf(leaf, SPH(0.05, 5, 4), glow, CX + 0.66, 1.2, 0.105);
+    hinge(0.3); hinge(1.94);
+  } else {
+    // Automated Security: sliding plates, scanner bar and control panel.
+    addLeaf(leaf, BOX(0.86, 2.1, 0.1), panelLight, CX - 0.45, 1.14, 0);
+    addLeaf(leaf, BOX(0.86, 2.1, 0.1), panel, CX + 0.45, 1.14, 0);
+    addLeaf(leaf, BOX(1.84, 0.13, 0.19), metal, CX, 0.1, 0);
+    addLeaf(leaf, BOX(1.84, 0.13, 0.19), metal, CX, 2.2, 0);
+    addLeaf(leaf, BOX(0.04, 2.1, 0.14), trim, CX, 1.14, 0);
+    addLeaf(leaf, BOX(1.5, 0.045, 0.05), glow, CX, 1.45, 0.08);
+    for (const dx of [-0.75, 0.75]) addLeaf(leaf, BOX(0.055, 0.95, 0.05), glow, CX + dx, 1.0, 0.08);
+    addLeaf(leaf, BOX(0.34, 0.5, 0.07), trim, CX + 0.48, 1.14, 0.075);
+    addLeaf(leaf, BOX(0.24, 0.17, 0.025), glow, CX + 0.48, 1.25, 0.12);
+    for (const dx of [-0.06, 0, 0.06]) addLeaf(leaf, BOX(0.04, 0.04, 0.03), dark, CX + 0.48 + dx, 1.06, 0.12);
+    addLeaf(leaf, SPH(0.03, 4, 3), glow, CX + 0.48, 0.98, 0.12);
+    addLeaf(leaf, BOX(0.3, 0.18, 0.045), trim, CX - 0.42, 1.18, 0.07);
+    addLeaf(leaf, BOX(0.22, 0.1, 0.025), dark, CX - 0.42, 1.18, 0.1);
+    hinge(0.3); hinge(1.94);
+  }
+
+  // Levels past the second colour cycle add rank studs.
+  if (style.cycle > 0) addDoorRank(leaf, style, CX);
+  return false;
+}
+
+function addDoorRank(leaf, style, CX) {
+  const rankMat = mat(DOOR_RANK_COLOR, { emissive: '#7a5a12', emissiveIntensity: 0.6 });
+  const n = Math.min(style.cycle, 4);
+  for (let i = 0; i < n; i++) {
+    const dx = n === 1 ? 0 : (i - (n - 1) / 2) * 0.16;
+    addLeaf(leaf, SPH(0.04, 5, 4), rankMat, CX + dx, 2.12, 0.115);
+  }
+}
+
+/**
+ * Place the real door model in the opening. Single leaves are about 0.9 m
+ * wide, so two mirrored leaves make a double door that fills the 1.84 m gap.
+ */
+function buildImportedDoor(leaf, style, cfg, CX) {
+  const place = (m, x, sx) => {
+    if (sx) m.scale.x *= sx;
+    m.position.set(x, 0.09, 0);
+    ModelLibrary.tint(m, (mt) => tintDoorMaterial(mt, style));
+    leaf.add(m);
+  };
+  if (!cfg.node) {
+    // Round vault door: fit it in the width and centre it in the opening.
+    const m = ModelLibrary.extract(cfg.key, null, { rotationY: cfg.rotY || 0 });
+    if (!m) return false;
+    const info = ModelLibrary.fit(m, { w: 1.82, h: 2.3, d: 1 });
+    if (!info) return false;
+    m.position.set(CX, 0.09 + Math.max(0, (2.1 - info.size.y) / 2), 0);
+    ModelLibrary.tint(m, (mt) => tintDoorMaterial(mt, style));
+    leaf.add(m);
+    return true;
+  }
+  const left = ModelLibrary.extract(cfg.key, cfg.node, { rotationY: cfg.rotY || 0 });
+  if (!left) return false;
+  const probe = ModelLibrary.fit(left, { h: 2.1 });
+  if (!probe) return false;
+  const w = probe.size.x;
+  if (w >= 1.6) {
+    // Wide leaf: squeeze it a little to fill the opening.
+    place(left, CX, 1.8 / w);
+    return true;
+  }
+  const half = 0.915;
+  const sx = half / w;
+  place(left, CX - half / 2, sx);
+  const right = ModelLibrary.extract(cfg.key, cfg.node, { rotationY: cfg.rotY || 0 });
+  if (right) {
+    ModelLibrary.fit(right, { h: 2.1 });
+    place(right, CX + half / 2, -sx);
+  }
+  return true;
+}
+
+/** Colour a real door model in the tier palette (keeps its textures). */
+function tintDoorMaterial(m, style) {
+  if (!m.color) return;
+  const n = (m.name || '').toLowerCase();
+  if (/amber|lamp|glow|light/.test(n)) {
+    if (m.color) m.color.set(style.glow);
+    if (m.emissive) { m.emissive.set(style.glow); m.emissiveIntensity = 2.0; }
+  } else if (/brass|chrome|steelbright|stainless|galv|metal|steel$/.test(n)) {
+    m.color.set(style.metal);
+  } else if (/black|dark|rubber|trim|iron/.test(n)) {
+    m.color.set(style.trim);
+  } else {
+    m.color.set(style.panel);
+  }
+  if (m.isMeshStandardMaterial) {
+    if (m.metalness > 0.35) m.metalness = 0.35;
+    if (m.roughness < 0.5) m.roughness = 0.5;
+  }
+}
+
+/** Tier details drawn over an imported door leaf: hinges, glow strips and studs. */
+function addImportedDoorDetails(leaf, style, refs) {
+  const { metal, trim, glow, dark, CX, hinge, panel, panelLight } = refs;
+  hinge(0.36);
+  hinge(1.9);
+  if (style.idx === 1) {
+    // Reinforced Wood: iron bands with rivets and a diagonal brace.
+    [-0.68, 0, 0.68].forEach((dy) => {
+      addLeaf(leaf, BOX(1.82, 0.13, 0.05), metal, CX, 1.14 + dy, 0.085);
+      for (const dx of [-0.7, 0.7]) addLeaf(leaf, SPH(0.032, 4, 3), trim, CX + dx, 1.14 + dy, 0.115);
+    });
+    addLeaf(leaf, BOX(0.09, 1.85, 0.05), trim, CX, 1.14, 0.085, 0, 0, -0.62);
+    addLeaf(leaf, TORUS(0.075, 0.022, 8), metal, CX + 0.62, 0.98, 0.11);
+  } else if (style.idx === 2) {
+    // Steel Door: barred vision slit and riveted edge plates.
+    addLeaf(leaf, BOX(0.6, 0.38, 0.045), trim, CX, 1.68, 0.085);
+    addLeaf(leaf, BOX(0.48, 0.28, 0.03), dark, CX, 1.68, 0.11);
+    for (const dx of [-0.15, 0, 0.15]) addLeaf(leaf, BOX(0.032, 0.3, 0.03), metal, CX + dx, 1.68, 0.125);
+    for (const y of [0.34, 1.14, 1.94]) {
+      addLeaf(leaf, BOX(0.1, 0.1, 0.03), trim, CX - 0.8, y, 0.085);
+      addLeaf(leaf, SPH(0.03, 4, 3), metal, CX - 0.8, y, 0.105);
+    }
+  } else if (style.idx === 3) {
+    // Electrified Steel: glowing coils, voltage marks and hazard stripes.
+    for (const y of [0.34, 0.84, 1.44, 1.94]) addLeaf(leaf, BOX(1.54, 0.055, 0.05), glow, CX, y, 0.085);
+    for (const dx of [-0.55, 0.55]) {
+      addLeaf(leaf, CYL(0.1, 0.1, 0.06, 8), metal, CX + dx, 1.14, 0.085, Math.PI / 2);
+      addLeaf(leaf, SPH(0.055, 5, 4), glow, CX + dx, 1.14, 0.12);
+    }
+    addLeaf(leaf, BOX(0.075, 0.4, 0.045), glow, CX - 0.06, 1.36, 0.09, 0, 0, 0.5);
+    addLeaf(leaf, BOX(0.075, 0.4, 0.045), glow, CX + 0.06, 1.14, 0.09, 0, 0, -0.5);
+    for (const dx of [-0.5, 0.5]) addLeaf(leaf, BOX(0.3, 0.07, 0.03), trim, CX + dx, 0.28, 0.085, 0, 0, dx < 0 ? 0.6 : -0.6);
+    addLeaf(leaf, SPH(0.05, 5, 4), glow, CX + 0.68, 1.2, 0.11);
+  } else if (style.idx === 4) {
+    // Automated Security: sealed steel backing, scanner bar and a control pad.
+    addLeaf(leaf, BOX(1.84, 2.12, 0.06), dark, CX, 1.13, 0.015);
+    addLeaf(leaf, BOX(1.5, 0.045, 0.05), glow, CX, 1.46, 0.17);
+    for (const dx of [-0.78, 0.78]) addLeaf(leaf, BOX(0.055, 1.0, 0.05), glow, CX + dx, 1.0, 0.085);
+    addLeaf(leaf, BOX(0.36, 0.5, 0.06), mat('#2a2f3c'), CX + 0.46, 1.14, 0.08);
+    addLeaf(leaf, BOX(0.25, 0.17, 0.03), glow, CX + 0.46, 1.26, 0.12);
+    for (const dx of [-0.06, 0, 0.06]) addLeaf(leaf, BOX(0.04, 0.04, 0.03), dark, CX + 0.46 + dx, 1.06, 0.12);
+    addLeaf(leaf, SPH(0.03, 4, 3), glow, CX + 0.46, 0.98, 0.12);
+    addLeaf(leaf, BOX(0.5, 0.2, 0.05), panelLight, CX - 0.4, 1.2, 0.085);
+  }
+  if (style.cycle > 0) addDoorRank(leaf, style, CX);
+}
+
+export class World {
+  constructor(def, quality) {
+    this.def = def;
+    this.quality = quality;
+    this.group = new THREE.Group();
+    this.rooms = [];
+    this.scrap = [];
+    this.fixtures = [];
+    this.lights = [];
+    this.doors = [];
+    this.monsterSpawns = [];
+    this.particles = [];
+    this.time = 0;
+    this.doorMap = new Map();
+    this.rng = makeRng(seedFromString(def.id + 'v4'));
+    this.dressing = null;
+    this.dressingGroups = [];
+    this.dressingZones = [];
+    this.stairsProps = [];
+
+    const n = def.roomsPerSide;
+    const topSizes = this._pickRoomSizes(n);
+    const bottomSizes = this._pickRoomSizes(n);
+    const layout = def.layout || {};
+    const ring = Boolean(layout.ring);
+    const banks = Math.max(1, Math.min(n, layout.banks || 1));
+    this.ring = ring;
+    this.banks = banks;
+    this.spines = [];
+    const topBanks = this._splitBanks(topSizes, banks);
+    const bottomBanks = this._splitBanks(bottomSizes, banks);
+    // Both sides share the bank starts, so the spine halls line up.
+    const bankStart = [];
+    let cursor = 10;
+    for (let b = 0; b < banks; b++) {
+      bankStart.push(cursor);
+      const topW = topBanks[b].reduce((sum, s) => sum + s.w + 1, 0);
+      const bottomW = bottomBanks[b].reduce((sum, s) => sum + s.w + 1, 0);
+      cursor += Math.max(topW, bottomW) + (b < banks - 1 ? 3 : 0);
+    }
+    const utilX = cursor;
+    const maxTopD = Math.max(...topSizes.map((s) => s.d));
+    const maxBottomD = Math.max(...bottomSizes.map((s) => s.d));
+    // Ring maps add a 3-tile back hall behind the rooms on each side, with a wall row.
+    const ringPad = ring ? 4 : 0;
+    this.corridorZ = ringPad + maxTopD + 2;
+    this.H = this.corridorZ + maxBottomD + 5 + ringPad;
+    this.W = utilX + 8;
+    this.utilX = utilX;
+    this.grid = { w: this.W, h: this.H, solid: new Uint8Array(this.W * this.H).fill(1) };
+
+    this._layout(topBanks, bottomBanks, bankStart, utilX);
+    this._buildMeshes();
+    this._buildDoors();
+    this._buildProps();
+    this._buildScrap();
+    this._buildLights();
+    this._buildScenery();
+    // Real imported walls, floors, doorways and furniture are added on top of
+    // the tile grid as soon as the interior models are loaded (lazy).
+    scheduleInteriorDressing(this);
+  }
+
+  /* ----------------------------- layout ----------------------------- */
+  _carve(x0, z0, x1, z1) {
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        if (x < 0 || z < 0 || x >= this.W || z >= this.H) continue;
+        this.grid.solid[z * this.W + x] = 0;
+      }
+    }
+  }
+
+  /** One of each room size, then random extras, shuffled with the map seed. */
+  _pickRoomSizes(n) {
+    const pool = this.def.sizePool;
+    let list;
+    if (Array.isArray(pool) && pool.length) {
+      // Weighted map pool: wards are small, academy classrooms are large.
+      const byId = new Map(ROOM_SIZES.map((s) => [s.id, s]));
+      list = Array.from({ length: n }, (_, i) => byId.get(pool[Math.floor(this.rng() * pool.length)]) || ROOM_SIZES[i % ROOM_SIZES.length]);
+      // Never miss a size that the pool holds and the side has room for.
+      if (n >= ROOM_SIZES.length) {
+        for (const s of ROOM_SIZES) {
+          if (!pool.includes(s.id) || list.some((x) => x.id === s.id)) continue;
+          const j = Math.floor(this.rng() * list.length);
+          if (list.filter((x) => x.id === list[j].id).length > 1) list[j] = s;
+        }
+      }
+    } else {
+      list = ROOM_SIZES.slice(0, Math.min(n, ROOM_SIZES.length));
+      while (list.length < n) list.push(ROOM_SIZES[Math.floor(this.rng() * ROOM_SIZES.length)]);
+    }
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+  }
+
+  /** Split the rooms of one side into banks for maps with spine halls. */
+  _splitBanks(sizes, banks) {
+    const out = [];
+    const n = sizes.length;
+    for (let b = 0; b < banks; b++) out.push(sizes.slice(Math.floor((b * n) / banks), Math.floor(((b + 1) * n) / banks)));
+    return out;
+  }
+
+  _layout(topBanks, bottomBanks, bankStart, utilX) {
+    const W = this.W, H = this.H;
+    const cz = this.corridorZ;
+    const ring = this.ring;
+
+    // Every walkable hall is recorded for scrap piles and interior dressing.
+    this.halls = [];
+    const addHall = (x0, x1, z0, z1) => {
+      this._carve(x0, z0, x1, z1);
+      this.halls.push({ x0, x1, z0, z1 });
+    };
+
+    // Main corridor (3 tiles wide), runs past the cafeteria and utility wing.
+    addHall(9, utilX - 1, cz, cz + 2);
+    // Cafeteria at the west end.
+    this._carve(1, 1, 8, H - 2);
+    // Utility wing at the east end.
+    this._carve(utilX, 1, W - 2, H - 2);
+    // Ring maps: back halls behind the rooms on the north and south sides.
+    if (ring) {
+      addHall(9, utilX - 1, 1, 3);
+      addHall(9, utilX - 1, H - 4, H - 2);
+      // Spine halls between room banks (academy) join both back halls to the main corridor.
+      for (let b = 1; b < bankStart.length; b++) {
+        const sx = bankStart[b] - 3;
+        if (sx < 9) continue;
+        addHall(sx, sx + 2, 1, H - 2);
+        this.spines.push({ x: sx });
+      }
+    }
+
+    const topWallZ = cz - 1;
+    const bottomWallZ = cz + 3;
+    const roomNumberBase = [101, 201];
+    for (let side = 0; side < 2; side++) {
+      const banks = side === 0 ? topBanks : bottomBanks;
+      let roomIdx = 0;
+      for (let b = 0; b < banks.length; b++) {
+        let cursor = bankStart[b];
+        for (const size of banks[b]) {
+          const x0 = cursor;
+          const x1 = x0 + size.w - 1;
+          cursor = x1 + 2;
+          const z0 = side === 0 ? topWallZ - size.d : bottomWallZ + 1;
+          const z1 = z0 + size.d - 1;
+          this._carve(x0, z0, x1, z1);
+          const doorX = x0 + Math.floor(size.w / 2);
+          const doorZ = side === 0 ? topWallZ : bottomWallZ;
+          this.grid.solid[doorZ * W + doorX] = 0;
+          const room = {
+            id: `${this.def.id}_r${side}${roomIdx}`,
+            name: `Room ${roomNumberBase[side] + roomIdx}`,
+          index: this.rooms.length,
+          size: size.id, cols: size.cols, rows: size.rows, spots: size.cols * size.rows,
+          x0, x1, z0, z1,
+          minX: x0 * TILE, maxX: (x1 + 1) * TILE,
+          minZ: z0 * TILE, maxZ: (z1 + 1) * TILE,
+          center: { x: (x0 + x1 + 1) * TILE / 2, z: (z0 + z1 + 1) * TILE / 2 },
+          doorTile: { tx: doorX, tz: doorZ },
+          door: {
+            tx: doorX, tz: doorZ,
+            x: (doorX + 0.5) * TILE, z: (doorZ + 0.5) * TILE,
+            approachX: (doorX + 0.5) * TILE,
+            approachZ: (doorZ + 0.5) * TILE + (side === 0 ? 1.35 : -1.35),
+            side: side === 0 ? 'south' : 'north',
+            hp: DOOR_BASE_HP, maxHp: DOOR_BASE_HP, level: 1, broken: false, open: 0, hits: 0
+          },
+          contains(x, z) { return x >= this.minX && x <= this.maxX && z >= this.minZ && z <= this.maxZ; },
+          owner: null,
+          ownerIsPlayer: false,
+          structures: [],
+          slots: [],
+          secured: false,
+          alarm: false
+        };
+        // Room traits add risk and reward without new art.
+        const roll = this.rng();
+        room.trait = roll < 0.16 ? 'rich' : roll < 0.28 ? 'quiet' : roll < 0.4 ? 'cursed' : 'normal';
+        // The trait is part of doorMaxHp, so upgrades and restores keep it.
+        this.refreshDoor(room);
+        this._makeSlots(room);
+          this.rooms.push(room);
+          this.doorMap.set(doorZ * W + doorX, room);
+          roomIdx++;
+        }
+      }
+    }
+
+    this.cafeteria = { minX: 2, maxX: 18, minZ: 2, maxZ: (H - 2) * TILE };
+    this.utility = { minX: utilX * TILE, maxX: (W - 1) * TILE, minZ: 2, maxZ: (H - 2) * TILE };
+    this.securityCenter = { x: (utilX + 2) * TILE, z: (this.corridorZ + 1) * TILE };
+    this.start = { x: 12 * TILE, z: (this.corridorZ + 1.5) * TILE };
+
+    // Monster entry points: cafeteria cellar stairs and the electrical room.
+    this.monsterSpawns = [
+      { x: 4 * TILE, z: (H - 3) * TILE },
+      { x: 2.5 * TILE, z: 3 * TILE },
+      { x: (this.W - 3) * TILE, z: (H - 3) * TILE }
+    ].filter((p) => !this.solidAt(p.x, p.z));
+
+    // AI survivor deployment: corridor ends and cafeteria.
+    this.survivorSpawns = [
+      { x: 6 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: (utilX + 1) * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 14 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 8 * TILE, z: 4 * TILE }
+    ];
+  }
+
+  _makeSlots(room) {
+    const w = room.maxX - room.minX;
+    const d = room.maxZ - room.minZ;
+    const xs = SLOT_X[room.cols] || SLOT_X[5];
+    const zs = SLOT_Z[room.rows] || SLOT_Z[2];
+    for (const z of zs) {
+      for (const x of xs) {
+        room.slots.push({ x: room.minX + w * x, z: room.minZ + d * z, structure: null });
+      }
+    }
+  }
+
+  _buildMeshes() {
+    const palette = this.def.palette;
+    const W = this.W, H = this.H;
+    // PBR surface sets per map (ambientCG). Painted canvas remains the fallback.
+    const envCfg = {
+      blackwood: { floor: 'wood_floor', floorTile: 5.2, wall: 'plaster', wallLift: 0.64, floorColor: '#c9c2b6' },
+      hollowcreek: { floor: 'tiles', floorTile: 3.2, wall: 'plaster_paint', wallLift: 0.58, floorColor: '#b8b6ae' },
+      ashwood: { floor: 'wood_floor2', floorTile: 4.4, wall: 'bricks', wallLift: 0.72, floorColor: '#b8aa98' },
+      chapel: { floor: 'tiles', floorTile: 2.6, wall: 'stone', wallLift: 0.86, floorColor: '#b8b3a6' }
+    }[this.def.id] || { floor: 'wood_floor', floorTile: 5.2, wall: 'plaster', wallLift: 0.64, floorColor: '#c9c2b6' };
+
+    // Ground: real grass texture around the building.
+    const groundW = W * TILE + 100, groundH = H * TILE + 100;
+    const grassMat = MaterialLibrary.material('grass', {
+      repeatX: groundW / 7, repeatY: groundH / 7, color: '#8e9a80', roughness: 0.96, normalScale: 0.7
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundW, groundH), grassMat || mat('#0b0b0d'));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(W * TILE / 2, -0.07, H * TILE / 2);
+    this.group.add(ground);
+
+    // Floor: PBR wood or tiles; painted canvas texture when a set is missing.
+    const floorMat = MaterialLibrary.material(envCfg.floor, {
+      repeatX: (W * TILE) / envCfg.floorTile, repeatY: (H * TILE) / envCfg.floorTile,
+      color: envCfg.floorColor, roughness: 0.8, metalness: 0.03, normalScale: 0.8
+    }) || new THREE.MeshLambertMaterial({ map: floorTexture(palette, W * TILE, H * TILE) });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * TILE, H * TILE), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(W * TILE / 2, 0, H * TILE / 2);
+    this.group.add(floor);
+
+    // walls: only solid tiles that touch a walkable tile get meshes
+    const positions = [];
+    for (let z = 0; z < H; z++) {
+      for (let x = 0; x < W; x++) {
+        if (this.grid.solid[z * W + x] !== 1) continue;
+        let touching = false;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, nz = z + dz;
+          if (nx >= 0 && nz >= 0 && nx < W && nz < H && this.grid.solid[nz * W + nx] === 0) { touching = true; break; }
+        }
+        if (touching) positions.push([x, z]);
+      }
+    }
+
+    const wallGeo = new THREE.BoxGeometry(TILE, 2.7, TILE);
+    const wallMat = MaterialLibrary.material(envCfg.wall, {
+      repeatX: 1, repeatY: 1, color: '#ffffff', roughness: 0.95, normalScale: 0.85
+    }) || new THREE.MeshLambertMaterial({ color: new THREE.Color('#ffffff'), flatShading: true });
+    const walls = new THREE.InstancedMesh(wallGeo, wallMat, positions.length);
+    const capGeo = new THREE.BoxGeometry(TILE + 0.02, 0.14, TILE + 0.02);
+    const capMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(palette.wallTop), flatShading: true });
+    const caps = new THREE.InstancedMesh(capGeo, capMat, positions.length);
+    const dummy = new THREE.Object3D();
+    const base = new THREE.Color(palette.wall).lerp(new THREE.Color('#ffffff'), envCfg.wallLift);
+    const c2 = new THREE.Color();
+    positions.forEach(([x, z], i) => {
+      dummy.position.set((x + 0.5) * TILE, 1.35, (z + 0.5) * TILE);
+      dummy.updateMatrix();
+      walls.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = 2.72;
+      dummy.updateMatrix();
+      caps.setMatrixAt(i, dummy.matrix);
+      const v = 0.86 + this.rng() * 0.28;
+      c2.copy(base).multiplyScalar(v);
+      walls.setColorAt(i, c2);
+    });
+    walls.instanceMatrix.needsUpdate = true;
+    caps.instanceMatrix.needsUpdate = true;
+    if (walls.instanceColor) walls.instanceColor.needsUpdate = true;
+    this.group.add(walls, caps);
+
+    // skirting along walls for depth
+    const trimGeo = new THREE.BoxGeometry(TILE, 0.22, TILE + 0.04);
+    const trimMat = new THREE.MeshLambertMaterial({ color: new THREE.Color('#151514'), flatShading: true });
+    const trims = new THREE.InstancedMesh(trimGeo, trimMat, positions.length);
+    positions.forEach(([x, z], i) => {
+      dummy.position.set((x + 0.5) * TILE, 0.11, (z + 0.5) * TILE);
+      dummy.updateMatrix();
+      trims.setMatrixAt(i, dummy.matrix);
+    });
+    trims.instanceMatrix.needsUpdate = true;
+    this.group.add(trims);
+  }
+
+  _buildDoors() {
+    const frameMat = mat('#2e2118');
+    this.rooms.forEach((room) => {
+      const g = new THREE.Group();
+      g.position.set(room.door.x, 0, room.door.z);
+      // frame posts
+      const post1 = new THREE.Mesh(BOX(0.16, 2.4, 1.0), frameMat);
+      post1.position.set(-1.0, 1.2, 0);
+      const post2 = post1.clone();
+      post2.position.x = 1.0;
+      const lintel = new THREE.Mesh(BOX(2.16, 0.22, 1.0), frameMat);
+      lintel.position.y = 2.38;
+      const bracket = new THREE.Mesh(BOX(0.14, 0.14, 0.1), frameMat);
+      bracket.position.set(0, 2.56, 0.2);
+      g.add(post1, post2, lintel, bracket);
+
+      // leaf pivots from one side; the leaf model is rebuilt on each upgrade
+      const leaf = new THREE.Group();
+      leaf.position.set(-0.92, 0, 0);
+      g.add(leaf);
+
+      // lantern shows the door tier colour from a distance
+      const lamp = new THREE.Mesh(SPH(0.085, 6, 4), mat('#ffb35c', { emissive: '#ffb35c', emissiveIntensity: 2.1 }));
+      lamp.position.set(0, 2.68, 0.26);
+      g.add(lamp);
+
+      room.door.group = g;
+      room.door.leaf = leaf;
+      room.door.lamp = lamp;
+      room.door.frameParts = [post1, post2, lintel, bracket];
+      this.group.add(g);
+      this.doors.push(room.door);
+      this._doorVisual(room);
+    });
+  }
+
+  _buildProps() {
+    const add = (prop, x, z, ry = 0) => {
+      prop.position.set(x, 0, z);
+      prop.rotation.y = ry;
+      this.group.add(prop);
+      return prop;
+    };
+    const H = this.H;
+
+    // ---- cafeteria ----
+    const cafeZ = (this.corridorZ + 1) * TILE;
+    add(buildProp('counter'), 5 * TILE, cafeZ - 4.2, 0);
+    add(buildProp('counter'), 5 * TILE, cafeZ + 4.2, 0);
+    for (let i = 0; i < 2; i++) {
+      add(buildProp('table'), (3.1 + i * 2.9) * TILE, (this.corridorZ - 1.6) * TILE);
+      add(buildProp('chair'), (3.1 + i * 2.9) * TILE - 1.3, (this.corridorZ - 1.6) * TILE, Math.PI / 2);
+      add(buildProp('chair'), (3.1 + i * 2.9) * TILE + 1.3, (this.corridorZ - 1.6) * TILE, -Math.PI / 2);
+    }
+    for (let i = 0; i < 2; i++) {
+      add(buildProp('table'), (3.2 + i * 4.2) * TILE, (this.corridorZ + 3.6) * TILE);
+    }
+    add(buildProp('vending'), 7.4 * TILE, 2.2 * TILE, Math.PI);
+    add(buildProp('vending'), 7.4 * TILE, 3.4 * TILE, Math.PI);
+    add(buildProp('barrel'), 1.6 * TILE, 1.8 * TILE);
+    add(buildProp('barrel'), 2.2 * TILE, 1.6 * TILE);
+    this.stairsProps.push(add(buildProp('stairs'), 1.8 * TILE, (H - 3) * TILE, Math.PI));
+    add(buildProp('plant'), 1.4 * TILE, (this.corridorZ + 1) * TILE);
+    add(buildProp('poster', { variant: 'warning' }), 1.08 * TILE, (this.corridorZ - 1) * TILE, Math.PI / 2);
+    // emergency light
+    const exitLight = add(buildProp('lamp', { light: '#e86b5f' }), 8.4 * TILE, (this.corridorZ + 1) * TILE);
+    exitLight.position.y = 0;
+
+    // ---- security office / electrical room ----
+    const utilX = this.utility.minX;
+    add(buildProp('counter'), utilX + 3.2, 3.6, 0);
+    add(buildProp('chair'), utilX + 3.2, 4.6, Math.PI);
+    for (let i = 0; i < 3; i++) add(buildProp('locker'), utilX + 0.9 + i * 1.3, 1.6);
+    add(buildProp('poster', { variant: 'spiral' }), utilX + 0.1, 6, Math.PI / 2);
+    add(buildProp('barrel'), utilX + 1.2, this.H * TILE - 3.2);
+    add(buildProp('crate'), utilX + 2.6, this.H * TILE - 3.2);
+    add(buildProp('crate'), utilX + 3.6, this.H * TILE - 3.2);
+    this.stairsProps.push(add(buildProp('stairs'), utilX + 1.4, this.H * TILE - 5.4, Math.PI / 2));
+    this.utilityProps = { counter: utilX + 3.2, lockersX: utilX + 0.9 };
+
+    // ---- hallway clutter ----
+    const inSpine = (x) => this.spines.some((sp) => x >= sp.x * TILE - 3 && x <= (sp.x + 3) * TILE + 3);
+    for (let x = 13 * TILE; x < this.utility.minX - 3; x += 18) {
+      if (inSpine(x)) continue;
+      add(buildProp('plant'), x, this.corridorZ * TILE + 0.7);
+      add(buildProp('barrel'), x + 1.6, this.corridorZ * TILE + 0.7);
+    }
+
+    // ---- rooms: windows, posters, furniture ----
+    this.rooms.forEach((room) => {
+      const isTop = room.door.side === 'south';
+      // Rooms differ in depth, so each window sits on its own outer wall.
+      const wallZ = isTop ? room.minZ + 0.03 : room.maxZ - 0.03;
+      const ry = isTop ? 0 : Math.PI;
+      const win = buildProp('window', { light: isTop ? '#4a6a8a' : '#3e5a74' });
+      win.position.set(room.center.x, 0, wallZ);
+      win.rotation.y = ry;
+      this.group.add(win);
+      const poster = buildProp('poster', { variant: room.index % 3 === 0 ? 'warning' : room.index % 3 === 1 ? 'map' : 'spiral' });
+      poster.position.set(room.minX + 0.04, 0, room.center.z + (room.index % 2 === 0 ? -1.1 : 1.1));
+      poster.rotation.y = Math.PI / 2;
+      this.group.add(poster);
+      // built-in nightstand near the door
+      const stand = buildProp('crate');
+      stand.position.set(room.door.x - 2.2, 0, room.door.z + (isTop ? -1.3 : 1.3));
+      stand.scale.set(0.7, 0.7, 0.7);
+      this.group.add(stand);
+      // blood stain in some rooms
+      if (room.index % 3 === 0) {
+        const blood = buildProp('blood');
+        blood.position.set(room.center.x + 0.6, 0, room.center.z - 0.4);
+        this.group.add(blood);
+        this.bloodProp = blood;
+      }
+      room.window = win;
+      room.poster = poster;
+      room.crate = stand;
+      if (this.bloodProp) room.blood = this.bloodProp;
+      this.bloodProp = null;
+    });
+
+    // corridor lamps
+    const utilTileX = this.utility.minX / TILE;
+    for (let x = 12; x < utilTileX; x += 5) {
+      const lamp = buildProp('lamp', { light: this.def.palette.light });
+      lamp.position.set(x * TILE, 0, (this.corridorZ + 1) * TILE);
+      this.group.add(lamp);
+      this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: x * TILE, z: (this.corridorZ + 1) * TILE, phase: this.rng() * 10 });
+    }
+    // Ring maps: lamps in the back halls and spine halls.
+    if (this.ring) {
+      for (let x = 14; x < utilTileX; x += 11) {
+        for (const tz of [2, this.H - 3]) {
+          if (this.grid.solid[tz * this.W + x] !== 0) continue;
+          const lamp = buildProp('lamp', { light: this.def.palette.light });
+          lamp.position.set(x * TILE, 0, tz * TILE);
+          this.group.add(lamp);
+          this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: x * TILE, z: tz * TILE, phase: this.rng() * 10 });
+        }
+      }
+      for (const sp of this.spines) {
+        for (const tz of [Math.max(3, this.corridorZ - 8), Math.min(this.H - 4, this.corridorZ + 10)]) {
+          const lamp = buildProp('lamp', { light: this.def.palette.light });
+          lamp.position.set((sp.x + 1) * TILE, 0, tz * TILE);
+          this.group.add(lamp);
+          this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: (sp.x + 1) * TILE, z: tz * TILE, phase: this.rng() * 10 });
+        }
+      }
+    }
+    // cafeteria + utility lamps
+    for (const p of [
+      { x: 4.5 * TILE, z: (this.corridorZ - 1) * TILE },
+      { x: 4.5 * TILE, z: (this.corridorZ + 3.5) * TILE },
+      { x: 6 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: utilX + 3, z: 3.4 },
+      { x: utilX + 3, z: this.H * TILE - 4 }
+    ]) {
+      const lamp = buildProp('lamp', { light: this.def.palette.light });
+      lamp.position.set(p.x, 0, p.z);
+      this.group.add(lamp);
+      this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: p.x, z: p.z, phase: this.rng() * 10 });
+    }
+  }
+
+  _buildScrap() {
+    const candidates = [];
+    const seen = new Set();
+    // Every hall can hold a pile: main corridor, back halls and spine halls.
+    for (const hall of this.halls || []) {
+      for (let tz = hall.z0; tz <= hall.z1; tz++) {
+        for (let tx = Math.max(10, hall.x0); tx <= Math.min(this.W - 4, hall.x1); tx++) {
+          const key = tz * this.W + tx;
+          if (seen.has(key) || this.grid.solid[key] !== 0) continue;
+          seen.add(key);
+          candidates.push({ x: (tx + 0.5) * TILE, z: (tz + 0.5) * TILE });
+        }
+      }
+    }
+    for (let i = 0; i < 12 && candidates.length; i++) {
+      const idx = Math.floor(this.rng() * candidates.length);
+      const pos = candidates.splice(idx, 1)[0];
+      const node = buildProp('scrap');
+      node.position.set(pos.x, 0, pos.z);
+      this.group.add(node);
+      this.scrap.push({ x: pos.x, z: pos.z, amount: 18 + Math.floor(this.rng() * 14), taken: false, mesh: node });
+    }
+    // extra piles in the cafeteria corners
+    for (const p of [{ x: 6.2 * TILE, z: 3.2 * TILE }, { x: 3.4 * TILE, z: (this.H - 3) * TILE }]) {
+      const node = buildProp('scrap');
+      node.position.set(p.x, 0, p.z);
+      this.group.add(node);
+      this.scrap.push({ x: p.x, z: p.z, amount: 26, taken: false, mesh: node });
+    }
+  }
+
+  /** Forest clearing around the dorm: real trees, plants, rocks and logs. */
+  _buildScenery() {
+    const sx = this.W * TILE, sz = this.H * TILE;
+    const site = new THREE.Group();
+    this.group.add(site);
+    this.scenery = site;
+    const rng = makeRng(seedFromString(this.def.id + 'env'));
+    const place = (key, x, z, target, opts = {}) => {
+      const m = ModelLibrary.get(key, { lod: opts.lod !== false });
+      if (!m) return null;
+      const info = ModelLibrary.fit(m, target);
+      if (!info) return null;
+      m.position.set(x, opts.y ?? 0, z);
+      m.rotation.y = opts.ry ?? rng() * Math.PI * 2;
+      if (opts.tilt) { m.rotation.z = (rng() - 0.5) * opts.tilt; m.rotation.x = (rng() - 0.5) * opts.tilt; }
+      site.add(m);
+      return m;
+    };
+    const margin = 5.5;
+    // Photoreal broadleaf trees (Poly Haven) with pines, a birch and dead trunks.
+    const trees = ['env:island_tree', 'env:oak_old', 'env:pine', 'env:island_tree', 'env:birch', 'env:pine2'];
+    // Tree line on the west, east and north sides; a lower row to the south.
+    for (let i = 0; i < 3; i++) place(trees[i % trees.length], -margin - rng() * 9, 4 + rng() * (sz - 8), { h: 5.4 + rng() * 2.0 }, { tilt: 0.04 });
+    for (let i = 0; i < 3; i++) place(trees[(i + 1) % trees.length], sx + margin + rng() * 9, 4 + rng() * (sz - 8), { h: 5.4 + rng() * 2.0 }, { tilt: 0.04 });
+    for (let i = 0; i < 7; i++) {
+      const key = i % 4 === 0 ? 'env:quiver_tree' : trees[(i + 2) % trees.length];
+      place(key, 2 + rng() * (sx - 4), -margin - rng() * 10, { h: key === 'env:quiver_tree' ? 4.6 + rng() * 1.8 : key === 'env:island_tree' ? 5.6 + rng() * 2.0 : 4.4 + rng() * 2.2 }, { tilt: 0.04 });
+    }
+    for (let i = 0; i < 5; i++) place(i % 2 === 0 ? 'env:pine2' : 'env:pine', 4 + rng() * (sx - 8), sz + margin + 6 + rng() * 9, { h: 3.6 + rng() * 1.6 }, { tilt: 0.05 });
+    // Shrubs and ferns close to the outer walls.
+    for (let i = 0; i < 10; i++) {
+      const side = i % 4;
+      let x, z;
+      if (side === 0) { x = -2.5 - rng() * 3; z = 2 + rng() * (sz - 4); }
+      else if (side === 1) { x = sx + 2.5 + rng() * 3; z = 2 + rng() * (sz - 4); }
+      else if (side === 2) { x = 2 + rng() * (sx - 4); z = -2.5 - rng() * 3; }
+      else { x = 2 + rng() * (sx - 4); z = sz + 2.5 + rng() * 3; }
+      const key = i % 3 === 0 ? 'env:shrub' : i % 3 === 1 ? 'env:fern' : 'env:lady_fern';
+      place(key, x, z, { h: key === 'env:shrub' ? 0.9 + rng() * 0.5 : 0.45 + rng() * 0.3 }, { y: -0.02 });
+    }
+    // Grass tufts and undergrowth all around the site.
+    const tufts = ['env:grass_tuft', 'env:grass_dune', 'env:undergrowth'];
+    for (let i = 0; i < 20; i++) {
+      const side = i % 4;
+      let x, z;
+      if (side === 0) { x = -1 - rng() * 8; z = rng() * sz; }
+      else if (side === 1) { x = sx + 1 + rng() * 8; z = rng() * sz; }
+      else if (side === 2) { x = rng() * sx; z = -1 - rng() * 8; }
+      else { x = rng() * sx; z = sz + 1 + rng() * 8; }
+      place(tufts[i % tufts.length], x, z, { h: 0.3 + rng() * 0.28 }, { y: -0.02 });
+    }
+    // Rocks, stumps, fallen wood and a few larger shrubs.
+    for (let i = 0; i < 4; i++) {
+      const side = i % 2 ? -1 : 1;
+      const x = side < 0 ? -3 - rng() * 7 : sx + 3 + rng() * 7;
+      place('env:rock', x, 4 + rng() * (sz - 8), { h: 0.45 + rng() * 0.7 }, { y: -0.06 });
+    }
+    place('env:tree_stump', -3.5, sz * 0.32, { h: 0.5 }, { y: -0.02 });
+    place('env:tree_stump', sx + 4, sz * 0.72, { h: 0.55 }, { y: -0.02 });
+    place('env:dead_trunk', -5.5, sz * 0.68, { w: 3.6, h: 0.5, d: 1.2 }, { y: 0.02 });
+    place('env:dead_trunk', sx + 5, sz * 0.2, { w: 3.2, h: 0.5, d: 1.2 }, { y: 0.02 });
+    place('env:mossy_log', sx * 0.3, -4.5, { w: 3.2, h: 0.5, d: 1.0 }, { y: 0.02 });
+    place('env:shrub', sx * 0.75, -4.2, { h: 1.5 });
+    place('env:shrub', 4, sz + 4.2, { h: 1.3 });
+  }
+
+  _buildLights() {
+    const palette = this.def.palette;
+    const count = clamp(this.quality.lights, 2, 8);
+    const chosen = [];
+    // spread lights down the corridor, then cafeteria and utility
+    const step = Math.max(1, Math.floor(this.fixtures.length / count));
+    for (let i = 0; i < this.fixtures.length && chosen.length < count - 2; i += step) chosen.push(this.fixtures[i]);
+    chosen.push(this.fixtures[this.fixtures.length - 1]);
+    while (chosen.length < count) chosen.push(pick(this.fixtures));
+
+    for (const f of chosen) {
+      const light = new THREE.PointLight(palette.light, 1.9, 19, 2);
+      light.position.set(f.x, 2.45, f.z);
+      this.group.add(light);
+      this.lights.push({ light, fixture: f, base: 1.25 + this.rng() * 0.45, flicker: this.rng() < 0.4 });
+      f.linked = light;
+    }
+    // Cool fill plus a low ambient so interiors read without light baking.
+    const hemi = new THREE.HemisphereLight('#8a8ea8', '#2c2620', 1.5);
+    hemi.position.set(0, 20, 0);
+    this.group.add(hemi);
+    this.hemi = hemi;
+    const ambient = new THREE.AmbientLight('#6a6478', 0.75);
+    this.group.add(ambient);
+    this.ambient = ambient;
+  }
+
+  /* ----------------------------- queries ----------------------------- */
+  solidAt(x, z) { return solidTile(this.grid, Math.floor(x / TILE), Math.floor(z / TILE)); }
+
+  doorBlocked(tx, tz) {
+    const room = this.doorMap.get(tz * this.W + tx);
+    return Boolean(room) && !room.door.broken;
+  }
+
+  blockedForMonster(tx, tz) {
+    return solidTile(this.grid, tx, tz) || this.doorBlocked(tx, tz);
+  }
+
+  roomAt(x, z) {
+    for (const r of this.rooms) {
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) return r;
+    }
+    return null;
+  }
+
+  nearestOpen(x, z) {
+    for (let r = 0; r <= 6; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const px = x + dx * TILE;
+          const pz = z + dz * TILE;
+          if (!this.solidAt(px, pz)) return { x: px, z: pz };
+        }
+      }
+    }
+    return { x: this.start.x, z: this.start.z };
+  }
+
+  lineOfSight(ax, az, bx, bz) { return lineOfSight(this.grid, ax, az, bx, bz); }
+
+  /** Sight for defenses: closed doors block the line of fire. */
+  lineOfSightBlockingDoors(ax, az, bx, bz) {
+    return lineOfSight(this.grid, ax, az, bx, bz, (tx, tz) => this.doorBlocked(tx, tz));
+  }
+
+  path(from, to, forMonster = false) {
+    const blocked = forMonster ? (tx, tz) => this.doorBlocked(tx, tz) : null;
+    return findPath(this.grid, from, to, blocked);
+  }
+
+  collides(x, z, r, forMonster = false) {
+    const minX = Math.floor((x - r) / TILE);
+    const maxX = Math.floor((x + r) / TILE);
+    const minZ = Math.floor((z - r) / TILE);
+    const maxZ = Math.floor((z + r) / TILE);
+    for (let tz = minZ; tz <= maxZ; tz++) {
+      for (let tx = minX; tx <= maxX; tx++) {
+        const blocked = solidTile(this.grid, tx, tz) || (forMonster && this.doorBlocked(tx, tz));
+        if (!blocked) continue;
+        const nx = clamp(x, tx * TILE, (tx + 1) * TILE);
+        const nz = clamp(z, tz * TILE, (tz + 1) * TILE);
+        const dx = x - nx, dz = z - nz;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Slide-along-wall movement. Returns the new position and whether a door blocked it. */
+  moveWithCollision(x, z, dx, dz, r, forMonster = false) {
+    let nx = x, nz = z, hitDoor = false;
+    if (dx !== 0 && !this.collides(nx + dx, nz, r, forMonster)) nx += dx;
+    else if (dx !== 0 && forMonster && this.collides(nx + dx, nz, r, true)) hitDoor = this._doorAtRadius(nx + dx, nz, r);
+    if (dz !== 0 && !this.collides(nx, nz + dz, r, forMonster)) nz += dz;
+    else if (dz !== 0 && forMonster && this.collides(nx, nz + dz, r, true)) hitDoor = hitDoor || this._doorAtRadius(nx, nz + dz, r);
+    return { x: nx, z: nz, hitDoor };
+  }
+
+  _doorAtRadius(x, z, r) {
+    for (let tz = Math.floor((z - r) / TILE); tz <= Math.floor((z + r) / TILE); tz++) {
+      for (let tx = Math.floor((x - r) / TILE); tx <= Math.floor((x + r) / TILE); tx++) {
+        if (this.doorMap.has(tz * this.W + tx)) return true;
+      }
+    }
+    return false;
+  }
+
+  doorRoomNear(x, z, maxDist = 2.6) {
+    let best = null, bd = maxDist * maxDist;
+    for (const room of this.rooms) {
+      if (room.door.broken) continue;
+      const dx = x - room.door.x, dz = z - room.door.z;
+      const d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = room; }
+    }
+    return best;
+  }
+
+  /* ----------------------------- door state ----------------------------- */
+  doorMaxHp(room) { return this.doorHealthFor(room, room.door.level); }
+
+  /** Door health at a given upgrade level, including traits and armour. */
+  doorHealthFor(room, level) {
+    const traitMult = ROOM_TRAITS[room.trait]?.door || 1;
+    let hp = (DOOR_BASE_HP + (level - 1) * 150) * (room.door.bonus || 1) * traitMult;
+    for (const s of room.structures) {
+      if (s.dead) continue;
+      const def = s.def;
+      if (def.doorArmor) hp += def.doorArmor * s.level;
+    }
+    return Math.round(hp);
+  }
+
+  refreshDoor(room) {
+    const max = this.doorMaxHp(room);
+    const ratio = room.door.maxHp > 0 ? room.door.hp / room.door.maxHp : 1;
+    room.door.maxHp = max;
+    room.door.hp = Math.min(max, Math.max(1, max * ratio));
+    this._doorVisual(room);
+  }
+
+  _doorVisual(room) {
+    const d = room.door;
+    if (!d.leaf) return;
+    const level = Math.max(1, Math.floor(d.level) || 1);
+    if (d.visualLevel === level && d.leaf.children.length) return;
+    d.visualLevel = level;
+    const style = doorStyle(level);
+    if (d.frameParts) {
+      const frameMat = mat(style.frame);
+      for (const part of d.frameParts) part.material = frameMat;
+    }
+    if (d.lamp) d.lamp.material = mat(style.lamp, { emissive: style.lamp, emissiveIntensity: 2.1 });
+    const libCfg = libDoorFor(style);
+    if (!libCfg) { buildDoorLeaf(d.leaf, style); return; }
+    // Upgrade cycles past the fifth use real library doors. Show the code door
+    // at once, then swap in the library door as soon as its file is loaded.
+    if (ModelLibrary.has(libCfg.key)) { buildDoorLeaf(d.leaf, style, libCfg); return; }
+    buildDoorLeaf(d.leaf, style);
+    ModelLibrary.load(libCfg.key).then(() => {
+      if (this.disposed || d.visualLevel !== level) return;
+      buildDoorLeaf(d.leaf, style, libCfg);
+    }).catch(() => {});
+  }
+
+  attackDoor(room, amount) {
+    const d = room.door;
+    if (d.broken) return false;
+    d.hp -= amount;
+    d.hits++;
+    if (d.hp <= 0) {
+      d.hp = 0;
+      d.broken = true;
+      d.leaf.rotation.y = -1.9;
+      d.leaf.position.y = -0.35;
+      d.leaf.rotation.z = 0.5;
+      return true;
+    }
+    return false;
+  }
+
+  repairDoor(room, amount) {
+    const d = room.door;
+    if (d.broken) {
+      d.broken = false;
+      d.leaf.rotation.set(0, 0, 0);
+      d.leaf.position.y = 0;
+      d.hp = Math.min(d.maxHp, amount);
+      return true;
+    }
+    if (d.hp >= d.maxHp) return false;
+    d.hp = Math.min(d.maxHp, d.hp + amount);
+    return true;
+  }
+
+  upgradeDoor(room) {
+    room.door.level++;
+    this.refreshDoor(room);
+    room.door.hp = room.door.maxHp;
+    return true;
+  }
+
+  /* ----------------------------- runtime ----------------------------- */
+  update(dt, focus) {
+    this.time += dt;
+    const t = this.time;
+    if (this.dressingZones.length) updateInteriorDressing(this, focus);
+
+    for (const room of this.rooms) {
+      const d = room.door;
+      if (d.broken) continue;
+      // survivors inside or next to the room push the door open
+      let open = 0;
+      if (room.owner === 'player') {
+        const dx = focus.x - d.x, dz = focus.z - d.z;
+        if (dx * dx + dz * dz < 14) open = 1;
+      }
+      if (!open && room.owner && room.owner !== 'player' && room.ai) {
+        const a = room.ai;
+        const dx = a.x - d.x, dz = a.z - d.z;
+        if (dx * dx + dz * dz < 10) open = 1;
+      }
+      d.open = lerp(d.open, open, damp(7, dt));
+      d.leaf.rotation.y = -d.open * 1.75;
+    }
+
+    for (const l of this.lights) {
+      if (!l.flicker) continue;
+      const f = Math.sin(t * 9 + l.fixture.phase) * Math.sin(t * 2.7 + l.fixture.phase * 2);
+      const on = f > -0.85 ? 1 : 0.15;
+      l.light.intensity = l.base * on * (this.lightScale ?? 1);
+      if (l.fixture.panel) l.fixture.panel.material.emissiveIntensity = on * 1.6;
+    }
+
+    for (const s of this.scrap) {
+      if (s.taken) continue;
+      if (s.mesh.userData.glint) {
+        s.mesh.userData.glint.position.y = 0.26 + Math.sin(t * 2.2 + s.x) * 0.03;
+        s.mesh.userData.glint.material.emissiveIntensity = 1 + Math.sin(t * 4 + s.z) * 0.5;
+      }
+      s.mesh.rotation.y += dt * 0.02;
+    }
+  }
+
+  resetScrap() {
+    for (const s of this.scrap) {
+      s.taken = false;
+      s.mesh.visible = true;
+    }
+  }
+
+  get doorList() { return this.doors; }
+
+  dispose() {
+    // Shared geometries and materials stay cached for the next match.
+    this.disposed = true;
+    this.dressingZones = [];
+    this.group.traverse((o) => { if (o.isMesh && o.parent && (o.parent.name || '').startsWith('dress:')) o.geometry.dispose?.(); });
+    this.group.removeFromParent();
+  }
+}

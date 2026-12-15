@@ -1,0 +1,3 @@
+Site ID: dfd901c6-1027-4b0a-b2dc-33ff536a305f
+Name: HAUNTE HALL — Nightfall
+Deploy manifest: site/manifest.json

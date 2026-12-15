@@ -1,0 +1,269 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap
+} from '../src/core/utils.js';
+import {
+  STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
+  CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost
+} from '../src/data/content.js';
+import { scoreRoom, pickAssaultRoom, liveDefense } from '../src/core/MonsterBrain.js';
+import { expansionSlotPositions } from '../src/core/RoomLayout.js';
+
+test('clamp and lerp stay in range', () => {
+  assert.equal(clamp(5, 0, 3), 3);
+  assert.equal(clamp(-1, 0, 3), 0);
+  assert.equal(clamp(2, 0, 3), 2);
+  assert.equal(lerp(0, 10, 0.25), 2.5);
+});
+
+test('doublingCost doubles each level', () => {
+  const base = { cash: 100, scrap: 10 };
+  assert.deepEqual(doublingCost(base, 1), { cash: 100, scrap: 10 });
+  assert.deepEqual(doublingCost(base, 2), { cash: 200, scrap: 20 });
+  assert.deepEqual(doublingCost(base, 3), { cash: 400, scrap: 40 });
+  assert.deepEqual(doublingCost(base, 0), { cash: 100, scrap: 10 });
+});
+
+test('format helpers', () => {
+  assert.equal(fmt(999), '999');
+  assert.equal(fmt(1500), '1.5k');
+  assert.equal(fmtTime(65), '1:05');
+  assert.equal(fmtTime(9), '9s');
+});
+
+test('seeded rng is stable and in range', () => {
+  const a = makeRng(seedFromString('ashwood'));
+  const b = makeRng(seedFromString('ashwood'));
+  for (let i = 0; i < 20; i++) {
+    const v = a();
+    assert.equal(v, b());
+    assert.ok(v >= 0 && v < 1);
+  }
+  assert.notEqual(seedFromString('ashwood'), seedFromString('blackwood'));
+});
+
+test('circleRectOverlap detects hits', () => {
+  assert.equal(circleRectOverlap(0, 0, 1, -0.5, -0.5, 0.5, 0.5), true);
+  assert.equal(circleRectOverlap(3, 0, 1, -0.5, -0.5, 0.5, 0.5), false);
+});
+
+test('structure list has the missile battery', () => {
+  assert.equal(Object.keys(STRUCTURES).length, 17);
+  const missile = STRUCTURES.missile;
+  assert.ok(missile);
+  assert.equal(missile.kind, 'defense');
+  assert.equal(missile.cost.cash, 800);
+  assert.equal(missile.cost.scrap, undefined);
+  assert.equal(missile.upgrade.cash, 680);
+  assert.equal(missile.upgrade.scrap, undefined);
+  assert.equal(missile.damage, 55);
+  assert.equal(missile.fireRate, 0.45);
+  assert.equal(missile.range, 13);
+  assert.ok(missile.rangePerLevel > 0);
+  assert.equal(missile.splash, 2.6);
+  assert.ok(BUILD_ORDER.includes('missile'));
+});
+
+test('scrap is only used for repairs and Repair Station upgrades', () => {
+  for (const [id, def] of Object.entries(STRUCTURES)) {
+    if (id === 'repairStation') {
+      assert.equal(def.cost.scrap || 0, 0);
+      assert.ok(def.upgrade.scrap > 0);
+      assert.equal(def.upgrade.cash || 0, 0);
+      continue;
+    }
+    assert.equal(def.cost.scrap || 0, 0, `${id} build uses scrap`);
+    assert.equal(def.upgrade?.scrap || 0, 0, `${id} upgrade uses scrap`);
+  }
+  // Turrets cost money only and gain range at every level.
+  for (const id of ['turret', 'missile']) {
+    const def = STRUCTURES[id];
+    assert.ok(def.cost.cash > 0 && !def.cost.scrap);
+    assert.ok(def.upgrade.cash > 0 && !def.upgrade.scrap);
+    assert.ok(def.rangePerLevel > 0);
+    assert.ok(def.range + def.rangePerLevel > def.range);
+  }
+  assert.equal(STRUCTURES.turret.cost.cash, 250);
+});
+
+test('door upgrades cost cash to level 6, then gold and electric', () => {
+  for (let lvl = 1; lvl <= 5; lvl++) {
+    const c = doorUpgradeCost(lvl);
+    assert.ok(c.cash > 0);
+    assert.equal(c.gold || 0, 0);
+    assert.equal(c.power || 0, 0);
+    assert.equal(c.scrap || 0, 0);
+  }
+  assert.deepEqual(doorUpgradeCost(1), { cash: 160 });
+  assert.deepEqual(doorUpgradeCost(5), { cash: 2560 });
+  assert.deepEqual(doorUpgradeCost(6), { gold: 10, power: 1200 });
+  assert.deepEqual(doorUpgradeCost(7), { gold: 20, power: 2400 });
+  assert.equal(DOOR_UPGRADE.cashLevels, 6);
+  assert.equal(STRUCTURES.goldOre.gold, 1);
+});
+
+test('repair station heals more door health faster at higher levels', () => {
+  const def = STRUCTURES.repairStation;
+  const perSecond = (lvl) => (def.repair + (lvl - 1) * def.repairPerLevel)
+    / Math.max(def.repairMinInterval, def.repairInterval - (lvl - 1) * def.repairIntervalStep);
+  assert.ok(perSecond(2) > perSecond(1));
+  assert.ok(perSecond(5) > perSecond(2));
+  assert.ok(def.repairInterval > def.repairMinInterval);
+});
+
+test('four maps have distinct layouts', () => {
+  assert.equal(MAPS.length, 4);
+  const byId = Object.fromEntries(MAPS.map((m) => [m.id, m]));
+  assert.equal(byId.blackwood.layout.ring, false);
+  assert.equal(byId.blackwood.layout.banks, 1);
+  assert.equal(byId.hollowcreek.layout.ring, true);
+  assert.equal(byId.hollowcreek.layout.banks, 1);
+  assert.equal(byId.ashwood.layout.ring, true);
+  assert.equal(byId.ashwood.layout.banks, 2);
+  assert.ok(byId.hollowcreek.sizePool.includes('small'));
+  assert.ok(byId.ashwood.sizePool.includes('grand'));
+  // New chapel map: ring halls, five nights, and The Warden in its pool.
+  assert.equal(byId.chapel.layout.ring, true);
+  assert.equal(byId.chapel.nights, 5);
+  assert.equal(byId.chapel.difficulty, 3);
+  assert.ok(byId.chapel.monsterPool.includes('warden'));
+  assert.equal(byId.chapel.monsterPool[byId.chapel.monsterPool.length - 1], 'nightmare');
+  assert.ok(byId.chapel.sizePool.every((s) => ['small', 'medium', 'wide', 'large'].includes(s)));
+});
+
+test('monster roster is complete', () => {
+  assert.equal(MONSTERS.length, 7);
+  const ids = MONSTERS.map((m) => m.id);
+  for (const id of ['stalker', 'brute', 'phantom', 'screamer', 'butcher', 'nightmare', 'warden']) {
+    assert.ok(ids.includes(id), id);
+  }
+  const warden = MONSTERS.find((m) => m.id === 'warden');
+  assert.equal(warden.unlock, 10);
+  for (const a of warden.abilities) assert.ok(ABILITIES[a], `missing ability ${a}`);
+  assert.ok(warden.stats.doorDamage > 0 && warden.stats.hp > 0 && warden.stats.hearing > 0);
+});
+
+test('generator output and ore costs scale together', () => {
+  const gen = STRUCTURES.generator;
+  assert.equal(gen.power, 8);
+  assert.equal(gen.scrap, 0.5);
+  // Level 1..5 output doubles each level.
+  for (let lvl = 1; lvl <= 5; lvl++) {
+    assert.equal(gen.power * 2 ** (lvl - 1), 8 * 2 ** (lvl - 1));
+    assert.equal(gen.scrap * 2 ** (lvl - 1), 0.5 * 2 ** (lvl - 1));
+  }
+  // Ore costs double each tier (510, 1020, 2040, 4080 electric).
+  const ores = ['copperOre', 'silverOre', 'goldOre', 'crystalOre'].map((id) => STRUCTURES[id]);
+  assert.deepEqual(ores.map((o) => o.cost.power), [510, 1020, 2040, 4080]);
+  assert.deepEqual(ores.map((o) => o.income), [8, 40, 200, 1200]);
+  // Each tier pays back faster per unit of electric than the one before.
+  const payback = ores.map((o) => o.cost.power / o.income);
+  for (let i = 1; i < payback.length; i++) assert.ok(payback[i] < payback[i - 1]);
+  // First ore is reachable in one 70 s prep with a level-1 generator.
+  assert.ok(ores[0].cost.power <= 66 * gen.power);
+  // All ores cost electric only.
+  for (const o of ores) {
+    assert.equal(o.cost.cash || 0, 0);
+    assert.equal(o.cost.scrap || 0, 0);
+  }
+});
+
+test('expansion gear costs 10k cash and makes 5x build spots', () => {
+  const ex = STRUCTURES.expand;
+  assert.ok(ex);
+  assert.deepEqual(ex.cost, { cash: 10000 });
+  assert.equal(ex.upgrade, undefined);
+  assert.equal(BUILD_ORDER[BUILD_ORDER.length - 1], 'expand');
+  const room = { minX: 0, maxX: 10, minZ: 0, maxZ: 8, center: { x: 5, z: 4 }, door: { x: 5, z: 0 }, slots: new Array(12).fill(0) };
+  const spots = expansionSlotPositions(room, 12);
+  assert.equal(spots.length, 60);
+  for (const p of spots) {
+    assert.ok(p.x > room.minX && p.x < room.maxX && p.z > room.minZ && p.z < room.maxZ);
+  }
+  // Doorway approach stays clear.
+  assert.equal(spots.some((p) => Math.abs(p.x - 5) < 1.25 && p.z < 1.6), false);
+  // Every room size ends with exactly 5x spots.
+  for (const base of [10, 12, 14, 15, 16]) {
+    const r = { minX: 0, maxX: 10, minZ: 0, maxZ: 8, door: { x: 5, z: 0 }, slots: new Array(base).fill(0) };
+    assert.equal(expansionSlotPositions(r, base).length, base * 5);
+  }
+});
+
+test('mutation chains unlock tier 2 after tier 1', () => {
+  const byId = Object.fromEntries(MUTATIONS.map((m) => [m.id, m]));
+  assert.equal(MUTATION_CHAINS.tank.name, 'Tank Chain');
+  assert.equal(byId.tank.requires, 'hide');
+  assert.equal(byId.shadow.requires, 'shade');
+  assert.equal(byId.mimic.requires, 'softstep');
+  assert.equal(byId.infiltrator.requires, 'frenzy');
+  for (const m of MUTATIONS) {
+    if (m.tier === 2) assert.ok(m.requires && byId[m.requires]?.chain === m.chain);
+    else assert.equal(m.requires, undefined);
+  }
+  // Tank: +40% strength and health on top of Thick Hide.
+  const m = { maxHp: 100, hp: 100, damageMult: 1, speedBase: 3, attackCdMult: 1, grow(s) { this.scale = s; } };
+  byId.hide.apply(m); byId.tank.apply(m);
+  assert.equal(m.maxHp, Math.round(130 * 1.4)); assert.equal(m.hp, m.maxHp);
+  assert.equal(Math.round(m.damageMult * 100) / 100, 1.4); assert.equal(m.scale, 1.12);
+  // Shadow: cameras and alarms ignore it; turrets still target it (no turret flag is set).
+  const sh = { maxHp: 100, hp: 100 };
+  byId.shade.apply(sh); byId.shadow.apply(sh);
+  assert.equal(sh.undetectedBySecurity, true);
+  assert.equal(sh.cameraRangeMult, 0.5);
+  assert.equal(sh.turretHidden, undefined);
+  // Mimic and Infiltrator unlock their abilities.
+  const mm = { maxHp: 100, hp: 100, speedBase: 3 };
+  byId.softstep.apply(mm); byId.mimic.apply(mm); byId.infiltrator.apply(mm);
+  assert.equal(mm.hasMimic, true); assert.equal(mm.hasInfiltrator, true);
+  assert.ok(ABILITIES.disguise && ABILITIES.clones);
+  // Every mutation costs blood; survivors give a lot more than doors and gear.
+  for (const x of MUTATIONS) assert.ok(x.cost > 0, x.id);
+  assert.ok(BLOOD_REWARD.survivor > BLOOD_REWARD.door * 5);
+  assert.ok(BLOOD_REWARD.door > BLOOD_REWARD.structure);
+  // Chains upgrade again and again; each step costs more blood but adds power.
+  assert.ok(chainUpgradeCost('tank', 1) > chainUpgradeCost('tank', 0));
+  const beforeHp = m.maxHp, beforeDmg = m.damageMult;
+  CHAIN_UPGRADES.tank.apply(m);
+  CHAIN_UPGRADES.tank.apply(m);
+  assert.ok(m.maxHp > beforeHp && m.damageMult > beforeDmg);
+  const sh2 = { ...sh, turretRangeMult: 1 };
+  CHAIN_UPGRADES.shadow.apply(sh2);
+  assert.ok(sh2.turretRangeMult < 1 && sh2.turretRangeMult >= 0.35);
+  assert.equal(sh2.undetectedBySecurity, true);
+  const mm2 = { ...mm };
+  CHAIN_UPGRADES.infiltrator.apply(mm2);
+  CHAIN_UPGRADES.infiltrator.apply(mm2);
+  assert.equal(mm2.cloneCount, 4);
+  assert.equal(mm2.cloneLife, 24 + 12);
+  // Reaver chain: Whet opens it, Reaver adds damage and faster attacks, repeats scale.
+  assert.equal(byId.reaver.requires, 'whet');
+  assert.equal(MUTATION_CHAINS.reaver.name, 'Reaver Chain');
+  assert.ok(CHAIN_UPGRADES.reaver && chainUpgradeCost('reaver', 0) === 450);
+  const rv = { maxHp: 100, hp: 100, damageMult: 1, speedBase: 3, attackCdMult: 1, grow(s) { this.scale = s; } };
+  byId.whet.apply(rv); byId.reaver.apply(rv);
+  assert.ok(Math.abs(rv.damageMult - 1.15 * 1.25) < 1e-9);
+  assert.ok(Math.abs(rv.attackCdMult - 0.85) < 1e-9);
+  assert.ok(Math.abs(rv.speedBase - 3 * 1.08) < 1e-9);
+  assert.equal(rv.scale, 1.08);
+  const dmgBefore = rv.damageMult, cdBefore = rv.attackCdMult;
+  CHAIN_UPGRADES.reaver.apply(rv);
+  assert.ok(rv.damageMult > dmgBefore && rv.attackCdMult < cdBefore);
+});
+
+test('monster brain picks weak rooms and remembers defended ones', () => {
+  const mk = (id, hp, owner = 'bot', trait = 'normal') => ({ id, name: id, owner, trait, door: { hp, maxHp: 100, broken: false }, structures: [] });
+  const intel = {};
+  const intelFor = (r) => intel[r.id] || {};
+  const rand = () => 0.5;
+  const rooms = [mk('strong', 100), mk('weak', 20), mk('player', 100, 'player')];
+  assert.equal(pickAssaultRoom(rooms, intelFor, { random: rand }).id, 'weak');
+  const defended = mk('defended', 100, 'player');
+  defended.structures = [{ kind: 'turret', built: true, dead: false }, { kind: 'missile', built: true, dead: false }, { kind: 'electricTrap', built: true, dead: false }];
+  assert.ok(scoreRoom(defended, {}, { threat: liveDefense(defended).threat, random: rand }) < scoreRoom(mk('open', 100), {}, { random: rand }));
+  const room = mk('r', 100);
+  const fresh = scoreRoom(room, {}, { random: rand });
+  assert.ok(scoreRoom(room, { fails: 2, threat: 6 }, { random: rand }) < fresh);
+  assert.ok(scoreRoom(room, { breaks: 2 }, { random: rand }) > fresh);
+});

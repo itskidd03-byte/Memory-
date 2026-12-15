@@ -1,0 +1,12 @@
+{
+  "appId": "com.hauntehall.nightfall",
+  "appName": "Haunte Hall",
+  "webDir": "dist",
+  "backgroundColor": "#060608",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

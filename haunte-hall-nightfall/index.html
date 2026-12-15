@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0a0c" />
+  <meta name="description" content="HAUNTE HALL - Nightfall: low-poly 3D horror survival and tower defense. Claim a bedroom, build defenses, survive the night." />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>HAUNTE HALL — Nightfall</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene"></canvas>
+
+    <!-- ======================= HUD ======================= -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="vitals">
+          <div class="stat"><span class="label">HEALTH</span>
+            <div class="bar"><i id="bar-health"></i><em id="txt-health">100</em></div>
+          </div>
+          <div class="stat"><span class="label">STAMINA</span>
+            <div class="bar stamina"><i id="bar-stamina"></i></div>
+          </div>
+          <div class="resources">
+            <span class="res cash"><b id="res-cash">500</b><small>cash</small></span>
+            <span class="res scrap"><b id="res-scrap">100</b><small>scrap</small></span>
+            <span class="res power"><b id="res-power">0</b><small>electric</small></span>
+            <span class="res gold"><b id="res-gold">0</b><small>gold</small></span>
+            <span class="res research"><b id="res-research">0</b><small>research</small></span>
+            <span class="res blood"><b id="res-blood">0</b><small>blood</small></span>
+          </div>
+        </div>
+        <div class="night-panel">
+          <div class="night" id="txt-night">NIGHT 1</div>
+          <div class="phase" id="txt-phase">PREPARATION</div>
+          <div class="clock"><i id="bar-clock"></i></div>
+          <div class="threat" id="txt-threat">All quiet</div>
+          <div class="mutator hidden" id="txt-mutator"></div>
+        </div>
+        <div class="right-top">
+          <canvas id="minimap" width="196" height="196"></canvas>
+          <div class="door-widget" id="door-widget">
+            <span class="label">DOOR</span>
+            <div class="bar door"><i id="bar-door"></i></div>
+            <button id="btn-repair-door" class="mini">REPAIR</button>
+          </div>
+          <div class="icon-buttons">
+            <button id="btn-pause" class="icon-btn" title="Pause">II</button>
+            <button id="btn-fullscreen" class="icon-btn" title="Fullscreen">⛶</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <div id="joystick" class="joystick"><div class="stick" id="stick"></div></div>
+        <div class="hint" id="txt-hint">WASD or drag the stick to move</div>
+      </div>
+
+      <div class="hud-bottom-right">
+        <div class="action-grid">
+          <button class="act primary" id="btn-interact">E<small>USE</small></button>
+          <button class="act" id="btn-attack">ATK<small>SPACE</small></button>
+          <button class="act" id="btn-build">BUILD<small>B</small></button>
+          <button class="act" id="btn-evolve">EVOLVE<small>M</small></button>
+          <button class="act" id="btn-hide">HIDE<small>H</small></button>
+        </div>
+        <div class="abilities" id="abilities"></div>
+      </div>
+
+      <div id="arrange-bar" class="arrange-bar hidden">
+        <span>REARRANGE · Game is paused. Tap a structure, then a glowing free slot.</span>
+        <button id="btn-arrange-done">DONE</button>
+      </div>
+      <div id="prompt" class="prompt hidden"></div>
+      <div id="toasts" class="toasts"></div>
+      <div id="warning" class="warning hidden">SOMETHING IS AT YOUR DOOR</div>
+      <div id="tutorial" class="tutorial hidden">
+        <div class="tutorial-head"><b id="tutorial-title">FIRST NIGHT</b><button id="btn-tutorial-skip" class="mini">SKIP</button></div>
+        <ol id="tutorial-list"></ol>
+      </div>
+      <div id="captions" class="captions"></div>
+      <div id="boss-bar" class="boss-bar hidden">
+        <span id="boss-name">THE NIGHTMARE</span>
+        <div class="bar"><i id="bar-boss"></i></div>
+      </div>
+    </div>
+
+    <!-- ======================= Pause ======================= -->
+    <div id="pause" class="screen hidden">
+      <div class="panel narrow">
+        <h2>PAUSED</h2>
+        <p class="muted" id="pause-info"></p>
+        <p class="muted hidden" id="pause-tip">Rearrange: move your built structures to other free slots. The game stays paused.</p>
+        <button class="big" id="btn-resume">RESUME</button>
+        <button id="btn-arrange">REARRANGE ROOM</button>
+        <button id="btn-pause-settings">SETTINGS</button>
+        <button class="danger" id="btn-quit">LEAVE MATCH</button>
+      </div>
+    </div>
+
+    <!-- ======================= Main menu ======================= -->
+    <div id="menu" class="screen">
+      <div class="menu-bg"></div>
+      <div class="menu-wrap">
+        <header class="brand">
+          <p class="kicker">LOW-POLY HORROR SURVIVAL</p>
+          <h1>HAUNTE HALL</h1>
+          <p class="tagline">Claim a room. Build the doors. Live until dawn.</p>
+          <p class="music-credit">Music credits: crazykidd</p>
+        </header>
+        <nav class="menu-nav">
+          <button class="menu-item primary" data-mode="solo">
+            <b>SOLO SURVIVAL</b><span>Survive four nights against the dark</span>
+          </button>
+          <button class="menu-item" data-mode="endless">
+            <b>ENDLESS RUN</b><span>No final dawn — survive night after night</span>
+          </button>
+          <button class="menu-item" data-mode="monster">
+            <b>MONSTER MODE</b><span>Hunt the survivors as the creature</span>
+          </button>
+          <button class="menu-item" id="btn-online">
+            <b>PLAY ONLINE</b><span>Co-op room link, cloud save and leaderboards</span>
+          </button>
+        </nav>
+        <div class="menu-row">
+          <button id="btn-profile">PROFILE</button>
+          <button id="btn-achievements">ACHIEVEMENTS</button>
+          <button id="btn-settings">SETTINGS</button>
+          <button id="btn-help">HOW TO PLAY</button>
+          <button id="btn-daily">DAILY RUN</button>
+          <button id="btn-haunt">HAUNT LIST</button>
+          <button id="btn-install" class="hidden">INSTALL APP</button>
+        </div>
+        <p class="version" id="menu-profile-line">Level 1 · 0 XP</p>
+        <p class="goal" id="menu-goal"></p>
+        <p class="offline" id="offline-status" aria-live="polite"></p>
+      </div>
+      <aside class="menu-side">
+        <h3>THE DORM</h3>
+        <p>Blackwood Dormitory. Lights out at midnight. The things in the halls hear every step you take.</p>
+        <ul>
+          <li>4 dorms, 12–20 bedrooms per map, with 10–16 build spots</li>
+          <li>7 monsters, including The Warden, each with its own hunt</li>
+          <li>17 structures, from beds to wall-piercing turrets, Expansion Gear and electric-bought ores</li>
+          <li>AI survivors with their own plans, and monsters that learn your defenses</li>
+          <li>Blood mutations: upgrade Tank, Shadow, Mimic, Infiltrator and Reaver chains again and again</li>
+          <li>Endless Run with growing waves</li>
+        </ul>
+        <p class="credit">Art direction: enhanced low-poly. Built with Three.js. Packs and asset links in ASSETS.md.<br>Music credits: crazykidd (see docs/CREDITS.md).</p>
+      </aside>
+    </div>
+
+    <!-- ======================= Character select ======================= -->
+    <div id="char-select" class="screen hidden">
+      <div class="panel wide">
+        <h2 id="char-title">CHOOSE YOUR SURVIVOR</h2>
+        <p class="muted" id="char-sub">Each survivor starts the same. Your choices in the dorm decide the night.</p>
+        <div class="card-grid" id="char-grid"></div>
+        <div class="panel-actions">
+          <button id="btn-char-back" class="ghost">BACK</button>
+          <button id="btn-char-next" class="primary">NEXT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Map select ======================= -->
+    <div id="map-select" class="screen hidden">
+      <div class="panel wide">
+        <h2>CHOOSE THE DORM</h2>
+        <div class="difficulty-row hidden" id="difficulty-row">
+          <span class="label">DIFFICULTY</span>
+          <div class="difficulty-buttons" id="difficulty-buttons"></div>
+          <p class="muted small" id="difficulty-desc"></p>
+        </div>
+        <div class="card-grid maps" id="map-grid"></div>
+        <div class="panel-actions">
+          <button id="btn-map-back" class="ghost">BACK</button>
+          <button id="btn-raid" class="ghost hidden">RAID SAVED DORM</button>
+          <button id="btn-map-next" class="primary">ENTER THE DORM</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Mutation choice ======================= -->
+    <div id="mutation" class="screen mutation-screen hidden">
+      <div class="panel narrow">
+        <h2>EVOLVE</h2>
+        <p class="muted" id="mutation-sub">Choose one mutation. Finish a chain to unlock Tank, Shadow, Mimic and Infiltrator.</p>
+        <div class="mutation-grid" id="mutation-grid"></div>
+        <div class="panel-actions">
+          <button id="btn-mutation-close" class="ghost">CLOSE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Results ======================= -->
+    <div id="results" class="screen hidden">
+      <div class="panel">
+        <h2 id="res-title">YOU SURVIVED</h2>
+        <p class="muted" id="res-sub"></p>
+        <p class="recap hidden" id="res-recap"></p>
+        <div class="stats-list" id="res-stats"></div>
+        <div class="rewards" id="res-rewards"></div>
+        <div class="panel-actions">
+          <button class="ghost" id="btn-results-menu">MAIN MENU</button>
+          <button class="primary" id="btn-results-again">PLAY AGAIN</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Build shop ======================= -->
+    <div id="build-panel" class="drawer hidden">
+      <div class="drawer-head">
+        <h2>BEDROOM CONSTRUCTION</h2>
+        <button id="btn-build-close" class="icon-btn">✕</button>
+      </div>
+      <p class="muted" id="build-room-name">No room claimed</p>
+      <p class="build-res" id="build-res"></p>
+      <div class="build-grid" id="build-grid"></div>
+      <p class="muted small">Select a structure, then tap a build slot in your room. Slots glow when free. Tap any structure to upgrade or repair it. Upgrades have no cap and cost double each level. Scrap is only for repairs and Repair Station upgrades. Ores cost electric and pay cash every second; Gold Ore also pays gold. Generators double their electric and scrap output at each upgrade. Turrets and missile batteries need electric from a generator and fire through walls. Tap a turret or choose one here to see its range circle. Scrap piles in the halls give free scrap. Collect them with USE.</p>
+    </div>
+
+    <!-- ======================= Structure panel ======================= -->
+    <div id="struct-panel" class="drawer hidden">
+      <div class="drawer-head">
+        <h2 id="struct-title">TURRET</h2>
+        <button id="btn-struct-close" class="icon-btn">✕</button>
+      </div>
+      <p class="muted" id="struct-desc"></p>
+      <div class="stats-list compact" id="struct-stats"></div>
+      <div class="panel-actions column">
+        <button class="primary" id="btn-struct-upgrade">UPGRADE</button>
+        <button id="btn-struct-repair">REPAIR</button>
+        <button class="danger" id="btn-struct-destroy">SALVAGE</button>
+      </div>
+    </div>
+
+    <!-- ======================= Generic info screens ======================= -->
+    <div id="info-screen" class="screen hidden">
+      <div class="panel wide">
+        <h2 id="info-title">INFO</h2>
+        <div id="info-body" class="info-body"></div>
+        <div class="panel-actions">
+          <button class="primary" id="btn-info-close">CLOSE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Online ======================= -->
+    <div id="online-screen" class="screen hidden">
+      <div class="panel wide">
+        <h2>PLAY ONLINE</h2>
+        <p class="muted" id="online-status"></p>
+        <div id="online-body"></div>
+        <div class="panel-actions">
+          <button id="btn-online-back" class="ghost">BACK</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="loading" class="screen">
+      <div class="loader">
+        <h1>HAUNTE HALL</h1>
+        <p id="loading-text">Waking the dorm…</p>
+        <div class="load-bar"><i id="load-fill"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

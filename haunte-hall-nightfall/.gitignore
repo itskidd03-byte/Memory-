@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dist-pages/
+.DS_Store
+*.log
+shots/
+
+# Android build output
+android/.gradle/
+android/app/build/
+android/local.properties
+android/build/
+*.jks
+*.keystore
+keystore.properties
+android/keystore/
+
+# Local Android build artifacts
+builds/

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Privacy — HAUNTE HALL: Nightfall</title>
+<meta name="theme-color" content="#0b0d12">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 32px 20px 64px;
+    background: radial-gradient(120% 90% at 50% 0%, #1a1f2b 0%, #0b0d12 60%, #07080b 100%);
+    color: #d9d4c7; font: 16px/1.6 Georgia, 'Times New Roman', serif;
+  }
+  main { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 30px; letter-spacing: .14em; text-transform: uppercase; color: #f0e6cf; margin: 0 0 6px; }
+  h2 { font-size: 18px; letter-spacing: .08em; text-transform: uppercase; color: #e8cf8d; margin: 32px 0 8px; }
+  p, li { color: #c3bdb0; }
+  .sub { color: #8d8779; font-size: 13px; letter-spacing: .18em; text-transform: uppercase; margin-bottom: 28px; }
+  a { color: #e8cf8d; }
+  .card { border: 1px solid #2a2f3a; background: #12151c; padding: 18px 20px; border-radius: 6px; }
+  .back { display: inline-block; margin-top: 36px; padding: 10px 18px; border: 1px solid #3a4150; border-radius: 4px; text-decoration: none; letter-spacing: .1em; text-transform: uppercase; font-size: 13px; }
+  .back:hover { border-color: #e8cf8d; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Privacy</h1>
+  <div class="sub">HAUNTE HALL — Nightfall · 15 December 2026</div>
+
+  <div class="card">
+    <p>HAUNTE HALL: Nightfall runs on your device. It has no accounts, no sign-in and no advertising. Solo play sends nothing. The optional <strong>PLAY ONLINE</strong> screen uses our own API to carry co-op room links, cloud saves and leaderboards.</p>
+  </div>
+
+  <h2>What the game stores on your device</h2>
+  <p>The game saves progress in your browser's or app's local storage on this device:</p>
+  <ul>
+    <li>Settings: sound, music, quality, control options.</li>
+    <li>Progress: unlocked survivors and monsters, achievements, best nights, currency and upgrades.</li>
+    <li>A small error log (up to 8 entries) so you can report a crash. It stays on this device and is never uploaded.</li>
+    <li>A random player key (for example <code>hh-…</code>) and the display name you type for online play. These stay in local storage.</li>
+  </ul>
+  <p>You can delete this data at any time. Open <strong>Profile</strong> in the game and use <strong>Clear error log</strong>, or clear site data in your browser settings. Clearing site data removes all progress and the local player key.</p>
+
+  <h2>What PLAY ONLINE sends</h2>
+  <p>Only when you use PLAY ONLINE, the game calls its own API (<code>hauntehall-api</code>, hosted with Supabase in the project "Memory api", in a separate set of <code>hauntehall_*</code> tables):</p>
+  <ul>
+    <li><strong>Co-op rooms:</strong> room code, dorm and mode, the display name you type, your random player key, room and player status, and the live match snapshot the host publishes (night, phase, timer, health, cash, scrap, electric, door health, kills, win/loss). Guests can send short ready, cheer and help pings.</li>
+    <li><strong>Cloud save:</strong> a copy of your save profile (settings, progress, unlocks, achievements, stats) when you press <strong>Upload save</strong>. <strong>Download save</strong> reads it back.</li>
+    <li><strong>Leaderboards:</strong> your display name, board (Endless or Daily), dorm, mode, nights/score, survivor or monster id and the date when a run ends.</li>
+  </ul>
+  <p>No email address, no account, no location, no contacts and no advertising identifier is sent. The API host (Supabase) and its network may keep standard request logs (IP address, time) to run and protect the service.</p>
+
+  <h2>Retention and deletion</h2>
+  <ul>
+    <li>Rooms, players and pings are deleted when the host closes the room, and unclaimed rooms expire within 6 hours.</li>
+    <li>A cloud save stays until you upload a new one. You can overwrite it at any time. A cloud save is tied to the random player key in this browser; clearing site data loses access to it.</li>
+    <li>Leaderboard entries stay on the board. To remove one, contact the developer.</li>
+    <li>You do not need PLAY ONLINE to play the game.</li>
+  </ul>
+
+  <h2>What the game does not collect</h2>
+  <ul>
+    <li>No name, email address or account details.</li>
+    <li>No location, contacts, camera or microphone access.</li>
+    <li>No analytics, tracking pixels or advertising identifiers.</li>
+    <li>No automatic upload of error logs or saves.</li>
+  </ul>
+
+  <h2>Hosting</h2>
+  <p>The game files are served by a static web host. The host may keep standard request logs (IP address, time, requested file) to run and protect the service. The game does not add any tracking to those requests.</p>
+
+  <h2>Android app</h2>
+  <p>The Android build asks for internet access only for the optional PLAY ONLINE features. All game files are bundled in the app, so solo play works in airplane mode. The app may use vibration for touch feedback if haptics are on.</p>
+
+  <h2>Children</h2>
+  <p>The game is a horror survival game and is not directed at young children. It collects no personal data from any player.</p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes, the new text appears on this page. This version is dated 15 December 2026.</p>
+
+  <a class="back" href="./">Back to the hall</a>
+</main>
+</body>
+</html>
