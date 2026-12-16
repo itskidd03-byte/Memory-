@@ -15,12 +15,27 @@ export const SOUNDTRACK = [
   { key: 'monster', title: 'Coffin' },
   { key: 'escalation', title: 'Raised by the Pain' },
   { key: 'death', title: 'The Antidote Is The Same' },
-  { key: 'victory', title: 'Through The War' }
+  { key: 'victory', title: 'Through The War' },
+  { key: 'i-aint-tripping', title: "I Ain't Tripping" },
+  { key: 'id-kill-for-her', title: "I'd Kill For Her" },
+  { key: 'put-the-page-between', title: 'Put the Page Between' },
+  { key: 'leave-me-something', title: "Leave Me Something That's Mine" },
+  { key: 'men-dont-cry', title: "Men Don't Cry" },
+  { key: 'painting-scenes', title: 'Painting Scenes' },
+  { key: 'glass-in-my-eyes', title: 'Glass in My Eyes' },
+  { key: 'necks-tucked', title: 'Necks Tucked' },
+  { key: 'glass-on-my-knuckles', title: 'Glass on My Knuckles' },
+  { key: 'with-the-business', title: 'With The Business' },
+  { key: 'you-still-had-more-songs', title: 'You Still Had More Songs' },
+  { key: 'laughing-dying-inside', title: 'Laughing Dying Inside' },
+  { key: 'kingdom-of-pain', title: 'Kingdom of Pain' },
+  { key: 'peace', title: 'Peace' },
+  { key: 'damage-was-done', title: 'Damage Was Done' }
 ];
 
 const TRACKS = Object.fromEntries(SOUNDTRACK.map((t) => [t.key, appUrl(`audio/${t.key}.mp3`)]));
 
-/** All eight tracks play in one loop, one after another. State changes never cut or restart a track. */
+/** All tracks play in one loop, one after another. State changes never cut or restart a track. */
 const PLAYLIST = SOUNDTRACK.map((t) => t.key);
 
 export class Audio {

@@ -4,9 +4,14 @@
 
 Music credits: **crazykidd**.
 
-The soundtrack files were supplied by the project owner through a Samsung Quick
-Share link. They are stored in `public/audio/` as 96 kbps mono MP3 files, made
+The soundtrack files were supplied by the project owner through Samsung Quick
+Share links. They are stored in `public/audio/` as 96 kbps mono MP3 files, made
 from the supplied masters with loudness normalisation.
+
+The first link supplied eight tracks. A second link
+(https://quickshare.samsungcloud.com/tT6wfMU3Fsdg, 17 songs) added 15 more
+tracks to the library and refreshed the files for `night.mp3` (Shadows Among
+You) and `boss.mp3` (The Devil She Knows).
 
 | File | Track | Starts on |
 | --- | --- | --- |
@@ -18,8 +23,23 @@ from the supplied masters with loudness normalisation.
 | `escalation.mp3` | Raised by the Pain | Endless Run, night 7 and later |
 | `death.mp3` | The Antidote Is The Same | Defeat screen |
 | `victory.mp3` | Through The War | Victory screen |
+| `i-aint-tripping.mp3` | I Ain't Tripping | Playlist |
+| `id-kill-for-her.mp3` | I'd Kill For Her | Playlist |
+| `put-the-page-between.mp3` | Put the Page Between | Playlist |
+| `leave-me-something.mp3` | Leave Me Something That's Mine | Playlist |
+| `men-dont-cry.mp3` | Men Don't Cry | Playlist |
+| `painting-scenes.mp3` | Painting Scenes | Playlist |
+| `glass-in-my-eyes.mp3` | Glass in My Eyes | Playlist |
+| `necks-tucked.mp3` | Necks Tucked | Playlist |
+| `glass-on-my-knuckles.mp3` | Glass on My Knuckles | Playlist |
+| `with-the-business.mp3` | With The Business | Playlist |
+| `you-still-had-more-songs.mp3` | You Still Had More Songs | Playlist |
+| `laughing-dying-inside.mp3` | Laughing Dying Inside | Playlist |
+| `kingdom-of-pain.mp3` | Kingdom of Pain | Playlist |
+| `peace.mp3` | Peace | Playlist |
+| `damage-was-done.mp3` | Damage Was Done | Playlist |
 
-All eight tracks play in one continuous playlist, one after another, in the
+All 23 tracks play in one continuous playlist, one after another, in the
 order below. When a track ends the next one starts. Menu changes, game phase
 changes, match start and match end never cut or restart the current track.
 The playlist loops from the last track back to the first. Players can change

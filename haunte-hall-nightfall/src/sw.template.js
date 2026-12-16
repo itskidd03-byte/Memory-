@@ -77,7 +77,7 @@ async function broadcast(message) {
   }));
 }
 
-/* Music is about 22 MB, so it loads after the shell and never blocks activation. */
+/* Music is about 61 MB, so it loads after the shell and never blocks activation. */
 let audioJob = null;
 
 async function cacheAudio() {

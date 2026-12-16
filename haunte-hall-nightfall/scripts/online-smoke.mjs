@@ -82,9 +82,11 @@ const empty = await post('save.get', { playerKey: `nobody_${rnd()}${rnd()}` });
 check(empty.save === null, 'missing cloud save returns null');
 
 await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'mara', nights: 7, score: 7 });
+await post('run.submit', { playerKey: hostKey, name: `${tag}W`, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'wayne', nights: 6, score: 6 });
 await post('run.submit', { playerKey: hostKey, name: tag, board: 'daily', mode: 'solo', mapId: 'blackwood', survivorId: 'mara', nights: 5, score: 5 });
 const board = await post('run.board', { board: 'endless', limit: 25 });
 check(board.runs.some((r) => r.name === tag && r.score === 7), 'endless leaderboard lists the run');
+check(board.runs.some((r) => r.name === `${tag}W` && r.survivorId === 'wayne' && r.score === 6), 'endless leaderboard lists the Wayne run');
 const daily = await post('run.board', { board: 'daily', limit: 25 });
 check(daily.runs.some((r) => r.name === tag && r.score === 5), 'daily leaderboard lists the run');
 
@@ -94,6 +96,9 @@ check(badScore, 'run with score not equal to nights is rejected');
 let badMap = false;
 try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'nowhere', nights: 5, score: 5 }); } catch { badMap = true; }
 check(badMap, 'run with an unknown map is rejected');
+let badSurvivor = false;
+try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'nobody', nights: 5, score: 5 }); } catch { badSurvivor = true; }
+check(badSurvivor, 'run with an unknown survivor is rejected');
 
 const usage = await post('usage', { playerKey: hostKey });
 check(usage.ok && usage.usage.runsLastHour >= 2 && usage.limits.runsPerHour === 12 && /^p[0-9a-f]{16}$/.test(usage.playerId), 'usage shows limits and recent runs');

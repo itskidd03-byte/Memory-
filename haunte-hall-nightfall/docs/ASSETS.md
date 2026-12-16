@@ -479,8 +479,8 @@ Check each licence before commercial release.
 
 ## Audio
 
-The soundtrack is eight MP3 tracks in `public/audio/` (`boss`, `death`,
-`escalation`, `menu`, `monster`, `night`, `prep`, `victory`), supplied by the
+The soundtrack is 23 MP3 tracks in `public/audio/` (see
+[docs/CREDITS.md](CREDITS.md) for the full list), supplied by the
 project owner. **Music credit: crazykidd.** They play as one continuous
 playlist in the order in `docs/CREDITS.md`; state changes never cut or restart
 the current song. The service worker warms the audio

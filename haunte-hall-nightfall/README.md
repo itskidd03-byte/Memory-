@@ -175,7 +175,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   door models from level 6), PBR wood / tile floors, plaster / brick walls,
   grass ground, and imported trees, rocks, ferns and grass tufts outside.
   Torch lighting, flickering lamps, fog, particles, tracer fire, procedural
-  sound effects and a streamed soundtrack of eight tracks by crazykidd.
+  sound effects and a streamed soundtrack of 23 tracks by crazykidd.
   Players can change the song with PREV and NEXT on the main menu or in Settings.
 - **Dorm interiors:** real wall, window, doorway, floor and furniture pieces from
   four imported interiors dress the playable dorm on top of the tile grid —
@@ -320,7 +320,7 @@ The build is a static web app, so it runs in any modern WebView.
 Android and choose "Add to home screen". The manifest requests landscape,
 fullscreen and a 192/512 icon. The build writes `dist/sw.js`, a service worker
 that caches the whole app shell (about 45 MB: script, styles, model library and
-texture sets) during install, then caches the eight music tracks (about 22 MB)
+texture sets) during install, then caches the 23 music tracks (about 61 MB)
 in the background. The menu shows "Saving files for offline play… N%" and then
 "Offline ready · play without internet". After that the game starts and plays
 with no network. The Android app skips the worker: all files are inside the app

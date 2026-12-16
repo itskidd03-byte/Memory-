@@ -33,7 +33,7 @@ if (!sw.includes('missile_turret.glb')) problems.push('sw.js does not list the m
 if (!html.includes('id="offline-status"')) problems.push('index.html has no offline status line');
 if (!sw.includes('fetchWithRetry') || !sw.includes("addEventListener('install'")) problems.push('sw.js is not the offline-first worker');
 
-// Every file the worker caches must exist, and all eight music tracks must be cached.
+// Every file the worker caches must exist, and every soundtrack track must be cached.
 const shellMatch = sw.match(/const SHELL = (\[.*?\]);/s);
 const audioMatch = sw.match(/const AUDIO = (\[.*?\]);/s);
 if (!shellMatch || !audioMatch) {
@@ -45,9 +45,13 @@ if (!shellMatch || !audioMatch) {
     const rel = url.startsWith(base) ? url.slice(base.length) : url.replace(/^\/+/, '');
     if (!existsSync(join(dist, rel))) problems.push(`sw.js lists missing file ${url}`);
   }
-  for (const track of ['menu', 'prep', 'night', 'boss', 'monster', 'escalation', 'death', 'victory']) {
+  const audioSrc = readFileSync(join(root, 'src/systems/Audio.js'), 'utf8');
+  const keys = [...audioSrc.matchAll(/\{ key: '([a-z0-9-]+)', title: (?:'|")/g)].map((m) => m[1]);
+  if (keys.length < 8) problems.push('Audio.js has no soundtrack list');
+  for (const track of keys) {
     if (!audio.includes(`${base}audio/${track}.mp3`)) problems.push(`sw.js does not cache ${base}audio/${track}.mp3`);
   }
+  if (audio.length !== keys.length) problems.push(`sw.js caches ${audio.length} audio files, soundtrack has ${keys.length}`);
 }
 
 if (problems.length) {

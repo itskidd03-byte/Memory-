@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 
 import {
   clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP
@@ -413,9 +414,16 @@ test('Diamond Door ignores all damage and the Impaler pins and bleeds a monster'
 });
 
 test('players can change the song forward and backward through the playlist', () => {
-  assert.equal(SOUNDTRACK.length, 8);
-  assert.equal(new Set(SOUNDTRACK.map((t) => t.key)).size, 8);
-  assert.equal(new Set(SOUNDTRACK.map((t) => t.title)).size, 8);
+  const lastKey = SOUNDTRACK[SOUNDTRACK.length - 1].key;
+  assert.equal(SOUNDTRACK.length, 23);
+  assert.equal(new Set(SOUNDTRACK.map((t) => t.key)).size, 23);
+  assert.equal(new Set(SOUNDTRACK.map((t) => t.title)).size, 23);
+  for (const track of SOUNDTRACK) {
+    assert.ok(existsSync(new URL(`../public/audio/${track.key}.mp3`, import.meta.url)), `missing audio file for ${track.key}`);
+  }
+  for (const title of ["I Ain't Tripping", "I'd Kill For Her", "Kingdom of Pain", "Peace", 'Damage Was Done']) {
+    assert.ok(SOUNDTRACK.some((t) => t.title === title), `missing soundtrack title ${title}`);
+  }
   const audio = new Audio({});
   const picked = [];
   audio.onTrackChange = (key) => { audio.currentTrack = key; picked.push(key); };
@@ -424,13 +432,13 @@ test('players can change the song forward and backward through the playlist', ()
   assert.equal(audio.currentTrackTitle, 'Under These Streetlights');
   assert.equal(audio.changeTrack(1), 'prep');
   assert.equal(audio.currentTrackTitle, 'Closed My Eyes');
-  audio.currentTrack = 'victory';
+  audio.currentTrack = lastKey;
   assert.equal(audio.changeTrack(1), 'menu');
-  assert.equal(audio.changeTrack(-1), 'victory');
-  assert.deepEqual(picked, ['prep', 'menu', 'victory']);
+  assert.equal(audio.changeTrack(-1), lastKey);
+  assert.deepEqual(picked, ['prep', 'menu', lastKey]);
   // With no current song, NEXT starts at the first track and PREV at the last.
   audio.currentTrack = null;
   assert.equal(audio.changeTrack(1), 'menu');
   audio.currentTrack = null;
-  assert.equal(audio.changeTrack(-1), 'victory');
+  assert.equal(audio.changeTrack(-1), lastKey);
 });

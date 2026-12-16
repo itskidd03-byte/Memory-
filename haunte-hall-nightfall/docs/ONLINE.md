@@ -123,7 +123,7 @@ from several hosts. Requests larger than 220 KB are rejected.
 | `room.leave` | `playerKey, code` | Host leave deletes the room; guest leave removes their player and input rows |
 | `save.put` | `playerKey, profile` | Profile max 200 KB; max 30 uploads per player per hour |
 | `save.get` | `playerKey` | Returns `save` or `null` |
-| `run.submit` | `playerKey, name, board, nights, score, ...` | `board`: `endless` or `daily`; `nights` 1–999, `score` must equal `nights`; map, mode, survivor and monster must be known; max 12 runs per hour and 40 per day |
+| `run.submit` | `playerKey, name, board, nights, score, ...` | `board`: `endless` or `daily`; `nights` 1–999, `score` must equal `nights`; map, mode, survivor (11 ids, including `wayne`) and monster must be known; max 12 runs per hour and 40 per day |
 | `run.board` | `board, limit` | Top runs (limit 1–25) |
 
 Expired rooms (6 hours after the last host update) are removed together with
