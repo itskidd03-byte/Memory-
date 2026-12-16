@@ -5,13 +5,13 @@
  * abilities are all handled here.
  */
 import { buildMonster, buildSurvivor } from '../core/Assets.js';
-import { ABILITIES, ROOM_TRAITS, SURVIVORS, hunterScale } from '../data/content.js';
+import { ABILITIES, ROOM_TRAITS, SURVIVORS, aiSurvivorTeam, hunterScale } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 import { liveDefense, scoreRoom } from '../core/MonsterBrain.js';
 
 const STATE = {
   PATROL: 'patrol', INVESTIGATE: 'investigate', HUNT: 'hunt',
-  DOOR: 'door', ATTACK: 'attack', RETREAT: 'retreat', SMASH: 'smash', DEAD: 'dead', CONTROL: 'control'
+  DOOR: 'door', ATTACK: 'attack', RETREAT: 'retreat', SMASH: 'smash', DEAD: 'dead', CONTROL: 'control', PINNED: 'pinned'
 };
 
 export class Monster {
@@ -68,6 +68,10 @@ export class Monster {
     this.abilityCd = {};
     this.slowUntil = 0;
     this.slowFactor = 0;
+    this.pinned = false;
+    this.pinnedBy = null;
+    this.bleedDps = 0;
+    this._bleedFx = 0;
     this.revealedUntil = 0;
     this.stealthUntil = 0;
     this.undetectedBySecurity = false;
@@ -144,8 +148,9 @@ export class Monster {
     this.mesh.visible = !want;
     if (want) {
       if (!this.disguiseRig) {
-        const idx = (Math.floor(Math.abs(this.spawn.x * 7 + this.spawn.z * 13)) + (this.night || 1)) % SURVIVORS.length;
-        this.disguiseRig = buildSurvivor(SURVIVORS[idx] || SURVIVORS[0], {});
+        const pool = aiSurvivorTeam();
+        const idx = (Math.floor(Math.abs(this.spawn.x * 7 + this.spawn.z * 13)) + (this.night || 1)) % pool.length;
+        this.disguiseRig = buildSurvivor(pool[idx] || SURVIVORS[0], {});
         this.game.scene.add(this.disguiseRig.group);
       }
       this.disguiseRig.group.visible = true;
@@ -239,8 +244,30 @@ export class Monster {
   }
 
   applySlow(factor, duration) {
+    if (this.pinned) return;
     this.slowFactor = Math.min(0.9, Math.max(this.slowFactor, factor));
     this.slowUntil = Math.max(this.slowUntil, this.game.time + duration);
+  }
+
+  /** Impaler harpoon: pin the monster in place. It cannot move or attack and bleeds out. */
+  impale(dps = 0, source = null) {
+    if (!this.alive || this.pinned) return false;
+    if (this.disguised) this.setDisguised(false);
+    this.pinned = true;
+    this.pinnedBy = source || null;
+    this.bleedDps = Math.max(0, Number(dps) || 0);
+    this.speed = 0;
+    this.path = null;
+    this.target = null;
+    this.doorRoom = null;
+    this.state = STATE.PINNED;
+    this.attackCd = Math.max(this.attackCd, 0.6);
+    this._bleedFx = 0.2;
+    this.rig.speed = 0;
+    this.rig.setAnim('idle');
+    this.game.effects.spawnBurst(this.x, 1.25, this.z, '#9fe8ff', 12, 2.4);
+    this.game.effects.spawnBurst(this.x, 1.05, this.z, '#8a2f26', 8, 2.0);
+    return true;
   }
 
   hear(x, z, radius) {
@@ -259,6 +286,25 @@ export class Monster {
   update(dt) {
     if (!this.alive) {
       this.rig.update(dt);
+      return;
+    }
+    if (this.pinned) {
+      // Pinned by an Impaler: no movement, no attacks, no abilities. Bleed out.
+      this.speed = 0;
+      this.hp -= this.bleedDps * dt;
+      this.hitFlash = Math.max(0, (this.hitFlash || 0) - dt);
+      this._bleedFx = (this._bleedFx || 0) - dt;
+      if (this._bleedFx <= 0) {
+        this._bleedFx = 0.6;
+        this.game.effects.spawnBurst(this.x, 1.0, this.z, '#7a1f1a', 4, 1.6);
+        this.game.effects.spawnBurst(this.x, 0.25, this.z, '#5a1512', 3, 1.0);
+      }
+      if (this.hp <= 0) { this.hp = 0; this.die(); return; }
+      this.rig.speed = 0;
+      this.rig.setAnim('idle');
+      this.rig.update(dt);
+      this._sync(dt);
+      this.mesh.position.y = 0;
       return;
     }
     const now = this.game.time;
@@ -918,6 +964,8 @@ export class Monster {
   }
 
   die(silent = false) {
+    this.pinned = false;
+    this.bleedDps = 0;
     if (this.disguised) {
       this.disguised = false;
       if (this.disguiseRig) this.disguiseRig.group.visible = false;

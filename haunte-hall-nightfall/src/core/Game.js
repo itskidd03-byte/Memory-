@@ -14,7 +14,7 @@ import { Player } from '../entities/Player.js';
 import { SurvivorAI, PERSONALITY_LIST } from '../entities/SurvivorAI.js';
 import { Monster } from '../entities/Monster.js';
 import { Structure } from '../systems/Construction.js';
-import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, QUALITY, ABILITIES, ROOM_TRAITS, MUTATORS, MUTATIONS, MUTATION_CHAINS, CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DIFFICULTIES, SCENARIOS, doorUpgradeCost, doorTierName } from '../data/content.js';
+import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, QUALITY, ABILITIES, ROOM_TRAITS, MUTATORS, MUTATIONS, MUTATION_CHAINS, CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DIFFICULTIES, SCENARIOS, doorUpgradeCost, doorTierName, survivorAllowedInMode, aiSurvivorTeam } from '../data/content.js';
 import { Tutorial } from '../systems/Tutorial.js';
 import { logError, getErrors, clearErrors } from '../core/ErrorLog.js';
 import { expansionSlotPositions } from '../core/RoomLayout.js';
@@ -254,7 +254,11 @@ export class Game {
     // Daily runs, Haunt List scenarios and monster hunts keep fixed balance.
     if (this.mode === 'monster' || this.daily || this.scenario) this.difficulty = DIFFICULTIES.standard;
     const mapId = this.raid ? this.save.data.raidLayout.mapId : this.daily ? this.daily.mapId : (this.scenario?.mapId || opts.mapId);
-    const survivorId = this.daily ? this.daily.survivorId : (this.scenario?.survivorId || opts.survivorId);
+    // Wayne is solo/endless only. Other modes and co-op fall back to Mara.
+    const requestedMode = this.raid ? 'monster' : (opts.mode === 'endless' ? 'endless' : (opts.mode || 'solo'));
+    const requestedSurvivor = this.daily ? this.daily.survivorId : (this.scenario?.survivorId || opts.survivorId || 'mara');
+    const coopRequest = Boolean(opts.coop) || Boolean(this.coopGuest);
+    const survivorId = survivorAllowedInMode(requestedSurvivor, requestedMode, { coop: coopRequest }) ? requestedSurvivor : 'mara';
     this.mapDef = MAPS.find((m) => m.id === mapId) || MAPS[0];
     this.survivorDef = SURVIVORS.find((s) => s.id === survivorId) || SURVIVORS[0];
     this.monsterDef = MONSTERS.find((m) => m.id === (this.scenario?.monsterId || opts.monsterId)) || MONSTERS[0];
@@ -352,10 +356,11 @@ export class Game {
     this.coopPlayers = [];
     if (!guests.length) return;
     const used = new Set([this.survivorDef.id]);
+    const team = aiSurvivorTeam();
     guests.slice(0, 3).forEach((guest, i) => {
-      let def = SURVIVORS.find((s) => !used.has(s.id) && s.unlock <= 1);
-      if (!def) def = SURVIVORS.find((s) => !used.has(s.id));
-      if (!def) def = SURVIVORS.find((s) => s.id !== this.survivorDef.id) || SURVIVORS[0];
+      let def = team.find((s) => !used.has(s.id) && s.unlock <= 1);
+      if (!def) def = team.find((s) => !used.has(s.id));
+      if (!def) def = team.find((s) => s.id !== this.survivorDef.id) || team[0];
       used.add(def.id);
       const spawn = this.world.nearestOpen(this.world.start.x + 1.6 + i * 0.9, this.world.start.z + 0.6 + (i % 2) * 0.8);
       const p = new Player(this, def, spawn);
@@ -753,8 +758,9 @@ export class Game {
       this.survivorDef?.id,
       ...(this.coopPlayers || []).map((p) => p.def?.id)
     ].filter(Boolean));
-    const pool = SURVIVORS.filter((s) => !used.has(s.id));
-    const list = pool.length ? pool : SURVIVORS;
+    const team = aiSurvivorTeam();
+    const pool = team.filter((s) => !used.has(s.id));
+    const list = pool.length ? pool : team;
     const count2 = Math.min(count, list.length);
     for (let i = 0; i < count2; i++) {
       const def = list[i % list.length];
@@ -1186,10 +1192,23 @@ export class Game {
     this.ui.toast('Error log cleared.');
   }
 
+  /** Structures the current survivor can build (banned and Wayne-only rules). */
+  canBuildKind(kind) {
+    const def = STRUCTURES[kind];
+    if (!def) return false;
+    if (this.bannedBuilds?.has(kind)) return false;
+    if (def.onlyFor && def.onlyFor !== this.survivorDef?.id) return false;
+    return true;
+  }
+
   chooseBuild(kind) {
     if (!this.playerRoom) return;
     if (this.bannedBuilds.has(kind)) {
       this.ui.toast(`${STRUCTURES[kind].name} is banned in this challenge.`, 'bad');
+      return;
+    }
+    if (!this.canBuildKind(kind)) {
+      this.ui.toast(`${STRUCTURES[kind].name} is not available to this survivor.`, 'bad');
       return;
     }
     this.pendingBuild = kind;
@@ -1197,7 +1216,7 @@ export class Game {
     this.ui.buildPanel.classList.add('hidden');
     this.showBuildMarkers();
     this.rangePreviewSlot = null;
-    if (kind === 'turret' || kind === 'missile') {
+    if (kind === 'turret' || kind === 'missile' || kind === 'impaler') {
       // Show the range circle while placing, starting on the nearest free slot.
       const p = this.player || this.playerRoom.center;
       const slot = this._nearestFreeSlot(p.x, p.z) || this.playerRoom.slots.find((s) => !s.structure);
@@ -1218,7 +1237,10 @@ export class Game {
   }
 
   /* --------------------- turret range circle --------------------- */
-  _rangeColor(kind) { return kind === 'missile' ? '#ff9b5a' : '#ffd27a'; }
+  _rangeColor(kind) {
+    if (kind === 'impaler') return '#8fe8ff';
+    return kind === 'missile' ? '#ff9b5a' : '#ffd27a';
+  }
 
   /** Show a range ring on the floor. It is only shown while placing or for a clicked turret. */
   showRangeCircle(x, z, range, color = '#ffd27a', struct = null) {
@@ -1274,7 +1296,7 @@ export class Game {
   handleHover(clientX, clientY) {
     if (this.state !== 'playing' || this.paused) return;
     const kind = this.pendingBuild;
-    if (kind !== 'turret' && kind !== 'missile') return;
+    if (kind !== 'turret' && kind !== 'missile' && kind !== 'impaler') return;
     const room = this.playerRoom;
     if (!room) return;
     const rect = this.canvas.getBoundingClientRect();
@@ -1364,7 +1386,7 @@ export class Game {
       if (struct) {
         if (struct.room === this.playerRoom) {
           this.selectedStructure = struct;
-          if (struct.kind === 'turret' || struct.kind === 'missile') {
+          if (struct.kind === 'turret' || struct.kind === 'missile' || struct.kind === 'impaler') {
             this.showRangeCircle(struct.slot.x, struct.slot.z, struct.turretRangeAt(), this._rangeColor(struct.kind), struct);
           } else {
             this.hideRangeCircle();
@@ -1382,6 +1404,7 @@ export class Game {
 
   buildAt(slot, kind) {
     if (!kind || !slot || !this.playerRoom) return;
+    if (!this.canBuildKind(kind)) return;
     if (this.coopGuest) {
       if (this.bannedBuilds.has(kind)) return;
       if (!this.canAfford(STRUCTURES[kind].cost)) { this.spend(STRUCTURES[kind].cost); return; }
@@ -1406,6 +1429,7 @@ export class Game {
   createStructure(room, kind, slot, payer) {
     const def = STRUCTURES[kind];
     if (!def || !slot || slot.structure) return null;
+    if (def.onlyFor && def.onlyFor !== this.survivorDef?.id) return null;
     if (payer === 'player' && room.owner !== 'player') return null;
     if (kind === 'expand' && room.expanded) {
       if (payer === 'player') this.ui.toast('This room is already expanded.', 'bad');
@@ -1451,6 +1475,10 @@ export class Game {
     room.ai = isPlayer ? null : actor;
     if (isPlayer) this.tutorial?.event('claim');
     if (isPlayer && this.survivorDef?.id === 'ellis') room.door.bonus = 1.1;
+    if (isPlayer && this.survivorDef?.id === 'wayne') {
+      room.door.diamond = true;
+      room.door.visualLevel = 0;
+    }
     this.world.refreshDoor(room);
     room.door.hp = room.door.maxHp;
     this.audio.play('cash');
@@ -1475,7 +1503,9 @@ export class Game {
     if (!this.spend(cost)) return;
     this.world.upgradeDoor(room);
     this.audio.play('build');
-    this.ui.toast(`Door upgraded to ${doorTierName(room.door.level)}. Health: ${Math.round(room.door.maxHp)}.`, 'good');
+    this.ui.toast(room.door.diamond
+      ? `Diamond Door upgraded to ${doorTierName(room.door.level)}. It can never break.`
+      : `Door upgraded to ${doorTierName(room.door.level)}. Health: ${Math.round(room.door.maxHp)}.`, 'good');
     this.ui.openBuild(room, this.pendingBuild);
   }
 
@@ -1483,6 +1513,7 @@ export class Game {
     if (this.coopGuest) { this.coopCommand('repairDoor'); return; }
     const room = this.playerRoom;
     if (!room) return;
+    if (room.door.diamond) { this.ui.toast('The Diamond Door cannot break.'); return; }
     const missing = room.door.broken ? room.door.maxHp : room.door.maxHp - room.door.hp;
     if (missing < 1) { this.ui.toast('The door is unharmed.'); return; }
     const cost = { scrap: Math.max(4, Math.ceil(missing * 0.06)) };
@@ -1524,7 +1555,7 @@ export class Game {
       if (a) this.ui.toast(`Achievement: ${a.name}`, 'good');
     }
     this.ui.refreshStructure();
-    if (s === this.selectedStructure && (s.kind === 'turret' || s.kind === 'missile')) {
+    if (s === this.selectedStructure && (s.kind === 'turret' || s.kind === 'missile' || s.kind === 'impaler')) {
       this.showRangeCircle(s.slot.x, s.slot.z, s.turretRangeAt(), this._rangeColor(s.kind), s);
     }
   }

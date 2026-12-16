@@ -5,10 +5,13 @@ import {
   clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP
 } from '../src/core/utils.js';
 import {
-  STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
+  STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, MUTATIONS, MUTATION_CHAINS, ABILITIES,
   CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost,
-  hunterScale, HUNTER_SCALE
+  hunterScale, HUNTER_SCALE, survivorAllowedInMode, aiSurvivorTeam
 } from '../src/data/content.js';
+import { Player } from '../src/entities/Player.js';
+import { Monster } from '../src/entities/Monster.js';
+import { World } from '../src/world/MapBuilder.js';
 import { scoreRoom, pickAssaultRoom, liveDefense } from '../src/core/MonsterBrain.js';
 import { expansionSlotPositions, slotGridPositions } from '../src/core/RoomLayout.js';
 import { Audio, SOUNDTRACK } from '../src/systems/Audio.js';
@@ -56,7 +59,7 @@ test('circleRectOverlap detects hits', () => {
 });
 
 test('structure list has the missile battery', () => {
-  assert.equal(Object.keys(STRUCTURES).length, 17);
+  assert.equal(Object.keys(STRUCTURES).length, 18);
   const missile = STRUCTURES.missile;
   assert.ok(missile);
   assert.equal(missile.kind, 'defense');
@@ -83,8 +86,8 @@ test('scrap is only used for repairs and Repair Station upgrades', () => {
     assert.equal(def.cost.scrap || 0, 0, `${id} build uses scrap`);
     assert.equal(def.upgrade?.scrap || 0, 0, `${id} upgrade uses scrap`);
   }
-  // Turrets cost money only and gain range at every level.
-  for (const id of ['turret', 'missile']) {
+  // Turrets and the Impaler cost money only and gain range at every level.
+  for (const id of ['turret', 'missile', 'impaler']) {
     const def = STRUCTURES[id];
     assert.ok(def.cost.cash > 0 && !def.cost.scrap);
     assert.ok(def.upgrade.cash > 0 && !def.upgrade.scrap);
@@ -315,6 +318,98 @@ test('monster brain picks weak rooms and remembers defended ones', () => {
   const fresh = scoreRoom(room, {}, { random: rand });
   assert.ok(scoreRoom(room, { fails: 2, threat: 6 }, { random: rand }) < fresh);
   assert.ok(scoreRoom(room, { breaks: 2 }, { random: rand }) > fresh);
+});
+
+test('Wayne is level 1, shows only curses, and is solo/endless only', () => {
+  const wayne = SURVIVORS.find((s) => s.id === 'wayne');
+  assert.ok(wayne);
+  assert.equal(SURVIVORS.length, 11);
+  assert.equal(wayne.unlock, 1);
+  assert.deepEqual(wayne.curses, ['Louder footsteps', 'Only 1 health']);
+  assert.deepEqual(wayne.modes, ['solo', 'endless']);
+  // The card text must not announce his hidden speed, Diamond Door or Impaler.
+  assert.ok(!/speed|diamond|impaler|turret/i.test(`${wayne.desc} ${wayne.perk} ${wayne.curses.join(' ')}`));
+  assert.deepEqual(WAYNE, { hp: 1, speedMult: 2, noiseMult: 2 });
+  assert.equal(survivorAllowedInMode('wayne', 'solo'), true);
+  assert.equal(survivorAllowedInMode('wayne', 'endless'), true);
+  assert.equal(survivorAllowedInMode('wayne', 'solo', { coop: true }), false);
+  assert.equal(survivorAllowedInMode('wayne', 'endless', { coop: true }), false);
+  assert.equal(survivorAllowedInMode('wayne', 'monster'), false);
+  assert.equal(survivorAllowedInMode('mara', 'monster'), true);
+  assert.ok(!aiSurvivorTeam().some((s) => s.id === 'wayne'));
+  assert.equal(aiSurvivorTeam().length, 10);
+  // The Impaler is Wayne's secret structure and sits before Expansion Gear.
+  const imp = STRUCTURES.impaler;
+  assert.ok(imp);
+  assert.equal(imp.onlyFor, 'wayne');
+  assert.equal(imp.kind, 'defense');
+  assert.ok(BUILD_ORDER.includes('impaler'));
+  assert.ok(BUILD_ORDER.indexOf('impaler') < BUILD_ORDER.indexOf('expand'));
+  assert.equal(BUILD_ORDER[BUILD_ORDER.length - 1], 'expand');
+  assert.ok(imp.bleed > 0 && imp.bleedPerLevel > 0 && imp.rangePerLevel > 0);
+});
+
+test('Wayne has 1 health, 2x speed, loud footsteps, and healing cannot pass 1', () => {
+  const scene = { add() {} };
+  const makeGame = () => ({
+    scene, coopGuest: false,
+    audio: { play() {} },
+    effects: { spawnBurst() {} },
+    ui: { flashDamage() {} },
+    shake() {},
+    onPlayerDied() {}
+  });
+  const wayneDef = SURVIVORS.find((s) => s.id === 'wayne');
+  const w = new Player(makeGame(), wayneDef, { x: 0, z: 0 });
+  assert.equal(w.maxHp, 1);
+  assert.equal(w.hp, 1);
+  assert.ok(Math.abs(w.moveSpeed - 6.8) < 1e-9);
+  assert.ok(Math.abs(w.sprintSpeed - 11.2) < 1e-9);
+  assert.equal(w.noiseMod, 2);
+  w.heal(50);
+  assert.equal(w.hp, 1);
+  w.takeDamage(10, 'test');
+  assert.equal(w.alive, false);
+  const mara = new Player(makeGame(), SURVIVORS[0], { x: 0, z: 0 });
+  assert.equal(mara.maxHp, 100);
+  assert.equal(mara.moveSpeed, 3.4);
+  assert.equal(mara.noiseMod, 1);
+});
+
+test('Diamond Door ignores all damage and the Impaler pins and bleeds a monster', () => {
+  const world = {};
+  const room = { door: { diamond: true, hp: 240, maxHp: 240, broken: false, hits: 0, level: 1 } };
+  assert.equal(World.prototype.attackDoor.call(world, room, 9999), false);
+  assert.equal(room.door.hp, 240);
+  assert.equal(room.door.maxHp, 240);
+  assert.equal(room.door.broken, false);
+  assert.equal(room.door.hits, 0);
+
+  const bursts = [];
+  const monster = {
+    alive: true, pinned: false, bleedDps: 0, disguised: false, state: 'patrol',
+    hp: 30, x: 2, z: 3, speed: 2, path: {}, target: {}, doorRoom: {}, attackCd: 0,
+    _bleedFx: 0.2, mesh: { position: { y: 1 } },
+    rig: { speed: 0, setAnim() {}, update() {} },
+    game: { effects: { spawnBurst: (...args) => bursts.push(args) }, audio: { play() {} } },
+    _sync() {}, died: false, die() { this.died = true; this.alive = false; }
+  };
+  assert.equal(Monster.prototype.impale.call(monster, 10, null), true);
+  assert.equal(monster.pinned, true);
+  assert.equal(monster.state, 'pinned');
+  assert.equal(monster.bleedDps, 10);
+  assert.equal(monster.speed, 0);
+  assert.equal(monster.target, null);
+  Monster.prototype.update.call(monster, 1);
+  assert.equal(monster.alive, true);
+  assert.equal(monster.hp, 20);
+  assert.equal(monster.died, false);
+  Monster.prototype.update.call(monster, 1);
+  assert.equal(monster.hp, 10);
+  Monster.prototype.update.call(monster, 1);
+  assert.equal(monster.hp, 0);
+  assert.equal(monster.died, true);
+  assert.ok(bursts.length >= 2);
 });
 
 test('players can change the song forward and backward through the playlist', () => {

@@ -50,6 +50,11 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
 ## What is playable now
 
 - **Solo survival:** 4–5 nights per match, escalating waves, boss on the final night.
+- **Wayne (level 1):** a cursed survivor for Solo Survival and Endless Run only.
+  His card lists only his curses: louder footsteps and only 1 health. He cannot
+  join co-op or monster mode, and AI survivors never play as him. The rest of
+  his kit (2× speed, an unbreakable Diamond Door and his hidden Impaler
+  structure) is not listed on his card.
 - **Endless Run:** no final night. Survive as long as you can. Waves grow to four
   monsters, The Nightmare arrives every fifth night, and monsters gain health,
   speed and damage each night. Best run is saved and shown on the menu.
@@ -161,7 +166,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   corrupt-save recovery and a storage-full warning.
   Permanent progression unlocks variety, not raw power.
 - **Presentation:** imported GLB art with procedural fallbacks — ten distinct
-  skinned survivor figures (Grab3D, CC0), each role with its own build, height,
+  skinned survivor figures (Grab3D, CC0) plus Wayne's low-poly hooded rig, each role with its own build, height,
   hair, clothing, scars and tattoos; articulated monsters, the skinned
   flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
   sculpt, with vertex-colour mottling), a real gothic bed, a user-supplied
@@ -224,9 +229,12 @@ Abilities have cooldowns and a fury cost. AI monsters use the same rules.
 
 ## Structures
 
-Bed, Barricade, Gun Turret, Missile Battery, Electric Trap, Slow Trap,
+Bed, Barricade, Gun Turret, Missile Battery, Impaler (Wayne only), Electric Trap, Slow Trap,
 Generator, Copper Ore, Silver Ore, Gold Ore, Crystal Ore, Security Camera,
 Repair Station, Medical Station, Research Station, Alarm System, Expansion Gear.
+The Impaler fires through walls, pins one monster in place (it cannot move or
+attack) and bleeds it to death. Each upgrade adds damage, bleed, fire rate and
+range. Wayne's Diamond Door never loses health and cannot break.
 Rooms come in different sizes and hold 10–16 build spots (smallest 10, biggest
 16). Expansion Gear (10000 cash, one per room) doubles the room depth and
 makes 2× build spots, so 10–16 spots become 20–32 with the same clean spacing. The door has unlimited upgrade
@@ -378,8 +386,8 @@ monsters and building. Building, combat and rewards run on the host, so they
 are not server-validated; the host must stay in the match and guests need a
 working connection. Guest play does not add XP or leaderboard rows to the
 guest's save. Offline play is unaffected.
-- All ten survivors are skinned meshes with skeletal clips (idle, walk, run,
-  grasp); most monsters are articulated figures driven by node-transform clips
+- Ten survivors are skinned meshes with skeletal clips (idle, walk, run,
+  grasp); Wayne uses the low-poly character rig with a hood and gem. Most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked
   clips. Survivor figures are 8k–11.5k triangles reduced from ~300k source
   meshes (Grab3D, AI-assisted), so fine facial detail is limited. The 68

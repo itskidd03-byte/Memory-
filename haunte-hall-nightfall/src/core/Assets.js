@@ -302,6 +302,14 @@ export class Character {
       const fold = mesh(CYL(0.2, 0.2, 0.05, 7), accent, 0, 0.0, 0);
       const pom = mesh(SPH(0.045, 5, 4), accent, 0, 0.14, 0);
       hat.add(cap, fold, pom);
+    } else if (role === 'Cursed') {
+      // Wayne: dark hood with a pale diamond shard on the brow.
+      const hood = mesh(SPH(0.218, 7, 4), shirtDark, 0, 0.02, -0.05);
+      hood.scale.set(1.02, 1.08, 0.92);
+      const brow = mesh(BOX(0.34, 0.07, 0.1), shirtDark, 0, 0.04, 0.14);
+      const gem = mesh(BOX(0.1, 0.1, 0.06), mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 1.8 }), 0, 0.035, 0.2);
+      gem.rotation.z = Math.PI / 4;
+      hat.add(hood, brow, gem);
     }
 
     // Arms: rolled sleeves and wrist wraps.
@@ -383,6 +391,11 @@ export class Character {
     }
     if (role === 'Researcher') {
       root.add(mesh(BOX(0.07, 0.22, 0.16), accent, -0.24, 0.96, 0.06));
+    }
+    if (role === 'Cursed') {
+      const gem = mesh(BOX(0.09, 0.09, 0.04), mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 1.8 }), 0, 1.36, 0.215);
+      gem.rotation.z = Math.PI / 4;
+      root.add(gem);
     }
     if (o.flashlight) {
       const lensMat = mat('#fff4d0', { emissive: '#ffe9a8', emissiveIntensity: 2.4 });
@@ -901,7 +914,7 @@ export function buildStructure(kind, level = 1) {
   const KIND_GLOW = {
     electricTrap: '#8fe8ff', slowTrap: '#5ad6a8', generator: '#7fd0e8',
     medStation: '#8fd6b8', researchStation: '#b8a0ff', alarm: '#e86b5f',
-    camera: '#ff8a7a', turret: '#e8cf8d', missile: '#ff9a4a', bed: '#ffd9a0',
+    camera: '#ff8a7a', turret: '#e8cf8d', missile: '#ff9a4a', impaler: '#8fe8ff', bed: '#ffd9a0',
     barricade: '#e8cf8d', repairStation: '#e8a743', expand: '#8fd6ff',
     copperOre: '#d9864a', silverOre: '#cfd8e3', goldOre: '#ffd76a', crystalOre: '#b8a0ff'
   };
@@ -1047,6 +1060,53 @@ export function buildStructure(kind, level = 1) {
       }
       extras.head = head;
       extras.muzzle = new THREE.Vector3(0, 1.22, 0.96);
+      break;
+    }
+    case 'impaler': {
+      // Wayne's Impaler: a harpoon ballista with an ice-blue diamond core.
+      const ice = mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 1.4 });
+      const gemMat = mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 2.0 });
+      const steel = mat('#7c8894');
+      const timber = mat('#3e4a52');
+      g.add(mesh(CYL(0.42, 0.58, 0.28, 7), mat('#56646e'), 0, 0.14, 0));
+      g.add(mesh(CYL(0.3, 0.38, 0.22, 7), timber, 0, 0.38, 0));
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3 + 0.5;
+        const leg = mesh(BOX(0.1, 0.62, 0.12), steel, Math.cos(a) * 0.3, 0.34, Math.sin(a) * 0.3);
+        leg.rotation.y = -a;
+        leg.rotation.z = Math.cos(a) * 0.3;
+        leg.rotation.x = -Math.sin(a) * 0.3;
+        g.add(leg);
+      }
+      const ring = mesh(TORUS(0.46, 0.035, 16), ice, 0, 0.16, 0);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      extras.animated.push(ring);
+      const head = new THREE.Group();
+      head.position.y = 0.84;
+      g.add(head);
+      head.add(mesh(BOX(0.16, 0.14, 0.9), timber, 0, 0.08, 0.16));
+      for (const side of [-1, 1]) {
+        const arm = mesh(BOX(0.58, 0.07, 0.08), steel, side * 0.27, 0.16, 0.44);
+        arm.rotation.y = side * 0.3;
+        head.add(arm);
+        head.add(mesh(SPH(0.06, 5, 4), ice, side * 0.5, 0.16, 0.52));
+      }
+      const shaft = mesh(CYL(0.032, 0.042, 1.0, 5), mat('#a9bcc8'), 0, 0.18, 0.56);
+      shaft.rotation.x = Math.PI / 2;
+      head.add(shaft);
+      const tip = mesh(CONE(0.09, 0.28, 4), gemMat, 0, 0.18, 1.17);
+      tip.rotation.x = Math.PI / 2;
+      head.add(tip);
+      const spool = mesh(CYL(0.12, 0.12, 0.09, 8), ice, -0.24, 0.14, 0.02);
+      spool.rotation.z = Math.PI / 2;
+      head.add(spool);
+      const core = mesh(BOX(0.17, 0.17, 0.17), gemMat, 0, 0.34, 0.0);
+      core.rotation.set(Math.PI / 4, 0, Math.PI / 4);
+      head.add(core);
+      extras.animated.push(core);
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.15, 1.1);
       break;
     }
     case 'electricTrap': {

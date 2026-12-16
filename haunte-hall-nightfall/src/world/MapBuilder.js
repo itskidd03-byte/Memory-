@@ -318,6 +318,24 @@ function addImportedDoorDetails(leaf, style, refs) {
   if (style.cycle > 0) addDoorRank(leaf, style, CX);
 }
 
+/** Wayne's Diamond Door: bright faceted gems layered over the door face. */
+function addDiamondDoor(leaf) {
+  const CX = 0.91;
+  const edge = mat('#7fc7e8', { emissive: '#3a9fd0', emissiveIntensity: 1.4 });
+  const white = mat('#e8fbff', { emissive: '#9fe8ff', emissiveIntensity: 1.8 });
+  const pale = mat('#b9ecff', { emissive: '#7fd8ff', emissiveIntensity: 1.2 });
+  const gems = [
+    [CX, 1.78, 0.46], [CX, 1.18, 0.66], [CX, 0.56, 0.42],
+    [CX - 0.56, 1.32, 0.26], [CX + 0.56, 1.32, 0.26],
+    [CX - 0.58, 0.78, 0.2], [CX + 0.58, 0.78, 0.2]
+  ];
+  gems.forEach(([x, y, s], i) => {
+    addLeaf(leaf, BOX(s, s, 0.06), edge, x, y, 0.12, 0, 0, Math.PI / 4);
+    addLeaf(leaf, BOX(s * 0.72, s * 0.72, 0.075), i % 2 ? pale : white, x, y, 0.14, 0, 0, Math.PI / 4);
+    addLeaf(leaf, BOX(s * 0.34, s * 0.34, 0.09), i % 2 ? white : edge, x, y, 0.16, 0, 0, Math.PI / 4);
+  });
+}
+
 export class World {
   constructor(def, quality) {
     this.def = def;
@@ -1082,7 +1100,13 @@ export class World {
     const max = this.doorMaxHp(room);
     const ratio = room.door.maxHp > 0 ? room.door.hp / room.door.maxHp : 1;
     room.door.maxHp = max;
-    room.door.hp = Math.min(max, Math.max(1, max * ratio));
+    if (room.door.diamond) {
+      // Wayne's Diamond Door never breaks and always stays at full health.
+      room.door.broken = false;
+      room.door.hp = max;
+    } else {
+      room.door.hp = Math.min(max, Math.max(1, max * ratio));
+    }
     this._doorVisual(room);
   }
 
@@ -1090,29 +1114,39 @@ export class World {
     const d = room.door;
     if (!d.leaf) return;
     const level = Math.max(1, Math.floor(d.level) || 1);
-    if (d.visualLevel === level && d.leaf.children.length) return;
+    const diamond = Boolean(d.diamond);
+    if (d.visualLevel === level && d._diamondDrawn === diamond && d.leaf.children.length) return;
     d.visualLevel = level;
-    const style = doorStyle(level);
+    d._diamondDrawn = diamond;
+    const style = diamond
+      ? {
+          ...doorStyle(level), idx: 4, cycle: 0,
+          frame: '#dff5ff', panel: '#b9e8ff', panelDark: '#8cc9e8', panelLight: '#e8fbff',
+          wood: '#9ed8f2', metal: '#eefaff', trim: '#5f9fc2', glow: '#9fe8ff', lamp: '#c8f7ff'
+        }
+      : doorStyle(level);
     if (d.frameParts) {
       const frameMat = mat(style.frame);
       for (const part of d.frameParts) part.material = frameMat;
     }
     if (d.lamp) d.lamp.material = mat(style.lamp, { emissive: style.lamp, emissiveIntensity: 2.1 });
+    const paint = (cfg) => { buildDoorLeaf(d.leaf, style, cfg); if (diamond) addDiamondDoor(d.leaf); };
+    if (diamond) { paint(null); return; }
     const libCfg = libDoorFor(style);
-    if (!libCfg) { buildDoorLeaf(d.leaf, style); return; }
+    if (!libCfg) { paint(null); return; }
     // Upgrade cycles past the fifth use real library doors. Show the code door
     // at once, then swap in the library door as soon as its file is loaded.
-    if (ModelLibrary.has(libCfg.key)) { buildDoorLeaf(d.leaf, style, libCfg); return; }
-    buildDoorLeaf(d.leaf, style);
+    if (ModelLibrary.has(libCfg.key)) { paint(libCfg); return; }
+    paint(null);
     ModelLibrary.load(libCfg.key).then(() => {
-      if (this.disposed || d.visualLevel !== level) return;
-      buildDoorLeaf(d.leaf, style, libCfg);
+      if (this.disposed || d.visualLevel !== level || d.diamond) return;
+      paint(libCfg);
     }).catch(() => {});
   }
 
   attackDoor(room, amount) {
     const d = room.door;
-    if (d.broken) return false;
+    if (d.broken || d.diamond) return false;
     d.hp -= amount;
     d.hits++;
     if (d.hp <= 0) {

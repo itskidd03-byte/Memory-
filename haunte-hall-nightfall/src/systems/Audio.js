@@ -312,6 +312,11 @@ export class Audio {
         this.noise(0.08, 0.22 * vol, 2600, 'highpass');
         this.tone(220, 'square', 0.08, 0.09 * vol, 90);
         break;
+      case 'impale':
+        this.noise(0.18, 0.24 * vol, 1800, 'bandpass');
+        this.tone(180, 'sawtooth', 0.3, 0.12 * vol, 60);
+        this.tone(520, 'triangle', 0.12, 0.06 * vol, 220, 0.04);
+        break;
       case 'zap':
         this.noise(0.25, 0.2 * vol, 3600, 'highpass');
         this.tone(1000, 'sawtooth', 0.15, 0.06 * vol, 320);

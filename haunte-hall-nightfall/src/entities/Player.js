@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { buildSurvivor } from '../core/Assets.js';
 import { clamp, damp } from '../core/utils.js';
+import { WAYNE } from '../data/content.js';
 
 export class Player {
   constructor(game, def, spawn) {
@@ -20,11 +21,13 @@ export class Player {
     this.y = 0;
     this.radius = 0.42;
     this.facing = 0;
-    this.moveSpeed = 3.4;
-    this.sprintSpeed = 5.6;
+    this._isWayne = def.id === 'wayne';
+    const wayneSpeed = this._isWayne ? WAYNE.speedMult : 1;
+    this.moveSpeed = 3.4 * wayneSpeed;
+    this.sprintSpeed = 5.6 * wayneSpeed;
     this.speed = 0;
-    this.hp = 100;
-    this.maxHp = 100;
+    this.maxHp = this._isWayne ? WAYNE.hp : 100;
+    this.hp = this.maxHp;
     this.stamina = 100;
     this.maxStamina = 100;
     this.hunger = 100;
@@ -38,7 +41,7 @@ export class Player {
     this.footTimer = 0;
     this.room = null;
     this.bed = null;
-    this.noiseMod = def.role === 'The Quiet One' ? 0.7 : 1;
+    this.noiseMod = def.role === 'The Quiet One' ? 0.7 : this._isWayne ? WAYNE.noiseMult : 1;
     this.damageTakenThisNight = 0;
     this.kills = 0;
     this.torch = new THREE.PointLight('#ffdda8', 2.2, 13, 2);
@@ -133,7 +136,7 @@ export class Player {
     }
     if (!this.game.coopGuest) {
       this.hunger = Math.max(0, this.hunger - dt * 0.12);
-      if (this.hunger < 20) this.hp = Math.max(0, this.hp - dt * 0.4);
+      if (this.hunger < 20 && !this._isWayne) this.hp = Math.max(0, this.hp - dt * 0.4);
     }
 
     this.char.speed = this.speed;

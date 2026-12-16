@@ -5,7 +5,7 @@
  */
 
 export const DEFENSE_THREAT = {
-  turret: 3, missile: 4.5, electricTrap: 2, slowTrap: 1.2, alarm: 1,
+  turret: 3, missile: 4.5, impaler: 4.5, electricTrap: 2, slowTrap: 1.2, alarm: 1,
   barricade: 0.8, repairStation: 2, medStation: 0.6, camera: 0.5, expand: 0.5
 };
 

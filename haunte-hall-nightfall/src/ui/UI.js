@@ -2,7 +2,7 @@
  * UI.js — menus, HUD, build shop, structure panel, minimap, results.
  * DOM based so it stays sharp on Android and costs no draw calls.
  */
-import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, BUILD_ORDER, doorUpgradeCost, doorTierName, ABILITIES, ACHIEVEMENTS, ROOM_TRAITS, DIFFICULTIES, SCENARIOS, MUTATION_CHAINS } from '../data/content.js';
+import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, BUILD_ORDER, doorUpgradeCost, doorTierName, ABILITIES, ACHIEVEMENTS, ROOM_TRAITS, DIFFICULTIES, SCENARIOS, MUTATION_CHAINS, survivorAllowedInMode } from '../data/content.js';
 import { TILE } from '../core/Assets.js';
 import { clamp, fmt } from '../core/utils.js';
 import { getErrors } from '../core/ErrorLog.js';
@@ -248,13 +248,21 @@ export class UI {
       const selected = mode === 'monster' ? this.selection.monster === item.id : this.selection.survivor === item.id;
       const card = document.createElement('button');
       card.className = `card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}`;
+      const cursed = Array.isArray(item.curses) && item.curses.length > 0;
       const chips = mode === 'monster'
         ? item.abilities.map((a) => `<span class="chip">${ABILITIES[a]?.name || a}</span>`).join('')
-        : `<span class="chip">${item.role}</span><span class="chip">Perk</span>`;
+        : cursed
+          ? `<span class="chip curse">${item.role}</span>${item.curses.map((c) => `<span class="chip curse">${c}</span>`).join('')}<span class="chip curse">Solo / Endless only</span>`
+          : `<span class="chip">${item.role}</span><span class="chip">Perk</span>`;
+      const desc = mode === 'monster'
+        ? item.desc
+        : cursed
+          ? item.desc
+          : `${item.desc}<br><em style="color:#c9b586">${item.perk}</em>`;
       card.innerHTML = `
         <span class="role">${mode === 'monster' ? item.role : 'SURVIVOR'}</span>
         <b>${item.name}</b>
-        <p>${mode === 'monster' ? item.desc : `${item.desc}<br><em style="color:#c9b586">${item.perk}</em>`}</p>
+        <p>${desc}</p>
         <div class="chips">${chips}</div>
         ${unlocked ? '' : `<span class="lock">LV ${item.unlock}</span>`}`;
       card.addEventListener('click', () => {
@@ -414,8 +422,10 @@ export class UI {
     if (doorShown) {
       setWidth('door', $('bar-door'), (st.door.hp / st.door.maxHp) * 100);
       $('bar-door').style.background = st.door.broken ? '#c8382f' : '';
-      const label = st.door.broken ? 'REBUILD' : st.door.hp < st.door.maxHp * 0.35 ? 'REPAIR' : 'DOOR';
+      const diamond = Boolean(st.door.diamond);
+      const label = diamond ? 'DIAMOND' : st.door.broken ? 'REBUILD' : st.door.hp < st.door.maxHp * 0.35 ? 'REPAIR' : 'DOOR';
       if (L.doorLabel !== label) { $('btn-repair-door').textContent = label; L.doorLabel = label; }
+      $('btn-repair-door').disabled = diamond;
     }
 
     // Keep the open build shop current: resources tick while it is open.
@@ -624,7 +634,11 @@ export class UI {
     }
     const traitName = room.trait && room.trait !== 'normal' ? ` · ${ROOM_TRAITS[room.trait]?.name || room.trait}` : '';
     const expandTag = room.expanded ? ' (2× EXPANDED)' : '';
-    $('build-room-name').textContent = `${room.name}${traitName} · ${room.slots.length} spots${expandTag} · Door ${doorTierName(room.door.level)} (LV ${room.door.level})`;
+    const diamondDoor = Boolean(room.door.diamond);
+    const doorLabel = diamondDoor
+      ? `Diamond Door (UNBREAKABLE) LV ${room.door.level}`
+      : `Door ${doorTierName(room.door.level)} (LV ${room.door.level})`;
+    $('build-room-name').textContent = `${room.name}${traitName} · ${room.slots.length} spots${expandTag} · ${doorLabel}`;
     this._buildRateNow = this._roomRates(room);
     const resEl = $('build-res');
     if (resEl) resEl.textContent = this._buildResourceLine(room);
@@ -666,13 +680,15 @@ export class UI {
     const nextDoorHp = this.game.world.doorHealthFor(room, room.door.level + 1);
     const doorPaidWith = doorCost.gold ? 'Costs gold and electric.' : 'Costs cash.';
     const doorDef = {
-      name: 'Reinforce Door',
+      name: diamondDoor ? 'Upgrade Diamond Door' : 'Reinforce Door',
       cost: doorCost,
-      desc: `Upgrade to ${doorTierName(room.door.level + 1)}. Door health ${Math.round(room.door.maxHp)} → ${nextDoorHp}. ${doorPaidWith}`
+      desc: diamondDoor
+        ? `Upgrade to ${doorTierName(room.door.level + 1)}. The Diamond Door can never break. ${doorPaidWith}`
+        : `Upgrade to ${doorTierName(room.door.level + 1)}. Door health ${Math.round(room.door.maxHp)} → ${nextDoorHp}. ${doorPaidWith}`
     };
     addItem(doorDef, '__door', '▤');
     for (const id of BUILD_ORDER) {
-      if (this.game.bannedBuilds.has(id)) continue;
+      if (!this.game.canBuildKind(id)) continue;
       addItem(STRUCTURES[id], id, STRUCTURES[id].icon || '▪');
     }
   }
@@ -741,12 +757,19 @@ export class UI {
     if (s.kind === 'bed') {
       rows.push(['Cash income', `+${s.incomeAt().toFixed(0)} cash/s`]);
       if (up) rows.push(['Next level', `+${s.incomeAt(s.level + 1).toFixed(0)} cash/s`]);
-    } else if (s.kind === 'turret' || s.kind === 'missile') {
+    } else if (s.kind === 'turret' || s.kind === 'missile' || s.kind === 'impaler') {
+      if (s.kind === 'impaler') rows.push(['Effect', 'Pins a monster. It cannot move or attack.']);
       rows.push(['Damage', s.turretDamageAt().toFixed(1)]);
+      if (s.kind === 'impaler') rows.push(['Bleed', `${s.bleedAt().toFixed(1)} hp/s while pinned`]);
       rows.push(['Fire rate', `${s.turretFireRateAt().toFixed(2)} /s`]);
       rows.push(['Range', `${s.turretRangeAt().toFixed(1)} m`]);
       if (s.kind === 'missile') rows.push(['Blast radius', `${s.splashAt().toFixed(1)} m`]);
-      if (up) rows.push(['Next level', `damage ${s.turretDamageAt(s.level + 1).toFixed(1)}, fire rate ${s.turretFireRateAt(s.level + 1).toFixed(2)}/s, range ${s.turretRangeAt(s.level + 1).toFixed(1)} m`]);
+      if (up) {
+        const next = s.kind === 'impaler'
+          ? `damage ${s.turretDamageAt(s.level + 1).toFixed(1)}, bleed ${s.bleedAt(s.level + 1).toFixed(1)}/s, fire rate ${s.turretFireRateAt(s.level + 1).toFixed(2)}/s, range ${s.turretRangeAt(s.level + 1).toFixed(1)} m`
+          : `damage ${s.turretDamageAt(s.level + 1).toFixed(1)}, fire rate ${s.turretFireRateAt(s.level + 1).toFixed(2)}/s, range ${s.turretRangeAt(s.level + 1).toFixed(1)} m`;
+        rows.push(['Next level', next]);
+      }
     } else if (s.kind === 'repairStation') {
       rows.push(['Door repair', `+${s.repairAmountAt().toFixed(1)} hp every ${s.repairIntervalAt().toFixed(2)} s`]);
       rows.push(['Repair rate', `+${s.repairPerSecondAt().toFixed(1)} hp/s`]);
@@ -952,13 +975,17 @@ export class UI {
           if (btn) btn.disabled = true;
           try {
             await online.setStatus('playing', { startedAt: Date.now(), hostName: online.you?.name });
+            const roomMode = room.mode === 'endless' ? 'endless' : 'solo';
+            const picked = this.game.save.data.selected.survivor;
+            const blocked = !survivorAllowedInMode(picked, roomMode, { coop: true });
             this.game.startMatch({
-              mode: room.mode === 'endless' ? 'endless' : 'solo',
+              mode: roomMode,
               mapId: room.mapId,
-              survivorId: this.game.save.data.selected.survivor,
+              survivorId: blocked ? 'mara' : picked,
               difficulty: this.game.save.settings.difficulty,
               coop: true
             });
+            if (blocked) this.toast('Wayne can only play Solo or Endless runs. Co-op uses Mara.', 'bad');
             const guestCount = online.guestCount;
             this.toast(guestCount > 0 ? `Co-op live · room ${room.code}` : `Live link on · room ${room.code}`, 'good');
           } catch (err) {
@@ -1304,7 +1331,9 @@ export class UI {
       <h4>DIFFICULTY AND HAUNT LIST</h4>
       <p>Choose Story, Standard or Hard on the dorm screen. The Haunt List on the main menu holds fixed challenges that change the rules. A new monster player gets a short first-hunt guide. AI hunters grow stronger each night and get a small boost from your built upgrades, but their health, speed and damage all have caps so they stay beatable.</p>
       <h4>SOUND IS DANGER</h4>
-      <p>Running, building, turrets and doors make noise. A monster that hears you will walk to the exact spot it heard. It remembers where it last saw you. Monsters also learn your defenses: they prefer weak doors and weak rooms, back off from defended doors that hurt them, and smash structures after they get inside.</p>`);
+      <p>Running, building, turrets and doors make noise. A monster that hears you will walk to the exact spot it heard. It remembers where it last saw you. Monsters also learn your defenses: they prefer weak doors and weak rooms, back off from defended doors that hurt them, and smash structures after they get inside.</p>
+      <h4>WAYNE</h4>
+      <p>Wayne is a level 1 survivor for Solo Survival and Endless Run only. His card shows only his curses: louder footsteps and only 1 health. He cannot join co-op or monster mode, and AI survivors never play as him.</p>`);
   }
 
   openScenarios() {

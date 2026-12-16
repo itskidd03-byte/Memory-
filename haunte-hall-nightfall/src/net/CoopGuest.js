@@ -10,7 +10,7 @@ import { Player } from '../entities/Player.js';
 import { Monster } from '../entities/Monster.js';
 import { Structure } from '../systems/Construction.js';
 import { buildSurvivor } from '../core/Assets.js';
-import { SURVIVORS, MONSTERS, STRUCTURES, MAPS } from '../data/content.js';
+import { SURVIVORS, MONSTERS, STRUCTURES, MAPS, aiSurvivorTeam, survivorAllowedInMode } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 
 const SURVIVOR_IDS = SURVIVORS.map((s) => s.id);
@@ -127,8 +127,14 @@ export class CoopGuest {
     game.darkUntil = 0;
     game.respawnTimer = 0;
     game.matchStats = { nights: 0, kills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false };
-    this._hostDef = SURVIVORS.find((s) => s.id === state.host?.survivorId) || SURVIVORS[0];
-    this._guestDef = SURVIVORS.find((s) => s.id === this._me?.survivorId) || SURVIVORS.find((s) => s.id !== this._hostDef.id) || SURVIVORS[0];
+    // Wayne is solo/endless only, so never build him as a co-op survivor.
+    const coopPick = (id) => {
+      if (!survivorAllowedInMode(id, 'solo', { coop: true })) return null;
+      return SURVIVORS.find((s) => s.id === id) || null;
+    };
+    const team = aiSurvivorTeam();
+    this._hostDef = coopPick(state.host?.survivorId) || team[0] || SURVIVORS[0];
+    this._guestDef = coopPick(this._me?.survivorId) || team.find((s) => s.id !== this._hostDef.id) || team[0] || SURVIVORS[0];
     this._hostName = state.host?.name || 'Host';
 
     const hx = state.host?.x ?? this.world.start.x;
@@ -389,7 +395,7 @@ export class CoopGuest {
       const key = row.id || `${row.name || 'guest'}:${row.survivorId || ''}`;
       if (seenGuests.has(key)) continue;
       seenGuests.add(key);
-      const def = SURVIVORS.find((s) => s.id === row.survivorId) || SURVIVORS[0];
+      const def = (survivorAllowedInMode(row.survivorId, 'solo', { coop: true }) && SURVIVORS.find((s) => s.id === row.survivorId)) || aiSurvivorTeam()[0] || SURVIVORS[0];
       let entry = this.otherGuestViews.get(key);
       const x = Number(row.x) || this.world.start.x;
       const z = Number(row.z) || this.world.start.z;

@@ -14,8 +14,26 @@ export const SURVIVORS = [
   { id: 'vera', name: 'Vera Lys', role: 'The Quiet One', desc: 'Moves without sound. Survived the last dorm alone.', skin: '#dcc0ab', hair: '#c7c2b8', shirt: '#3b3a44', pants: '#24242b', accent: '#b8a0ff', unlock: 4, perk: 'Footsteps 30% quieter' },
   { id: 'bram', name: 'Bram Coyle', role: 'Leader', desc: 'Keeps the group together. Survivors near him work faster.', skin: '#a97652', hair: '#3a2a20', shirt: '#5a4232', pants: '#30323a', accent: '#e8cf8d', unlock: 5, perk: 'Nearby survivors build faster' },
   { id: 'nia', name: 'Nia Sol', role: 'Runner', desc: 'Fast, light, and always first to the scrap pile.', skin: '#7d5238', hair: '#221a16', shirt: '#6b4455', pants: '#33303c', accent: '#e88fa8', unlock: 6, perk: '+15% sprint speed' },
-  { id: 'kestrel', name: 'Kestrel Vane', role: 'Researcher', desc: 'Collects the dorm\'s old records. Every night teaches her something.', skin: '#cfa07f', hair: '#5b4a3a', shirt: '#46485c', pants: '#2c2b33', accent: '#b8a0ff', unlock: 8, perk: 'Research +25%' }
+  { id: 'kestrel', name: 'Kestrel Vane', role: 'Researcher', desc: 'Collects the dorm\'s old records. Every night teaches her something.', skin: '#cfa07f', hair: '#5b4a3a', shirt: '#46485c', pants: '#2c2b33', accent: '#b8a0ff', unlock: 8, perk: 'Research +25%' },
+  { id: 'wayne', name: 'Wayne', role: 'Cursed', desc: 'Every step Wayne takes rings through the hall. One hit is all it takes.', skin: '#d8c4b0', hair: '#2a2420', shirt: '#2f3542', pants: '#1f222b', accent: '#8fe8ff', unlock: 1, perk: 'Louder footsteps · Only 1 health', curses: ['Louder footsteps', 'Only 1 health'], modes: ['solo', 'endless'] }
 ];
+
+/** Wayne's hidden stats. His card shows only his curses, never these bonuses. */
+export const WAYNE = { hp: 1, speedMult: 2, noiseMult: 2 };
+
+/** Can this survivor be picked as the player in this mode? Wayne is solo/endless only. */
+export function survivorAllowedInMode(id, mode = 'solo', opts = {}) {
+  const def = SURVIVORS.find((s) => s.id === id);
+  if (!def) return false;
+  if (!def.modes) return true;
+  if (opts.coop) return false;
+  return def.modes.includes(mode);
+}
+
+/** Survivors that can be AI bots, co-op partners or monster disguises. */
+export function aiSurvivorTeam() {
+  return SURVIVORS.filter((s) => !s.modes);
+}
 
 export const MONSTERS = [
   {
@@ -107,6 +125,12 @@ export const STRUCTURES = {
     cost: { cash: 800 }, buildTime: 3.6, hp: 150,
     upgrade: { cash: 680 }, damage: 55, damagePerLevel: 22, fireRate: 0.45, fireRatePerLevel: 0.03, range: 13, rangePerLevel: 0.9, splash: 2.6, splashPerLevel: 0.15, powerPerShot: 2.2
   },
+  impaler: {
+    id: 'impaler', name: 'Impaler', icon: '✹', kind: 'defense', slots: 1, onlyFor: 'wayne',
+    desc: 'Wayne\'s secret. Fires a harpoon through walls. It pins a monster in place and bleeds it to death. Needs electric from a generator. Each upgrade adds damage, bleed, fire rate and range.',
+    cost: { cash: 600 }, buildTime: 3.2, hp: 140,
+    upgrade: { cash: 500 }, damage: 30, damagePerLevel: 15, bleed: 10, bleedPerLevel: 6, fireRate: 0.7, fireRatePerLevel: 0.07, range: 10, rangePerLevel: 0.8, powerPerShot: 1.2
+  },
   electricTrap: {
     id: 'electricTrap', name: 'Electric Trap', icon: '⚡', kind: 'defense', slots: 1,
     desc: 'Shocks anything that steps on it. Needs power.',
@@ -182,7 +206,7 @@ export const STRUCTURES = {
   }
 };
 
-export const BUILD_ORDER = ['bed', 'barricade', 'turret', 'missile', 'generator', 'copperOre', 'silverOre', 'goldOre', 'crystalOre', 'electricTrap', 'slowTrap', 'camera', 'alarm', 'repairStation', 'medStation', 'researchStation', 'expand'];
+export const BUILD_ORDER = ['bed', 'barricade', 'turret', 'missile', 'impaler', 'generator', 'copperOre', 'silverOre', 'goldOre', 'crystalOre', 'electricTrap', 'slowTrap', 'camera', 'alarm', 'repairStation', 'medStation', 'researchStation', 'expand'];
 
 /** Room size variants. The smallest has 10 build spots; the biggest has 16. */
 export const ROOM_SIZES = [
@@ -391,5 +415,5 @@ export const QUALITY = {
 
 export const CHARACTER_COLORS = [
   '#c99b76', '#e0b18d', '#8a5c3f', '#6f4a33', '#d9a982', '#b98a63',
-  '#dcc0ab', '#a97652', '#7d5238', '#cfa07f'
+  '#dcc0ab', '#a97652', '#7d5238', '#cfa07f', '#d8c4b0'
 ];

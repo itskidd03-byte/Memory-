@@ -110,6 +110,9 @@ export class Structure {
   splashAt(level = this.level) {
     return (this.def.splash || 0) + Math.max(0, level - 1) * (this.def.splashPerLevel || 0);
   }
+  bleedAt(level = this.level) {
+    return (this.def.bleed || 0) + Math.max(0, level - 1) * (this.def.bleedPerLevel || 0);
+  }
 
   get upgradeCost() {
     if (!this.def.upgrade) return null;
@@ -213,6 +216,35 @@ export class Structure {
           this.game.audio.play('doorBreak', { volume: 0.3 });
           this.game.emitNoise(this.slot.x, this.slot.z, 26, 'missile');
           this.game.shake?.(0.1);
+        }
+        break;
+      }
+      case 'impaler': {
+        this.cooldown -= dt;
+        const target = this._findTarget(this.turretRangeAt(lvl));
+        if (this.extras.head) {
+          if (target) {
+            const want = Math.atan2(target.x - this.slot.x, target.z - this.slot.z);
+            let diff = ((want - this.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            this.angle += clamp(diff, -4 * dt, 4 * dt);
+          } else {
+            this.angle += dt * 0.2;
+          }
+          this.extras.head.rotation.y = this.angle;
+        }
+        if (target && this.cooldown <= 0 && this.game.usePower(def.powerPerShot)) {
+          this.cooldown = 1 / this.turretFireRateAt(lvl);
+          const dmg = this.turretDamageAt(lvl);
+          const mx = this.slot.x + Math.sin(this.angle) * 0.7;
+          const mz = this.slot.z + Math.cos(this.angle) * 0.7;
+          this.game.effects.tracer(mx, 1.35, mz, target.x, target.hitY ?? 1.2, target.z, '#9fe8ff');
+          this.game.effects.spawnBurst(mx, 1.35, mz, '#c8f7ff', 6, 1.6);
+          this.game.audio.play('impale', { volume: 0.85 });
+          const wasPinned = target.impale?.(this.bleedAt(lvl), this);
+          if (wasPinned) this.game.ui.toast(`Impaler pinned ${target.name}. It bleeds out.`, 'good');
+          target.takeDamage(dmg, 'impaler', { x: this.slot.x, z: this.slot.z });
+          this.game.audio.play('turret', { volume: 0.5 });
+          this.game.emitNoise(this.slot.x, this.slot.z, 18, 'impaler');
         }
         break;
       }
@@ -349,7 +381,7 @@ export class Structure {
   _findTarget(range) {
     let best = null, bd = Infinity;
     for (const m of this.game.monsters) {
-      if (!m.alive || !m.visibleToTurrets()) continue;
+      if (!m.alive || m.pinned || !m.visibleToTurrets()) continue;
       const d = m.distTo(this.slot.x, this.slot.z);
       // Turrets fire through walls: only range and stealth matter.
       const reach = range * (m.turretRangeMult ?? 1);
