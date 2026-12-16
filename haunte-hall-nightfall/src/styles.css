@@ -76,9 +76,9 @@ button.big { padding: 14px; font-size: 16px; width: 100%; }
 .offline[data-state="saving"] { color: var(--amber); }
 .offline[data-state="error"] { color: var(--blood); }
 .music-credit { margin-top: 8px; color: #c9b586; font-size: 11px; letter-spacing: .1em; }
-.menu-music { display: flex; align-items: center; gap: 8px; margin-top: 6px; max-width: 100%; }
+.menu-music { display: flex; align-items: center; gap: 8px; margin-top: 6px; width: fit-content; max-width: 100%; }
 .menu-music button { padding: 5px 9px; font-size: 10px; letter-spacing: .08em; background: rgba(0,0,0,.35); }
-.menu-track { min-width: 0; flex: 1; color: #e8dcc2; font-size: 11.5px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-track { min-width: 0; flex: 0 1 auto; text-align: center; color: #e8dcc2; font-size: 11.5px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .track-row button { flex: 0 0 auto; padding: 8px 10px; font-size: 11px; }
 .track-now { flex: 1; min-width: 0; text-align: center; line-height: 1.3; }
