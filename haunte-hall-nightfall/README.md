@@ -171,6 +171,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   grass ground, and imported trees, rocks, ferns and grass tufts outside.
   Torch lighting, flickering lamps, fog, particles, tracer fire, procedural
   sound effects and a streamed soundtrack of eight tracks by crazykidd.
+  Players can change the song with PREV and NEXT on the main menu or in Settings.
 - **Dorm interiors:** real wall, window, doorway, floor and furniture pieces from
   four imported interiors dress the playable dorm on top of the tile grid —
   parquet floors, plaster walls, beds, nightstands, lamps, rugs, dressers,

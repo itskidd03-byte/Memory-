@@ -11,6 +11,7 @@ import {
 } from '../src/data/content.js';
 import { scoreRoom, pickAssaultRoom, liveDefense } from '../src/core/MonsterBrain.js';
 import { expansionSlotPositions, slotGridPositions } from '../src/core/RoomLayout.js';
+import { Audio, SOUNDTRACK } from '../src/systems/Audio.js';
 
 test('clamp and lerp stay in range', () => {
   assert.equal(clamp(5, 0, 3), 3);
@@ -314,4 +315,27 @@ test('monster brain picks weak rooms and remembers defended ones', () => {
   const fresh = scoreRoom(room, {}, { random: rand });
   assert.ok(scoreRoom(room, { fails: 2, threat: 6 }, { random: rand }) < fresh);
   assert.ok(scoreRoom(room, { breaks: 2 }, { random: rand }) > fresh);
+});
+
+test('players can change the song forward and backward through the playlist', () => {
+  assert.equal(SOUNDTRACK.length, 8);
+  assert.equal(new Set(SOUNDTRACK.map((t) => t.key)).size, 8);
+  assert.equal(new Set(SOUNDTRACK.map((t) => t.title)).size, 8);
+  const audio = new Audio({});
+  const picked = [];
+  audio.onTrackChange = (key) => { audio.currentTrack = key; picked.push(key); };
+  audio._startTrack = audio.onTrackChange;
+  audio.currentTrack = 'menu';
+  assert.equal(audio.currentTrackTitle, 'Under These Streetlights');
+  assert.equal(audio.changeTrack(1), 'prep');
+  assert.equal(audio.currentTrackTitle, 'Closed My Eyes');
+  audio.currentTrack = 'victory';
+  assert.equal(audio.changeTrack(1), 'menu');
+  assert.equal(audio.changeTrack(-1), 'victory');
+  assert.deepEqual(picked, ['prep', 'menu', 'victory']);
+  // With no current song, NEXT starts at the first track and PREV at the last.
+  audio.currentTrack = null;
+  assert.equal(audio.changeTrack(1), 'menu');
+  audio.currentTrack = null;
+  assert.equal(audio.changeTrack(-1), 'victory');
 });

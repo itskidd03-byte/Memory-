@@ -22,7 +22,9 @@ from the supplied masters with loudness normalisation.
 All eight tracks play in one continuous playlist, one after another, in the
 order below. When a track ends the next one starts. Menu changes, game phase
 changes, match start and match end never cut or restart the current track.
-The playlist loops from the last track back to the first.
+The playlist loops from the last track back to the first. Players can change
+the song by hand with PREV and NEXT on the main menu or in SETTINGS (open from
+the main menu or the pause screen).
 
 Rights note: the project owner provided these tracks. Confirm that you hold the
 rights before you publish or sell the game. The repository does not grant a

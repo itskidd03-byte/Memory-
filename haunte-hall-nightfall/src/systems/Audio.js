@@ -6,19 +6,22 @@
  */
 import { appUrl } from '../core/paths.js';
 
-const TRACKS = {
-  menu: appUrl('audio/menu.mp3'),
-  prep: appUrl('audio/prep.mp3'),
-  night: appUrl('audio/night.mp3'),
-  boss: appUrl('audio/boss.mp3'),
-  monster: appUrl('audio/monster.mp3'),
-  escalation: appUrl('audio/escalation.mp3'),
-  death: appUrl('audio/death.mp3'),
-  victory: appUrl('audio/victory.mp3')
-};
+/** Track order and display names, shared with the song controls in the UI. */
+export const SOUNDTRACK = [
+  { key: 'menu', title: 'Under These Streetlights' },
+  { key: 'prep', title: 'Closed My Eyes' },
+  { key: 'night', title: 'Shadows Among You' },
+  { key: 'boss', title: 'The Devil She Knows' },
+  { key: 'monster', title: 'Coffin' },
+  { key: 'escalation', title: 'Raised by the Pain' },
+  { key: 'death', title: 'The Antidote Is The Same' },
+  { key: 'victory', title: 'Through The War' }
+];
+
+const TRACKS = Object.fromEntries(SOUNDTRACK.map((t) => [t.key, appUrl(`audio/${t.key}.mp3`)]));
 
 /** All eight tracks play in one loop, one after another. State changes never cut or restart a track. */
-const PLAYLIST = ['menu', 'prep', 'night', 'boss', 'monster', 'escalation', 'death', 'victory'];
+const PLAYLIST = SOUNDTRACK.map((t) => t.key);
 
 export class Audio {
   constructor(settings = {}) {
@@ -40,6 +43,12 @@ export class Audio {
     this._preloads = [];
     this._musicBlocked = false;
     this._wasPlaying = false;
+    this._paused = false;
+    this.onTrackChange = null;
+  }
+
+  get currentTrackTitle() {
+    return SOUNDTRACK.find((t) => t.key === this.currentTrack)?.title || '';
   }
 
   /* ----------------------------- soundtrack ----------------------------- */
@@ -61,10 +70,12 @@ export class Audio {
   }
 
   playMusic(key = 'menu', opts = {}) {
+    // An explicit play request (menu, match start or phase change) replaces a pause.
+    this._paused = false;
     // The soundtrack is one playlist. If a track is already loaded, let it
     // play to its end: menu and phase changes never cut or restart it.
     if (this.currentTrack && this.musicEl) {
-      if (this.musicEl.paused) {
+      if (this.musicEl.paused && !this._paused) {
         const p = this.musicEl.play();
         if (p?.catch) p.catch(() => { this._musicBlocked = true; });
       }
@@ -74,20 +85,42 @@ export class Audio {
     this._startTrack(startKey, opts.fade ?? 1.6, opts.volume ?? 1);
   }
 
+  /** Change the song by hand. step = 1 plays the next song, step = -1 the previous one. */
+  changeTrack(step = 1) {
+    if (!PLAYLIST.length) return null;
+    const dir = Number(step) < 0 ? -1 : 1;
+    const i = PLAYLIST.indexOf(this.currentTrack);
+    const next = i < 0
+      ? (dir < 0 ? PLAYLIST.length - 1 : 0)
+      : (i + dir + PLAYLIST.length) % PLAYLIST.length;
+    const key = PLAYLIST[next];
+    this._startTrack(key, 0.6, this.trackVolume || 1);
+    return key;
+  }
+
   _startTrack(key, fade, volume) {
     const src = TRACKS[key];
     if (!src) return;
     this.currentTrack = key;
     this.trackVolume = volume;
     this._ducked = false;
+    this.onTrackChange?.(key);
     const start = () => {
       const el = this._ensureMusicEl();
       el.loop = false;
       el.src = src;
       el.volume = 0;
-      const p = el.play();
-      if (p?.catch) p.catch(() => { this._musicBlocked = true; });
-      this._fadeMusicTo(this.musicVolume * 0.55 * volume, fade);
+      const target = Math.max(0, Math.min(1, this.musicVolume * 0.55 * volume));
+      if (this._paused) {
+        // Keep the new song ready, but do not play it over the pause screen.
+        el.pause();
+        el.volume = target;
+        this._wasPlaying = true;
+      } else {
+        const p = el.play();
+        if (p?.catch) p.catch(() => { this._musicBlocked = true; });
+        this._fadeMusicTo(target, fade);
+      }
       if (this.ambient && this.ctx) this.ambient.drone.gain.setTargetAtTime(0.006, this.ctx.currentTime, 1);
     };
     if (this.musicEl && !this.musicEl.paused) this._fadeMusicTo(0, fade * 0.5, start);
@@ -112,6 +145,7 @@ export class Audio {
 
   stopMusic(fade = 1.2) {
     this.currentTrack = null;
+    this.onTrackChange?.(null);
     this.stopStinger();
     if (!this.musicEl) return;
     this._fadeMusicTo(0, fade, () => { this.musicEl?.pause(); });
@@ -150,18 +184,21 @@ export class Audio {
   }
 
   pauseMusic() {
+    this._paused = true;
     if (!this.musicEl) return;
     this._wasPlaying = !this.musicEl.paused;
     this.musicEl.pause();
   }
 
   resumeMusic() {
-    if (!this.musicEl || !this._wasPlaying) return;
+    this._paused = false;
+    if (!this.musicEl || !this._wasPlaying || !this.currentTrack) return;
+    this._wasPlaying = false;
     this.musicEl.play().catch(() => {});
   }
 
   unlockMusic() {
-    if (this.currentTrack && this.musicEl && this.musicEl.paused) {
+    if (this.currentTrack && this.musicEl && this.musicEl.paused && !this._paused) {
       this.musicEl.play().catch(() => {});
     }
   }

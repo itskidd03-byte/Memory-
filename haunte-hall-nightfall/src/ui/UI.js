@@ -60,6 +60,10 @@ export class UI {
     $('btn-achievements').addEventListener('click', () => this.openAchievements());
     $('btn-settings').addEventListener('click', () => this.openSettings());
     $('btn-help').addEventListener('click', () => this.openHelp());
+    this.game.audio.onTrackChange = () => this.refreshMusicUI();
+    for (const [id, step] of [['btn-song-prev', -1], ['btn-song-next', 1]]) {
+      $(id)?.addEventListener('click', () => this.skipSong(step));
+    }
     $('btn-tutorial-skip')?.addEventListener('click', () => this.game.tutorial?.skip());
     $('btn-daily')?.addEventListener('click', () => {
       this.game.audio.play('click');
@@ -133,7 +137,19 @@ export class UI {
     $('btn-results-again').addEventListener('click', () => this.game.rematch());
 
     this.refreshMenuProfile();
+    this.refreshMusicUI();
     this.applySafeArea();
+  }
+
+  skipSong(step) {
+    this.game.audio.play('click');
+    this.game.audio.changeTrack(step);
+    this.refreshMusicUI();
+  }
+
+  refreshMusicUI() {
+    const title = this.game.audio.currentTrackTitle || '—';
+    document.querySelectorAll('[data-track-title]').forEach((el) => { el.textContent = title; });
   }
 
   applySafeArea() {
@@ -1278,7 +1294,7 @@ export class UI {
       <h4>THE FOUR DORMS</h4>
       <p><b>Blackwood Dormitory</b> has one long central hall. <b>Hollow Creek Hospital</b> has small wards and back halls behind them, so monsters can circle around. <b>Ashwood Academy</b> has two wings split by a middle hall, with back halls north and south and many large rooms. <b>Mourning Chapel</b> is a stone wing with tight cells, a ring of back halls and five nights. Its quiet floors carry every footstep, and The Warden walks its cloister.</p>
       <h4>CONTROLS</h4>
-      <p><b>Move</b> left stick or WASD · <b>Use / claim / sleep / collect</b> E · <b>Attack</b> Space · <b>Build</b> B · <b>Hide</b> H · <b>Evolve (monster)</b> M · <b>Camera</b> drag · <b>Zoom</b> pinch or wheel · <b>Pause</b> Esc.</p>
+      <p><b>Move</b> left stick or WASD · <b>Use / claim / sleep / collect</b> E · <b>Attack</b> Space · <b>Build</b> B · <b>Hide</b> H · <b>Evolve (monster)</b> M · <b>Camera</b> drag · <b>Zoom</b> pinch or wheel · <b>Pause</b> Esc · <b>Change song</b> PREV / NEXT on the main menu or in SETTINGS.</p>
       <h4>RESOURCES</h4>
       <p>Cash buys structures, turret upgrades and door upgrades up to level 6. Beds pay cash when you sleep. Ores pay cash every second, but they cost electric. Gold Ore also pays 1 gold/s. Generators give scrap and electric only. Each upgrade doubles both outputs. Scrap is only for repairing equipment and Repair Station upgrades. The Repair Station heals your door while monsters hit it, and it repairs damaged structures. Each upgrade heals more and repairs faster. Electric runs turrets, missile batteries and traps. Door upgrades past level 6 cost gold and electric. The Missile Battery costs more than a turret but fires rockets with splash damage. Research unlocks technologies at a research station. Gold Ore upgrades double its cash and gold output each level. Resources cap at 999t.</p>
       <h4>ROOMS</h4>
@@ -1327,6 +1343,12 @@ export class UI {
       <h4>AUDIO</h4>
       <label class="muted">Music <input type="range" id="set-music" min="0" max="1" step="0.05" value="${s.music}"></label>
       <label class="muted">Effects <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
+      <div class="track-row">
+        <button id="set-prev" title="Previous song" aria-label="Previous song">‹ PREV</button>
+        <span class="track-now"><small>NOW PLAYING</small><b id="set-track-title" data-track-title>${esc(this.game.audio.currentTrackTitle || '—')}</b></span>
+        <button id="set-next" title="Next song" aria-label="Next song">NEXT ›</button>
+      </div>
+      <p class="small">Use PREV and NEXT to change the song. When a song ends, the next song in the playlist plays.</p>
       <h4>DISPLAY</h4>
       <label class="muted"><input type="checkbox" id="set-fps" ${s.showFps ? 'checked' : ''}> Show FPS and hints</label>
       <label class="muted"><input type="checkbox" id="set-haptics" ${s.haptics ? 'checked' : ''}> Haptics on damage</label>
@@ -1351,6 +1373,9 @@ export class UI {
         this.openSettings();
       });
     });
+    for (const [id, step] of [['set-prev', -1], ['set-next', 1]]) {
+      $(id)?.addEventListener('click', () => this.skipSong(step));
+    }
     $('set-music')?.addEventListener('input', (e) => {
       this.game.save.setSetting('music', Number(e.target.value));
       this.game.audio.setMusicVolume(Number(e.target.value));
