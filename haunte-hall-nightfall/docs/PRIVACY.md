@@ -1,6 +1,6 @@
 # Privacy policy — Haunte Hall: Nightfall
 
-Last updated: 15 December 2026
+Last updated: 16 December 2026
 
 Public page: https://haunte-hall-nightfall-zgibll.freebuff.site/privacy.html
 (the same text is in `public/privacy.html`).
@@ -36,9 +36,14 @@ a Supabase Edge Function in the project "Memory api") which reads and writes a
 separate set of `hauntehall_*` tables:
 
 - **Co-op rooms:** room code, dorm and mode, the display name you type, your
-  random player key, room and player status, and the live match snapshot the
-  host publishes (night, phase, timer, health, cash, scrap, electric, door
-  health, kills, win/loss). Guests can send short ready, cheer and help pings.
+  random player key, and room and player status. During a match the host
+  publishes a live snapshot of the shared dorm (night, phase, timer, both
+  survivors' positions and health, shared cash, scrap, electric, gold, room
+  owners, door health and level, structures and their health, monster and AI
+  survivor positions, scrap piles, kills and win/loss). Guests send their move
+  direction and sprint flag, and small action commands (use, attack, hide,
+  build, upgrade, repair, salvage, door upgrade or repair). Guests can also
+  send short ready, cheer and help pings.
 - **Cloud save:** a copy of your save profile (settings, progress, unlocks,
   achievements, stats) when you press **Upload save**. **Download save** reads
   it back.
@@ -51,8 +56,9 @@ request logs (IP address, time) to run and protect the service.
 
 ## Retention and deletion
 
-- Rooms, players and pings are deleted when the host closes the room, and
-  unclaimed rooms expire within 6 hours.
+- Rooms, players, pings, match state and guest inputs are deleted when the
+  host closes the room, and unclaimed rooms expire within 6 hours. Each new
+  move input replaces the player's previous input row.
 - A cloud save stays until you upload a new one. You can overwrite it at any
   time. A cloud save is tied to the random player key in this browser; clearing
   site data loses access to it.

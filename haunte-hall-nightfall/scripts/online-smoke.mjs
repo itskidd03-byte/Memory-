@@ -1,6 +1,6 @@
 // Smoke test for the stand-alone Haunte Hall online API (hauntehall-api).
 // Usage: node scripts/online-smoke.mjs
-// Uses random player keys and cleans up its room and its test board entry.
+// Uses random player keys and cleans up its room, its test save and its board rows.
 const API = process.env.ONLINE_API || 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api';
 
 const post = async (action, body = {}) => {
@@ -20,7 +20,7 @@ const check = (cond, label) => {
 const rnd = () => Math.random().toString(36).slice(2, 10);
 
 const health = await (await fetch(`${API}?action=health`)).json();
-check(health.ok === true && health.service === 'hauntehall-api', 'public health (no key needed)');
+check(health.ok === true && health.service === 'hauntehall-api' && health.version === 2, 'public health (no key needed), API v2');
 
 const hostKey = `host_${rnd()}${rnd()}`;
 const guestKey = `guest_${rnd()}${rnd()}`;
@@ -34,19 +34,40 @@ const code = created.room.code;
 const joined = await post('room.join', { playerKey: guestKey, name: `${tag} Guest`, code });
 check(joined.players.length === 2 && joined.you.role === 'guest', 'guest joined the lobby');
 
-const updated = await post('room.update', { playerKey: hostKey, code, status: 'playing', state: { night: 2, phase: 'night', timer: 42.5, door: 80, cash: 300, host: 'H', hp: 75 } });
-check(updated.room.status === 'playing' && updated.room.seq === 1, 'host published match state');
+// A co-op snapshot can be larger than the old 6 KB link state.
+const bigState = { v: 2, night: 2, phase: 'night', timer: 42.5, cash: 300, hp: 75, pad: 'x'.repeat(9000) };
+const updated = await post('room.update', { playerKey: hostKey, code, status: 'playing', state: bigState });
+check(updated.room.status === 'playing' && updated.room.seq === 1 && updated.room.state.v === 2, 'host published a v2 co-op state over 6 KB');
+
+const late = await post('room.join', { playerKey: guestKey, name: `${tag} Guest`, code });
+check(late.you.role === 'guest' && late.room.status === 'playing', 'existing guest can rejoin a playing room');
+let lateBlocked = false;
+try { await post('room.join', { playerKey: `late_${rnd()}${rnd()}`, name: 'Late', code }); } catch { lateBlocked = true; }
+check(lateBlocked, 'a new guest cannot join a playing room');
 
 const ev = await post('room.event', { playerKey: guestKey, code, kind: 'ping', payload: { text: 'Help at the east door!' } });
-check(ev.ok && ev.id > 0, 'guest sent an event');
+check(ev.ok && ev.id > 0, 'guest sent a ping event');
+
+const in1 = await post('room.event', { playerKey: guestKey, code, kind: 'input', payload: { mx: 1, mz: 0, sp: 0 } });
+const in2 = await post('room.event', { playerKey: guestKey, code, kind: 'input', payload: { mx: 0, mz: 1, sp: 1 } });
+const cmd = await post('room.event', { playerKey: guestKey, code, kind: 'cmd', payload: { act: 'build', kind: 'turret', slot: 2 } });
+check(in1.ok && in2.ok && cmd.ok, 'guest sent move input and a build command');
 
 const polled = await post('room.poll', { playerKey: hostKey, code, after: 0 });
-check(polled.room.state.night === 2 && polled.events.length === 1 && polled.events[0].kind === 'ping', 'host sees live state and guest event');
+const kinds = polled.events.map((e) => e.kind);
+check(polled.room.state.v === 2 && polled.room.state.night === 2, 'host sees the v2 co-op state');
+check(kinds.filter((k) => k === 'input').length === 1 && polled.events.some((e) => e.kind === 'input' && e.payload.mz === 1), 'newest guest input replaces the older input');
+check(polled.events.some((e) => e.kind === 'cmd' && e.payload.act === 'build' && e.payload.slot === 2), 'host sees the guest build command');
+check(polled.events.some((e) => e.kind === 'ping'), 'host still sees guest pings');
 check(polled.players[0].online === true, 'players show online');
 
 let rejected = false;
 try { await post('room.update', { playerKey: guestKey, code, status: 'ended' }); } catch { rejected = true; }
 check(rejected, 'guest cannot change room state');
+
+let badKind = false;
+try { await post('room.event', { playerKey: guestKey, code, kind: 'hack', payload: {} }); } catch { badKind = true; }
+check(badKind, 'unknown event kind is rejected');
 
 await post('save.put', { playerKey: hostKey, profile: { v: 2, profile: { name: tag, xp: 123 } } });
 const got = await post('save.get', { playerKey: hostKey });

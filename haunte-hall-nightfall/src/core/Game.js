@@ -20,6 +20,7 @@ import { logError, getErrors, clearErrors } from '../core/ErrorLog.js';
 import { expansionSlotPositions } from '../core/RoomLayout.js';
 import { clamp, damp, dist, lerp } from '../core/utils.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
+import { CoopGuest } from '../net/CoopGuest.js';
 
 const MATCH_PREP = [70, 45, 45, 40, 40];
 const NIGHT_LEN = 78;
@@ -79,8 +80,18 @@ export class Game {
       this.ui.toast(`${ev.name} (${kind}): ${text}`, 'good');
       this.ui.caption(`${ev.name}: ${text}`);
     };
+    this.online.onInput = (payload) => this.applyCoopInput(payload);
+    this.online.onCommand = (payload) => this.applyCoopCommand(payload);
+    this.online.onState = (state, status) => this.handleOnlineState(state, status);
     this.online.onChange = () => this.ui.onlineChanged?.();
     this.coop = false;
+    this.coopPlayer = null;
+    this.coopGuestName = '';
+    this.coopGuestDef = null;
+    this.coopInput = null;
+    this.coopDownIn = 0;
+    this.coopGuest = false;
+    this.guestView = null;
     this.tutorial = new Tutorial(this);
     this.input.attach();
     document.addEventListener('visibilitychange', () => {
@@ -261,10 +272,12 @@ export class Game {
     this.respawnTimer = 0;
     this.cam.target.set(this.world.start.x, 1, this.world.start.z);
 
+    this.coop = Boolean(opts.coop) && this.online.isHost && this.online.room?.status === 'playing' && this.mode === 'solo';
     if (this.mode === 'solo') {
       this.player = new Player(this, this.survivorDef, this.world.start);
       this.tempObjects.push(this.player.mesh);
       this.spawnBots(3);
+      if (this.coop) this.setupCoopPartner();
     } else {
       const spawn = this.world.monsterSpawns[0] || this.world.start;
       this.monsterPlayer = new Monster(this, this.monsterDef, spawn, { playerControlled: true, night: 1 });
@@ -294,10 +307,284 @@ export class Game {
           : 'Find an empty bedroom and press USE to claim it.', this.mode === 'monster' ? 'bad' : 'good');
     this.audio.setTension(this.mode === 'monster' ? 0.8 : 0.1);
     this.matchOpts = opts;
-    this.coop = Boolean(opts.coop) && this.online.isHost && this.online.room?.status === 'playing';
-    if (this.coop) this.ui.toast(`Live link on · room ${this.online.room.code}. Guests can watch and send pings.`, 'good');
+    if (this.coop) this.online.publishState(buildCoopSnapshot(this)).catch(() => {});
+    else if (opts.coop && this.online.isHost) this.ui.toast(`Live link on · room ${this.online.room.code}. Guests can watch and send pings.`, 'good');
     this.save.addStat('matches');
     this.save.save();
+  }
+
+  /* ============================== real co-op ============================== */
+  /** Host side: add the second survivor that the guest controls. */
+  setupCoopPartner() {
+    const guests = (this.online.players || []).filter((p) => p.role === 'guest');
+    const guestName = guests[0]?.name || 'Guest';
+    const guestDef = SURVIVORS.find((s) => s.id !== this.survivorDef.id && s.unlock <= 1) || SURVIVORS[1] || SURVIVORS[0];
+    const spawn = this.world.nearestOpen(this.world.start.x + 1.6, this.world.start.z + 0.6);
+    this.coopGuestName = guestName;
+    this.coopGuestDef = guestDef;
+    this.coopPlayer = new Player(this, guestDef, spawn);
+    this.coopPlayer.coopPartner = true;
+    this.coopPlayer.name = guestName;
+    this.tempObjects.push(this.coopPlayer.mesh);
+    this.coopInput = { x: 0, z: 0, sprint: false, at: this.time };
+    this.coopDownIn = 0;
+    this.ui.toast(`Co-op on: ${guestName} is your second survivor (${guestDef.name}). You share cash, room, doors, monsters and building.`, 'good');
+  }
+
+  /** Host receives the guest's move input and applies it to the second survivor. */
+  applyCoopInput(payload) {
+    if (!this.coopPlayer || this.mode !== 'solo') return;
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const clampAxis = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0; };
+    this.coopInput = { x: clampAxis(p.mx), z: clampAxis(p.mz), sprint: Boolean(p.sp), at: this.time };
+  }
+
+  /** Host applies a discrete guest action to the shared dorm. */
+  applyCoopCommand(payload) {
+    if (!this.coopPlayer || this.mode !== 'solo' || this.state !== 'playing') return;
+    const cmd = payload && typeof payload === 'object' ? payload : {};
+    const act = String(cmd.act || '');
+    const p = this.coopPlayer;
+    if (act === 'interact') { this.coopInteract(); return; }
+    if (act === 'attack') {
+      if (p.alive) p.attack();
+      return;
+    }
+    if (act === 'hide') {
+      if (p.alive) p.toggleHide();
+      return;
+    }
+    if (act === 'build') {
+      const room = this.playerRoom;
+      const slot = room?.slots?.[Number(cmd.slot)];
+      const kind = String(cmd.kind || '');
+      if (!room || !slot || slot.structure || !STRUCTURES[kind]) return;
+      if (this.bannedBuilds.has(kind)) return;
+      this.buildAt(slot, kind);
+      return;
+    }
+    if (act === 'upgrade' || act === 'repair' || act === 'salvage') {
+      const s = this._coopStructAt(Number(cmd.slot));
+      if (!s || s.dead) return;
+      if (act === 'upgrade') {
+        const cost = s.upgradeCost;
+        if (!cost || !s.built) return;
+        if (!this.spend(cost)) return;
+        if (!s.upgrade()) return;
+        this.audio.play('build');
+        this.ui.toast(`${s.def.name} upgraded to LV ${s.level}.`, 'good');
+      } else if (act === 'repair') {
+        const cost = s.repairCost;
+        if (!cost || !this.spend(cost)) return;
+        s.hp = s.maxHp;
+        this.audio.play('repair');
+        this.ui.toast(`${s.def.name} repaired.`, 'good');
+      } else {
+        const refund = s.salvage();
+        this.resources.cash += refund.cash || 0;
+        this.resources.scrap += refund.scrap || 0;
+        this.resources.power += refund.power || 0;
+        this.ui.toast(`${p.name} salvaged ${s.def.name}.`, 'good');
+      }
+      return;
+    }
+    if (act === 'upgradeDoor') {
+      const room = this.playerRoom;
+      if (!room) return;
+      const cost = doorUpgradeCost(room.door.level);
+      if (!this.spend(cost)) return;
+      this.world.upgradeDoor(room);
+      this.audio.play('build');
+      this.ui.toast(`${p.name} upgraded the door to ${doorTierName(room.door.level)}.`, 'good');
+      return;
+    }
+    if (act === 'repairDoor') {
+      const room = this.playerRoom;
+      if (!room) return;
+      const missing = room.door.broken ? room.door.maxHp : room.door.maxHp - room.door.hp;
+      if (missing < 1) return;
+      const cost = { scrap: Math.max(4, Math.ceil(missing * 0.06)) };
+      if (!this.spend(cost)) return;
+      this.world.repairDoor(room, missing);
+      this.audio.play('repair');
+      this.matchStats.repairs++;
+      this.save.addStat('repairs');
+      this.ui.toast(`${p.name} repaired the door.`, 'good');
+    }
+  }
+
+  _coopStructAt(slotIdx) {
+    const room = this.playerRoom;
+    if (!room) return null;
+    return room.structures.find((s) => !s.dead && room.slots.indexOf(s.slot) === slotIdx) || null;
+  }
+
+  /** The guest survivor uses doors, scrap, beds and rooms just like the host player. */
+  coopInteract() {
+    const p = this.coopPlayer;
+    if (!p?.alive) return;
+    if (p.sleeping) { p.wake(); this.ui.toast(`${p.name} gets up.`); return; }
+    if (p.hidden) { p.toggleHide(); return; }
+    const scrap = this.world.scrap.find((s) => !s.taken && dist(s.x, s.z, p.x, p.z) < 2.1);
+    if (scrap) {
+      const bonus = p.def.role === 'Scavenger' ? 1.25 : 1;
+      const amount = Math.round(scrap.amount * bonus);
+      this.resources.scrap += amount;
+      scrap.taken = true;
+      scrap.mesh.visible = false;
+      this.matchStats.scraps++;
+      this.audio.play('collect');
+      this.effects.spawnBurst(scrap.x, 0.4, scrap.z, '#d8c68a', 8, 1.6);
+      this.ui.toast(`${p.name} found +${amount} scrap.`, 'good');
+      return;
+    }
+    const room = this.world.roomAt(p.x, p.z);
+    if (room && !room.owner) {
+      if (this.claimRoom(room, 'player', false)) {
+        p.room = this.playerRoom;
+        this.ui.toast(`${p.name} claimed ${room.name}. It is your shared room.`, 'good');
+      }
+      return;
+    }
+    if (room && room.owner === 'player') {
+      const bed = room.structures.find((s) => s.kind === 'bed' && s.built && !s.dead);
+      if (bed && dist(bed.slot.x, bed.slot.z, p.x, p.z) < 2.4) {
+        if (this.phase === 'night' && this.monsters.some((m) => m.alive && dist(m.x, m.z, p.x, p.z) < 9)) {
+          this.ui.toast(`${p.name}: not with a monster this close.`, 'bad');
+          return;
+        }
+        p.room = room;
+        if (p.startSleep()) this.ui.toast(`${p.name} sleeps at the bed.`, 'good');
+        return;
+      }
+      if (dist(room.door.x, room.door.z, p.x, p.z) < 2.6 && room.door.hp < room.door.maxHp) {
+        const missing = room.door.broken ? room.door.maxHp : room.door.maxHp - room.door.hp;
+        const cost = { scrap: Math.max(4, Math.ceil(missing * 0.06)) };
+        if (this.spend(cost)) {
+          this.world.repairDoor(room, missing);
+          this.audio.play('repair');
+          this.matchStats.repairs++;
+          this.ui.toast(`${p.name} repaired the door.`, 'good');
+        }
+        return;
+      }
+      this.ui.toast(`${p.name}: nothing to use here.`, '');
+      return;
+    }
+    if (room && room.owner) {
+      this.ui.toast(`${p.name}: this room belongs to another survivor.`, '');
+      return;
+    }
+    this.ui.toast(`${p.name}: find a bedroom and press USE inside it.`, '');
+  }
+
+  updateCoopPartner(dt) {
+    const p = this.coopPlayer;
+    if (!p) return;
+    const inp = this.coopInput;
+    if (inp && this.time - inp.at > 1.5) { inp.x = 0; inp.z = 0; }
+    if (p.alive) p.update(dt, { x: inp?.x || 0, z: inp?.z || 0, sprint: Boolean(inp?.sprint) });
+    else p.char.update(dt);
+    if (this.coopDownIn > 0) {
+      this.coopDownIn -= dt;
+      if (this.coopDownIn <= 0) this.respawnCoopGuest();
+    }
+  }
+
+  onCoopGuestDown(who) {
+    if (!who || who._downHandled) return;
+    who._downHandled = true;
+    this.coopDownIn = 4;
+    this.caption(`${who.name} is down`);
+    this.ui.toast(`${who.name} is down. Back on their feet in 4 s.`, 'bad');
+  }
+
+  respawnCoopGuest() {
+    const p = this.coopPlayer;
+    if (!p) return;
+    const base = this.player?.alive ? this.player : { x: this.world.start.x, z: this.world.start.z };
+    const spawn = this.world.nearestOpen(base.x + 1.2, base.z + 0.6);
+    p.alive = true;
+    p.hp = p.maxHp;
+    p.sleeping = false;
+    p.hidden = false;
+    p.invuln = 1.2;
+    p.x = spawn.x;
+    p.z = spawn.z;
+    p.mesh.position.set(spawn.x, 0, spawn.z);
+    p.char.setAnim('idle');
+    p._downHandled = false;
+    p._deathHandled = false;
+    this.ui.toast(`${p.name} is back up.`, 'good');
+  }
+
+  /** Guest side: the host started the match; enter the shared dorm. */
+  startCoopGuest(state) {
+    if (this.coopGuest || this.online?.isHost) return;
+    this.cleanup();
+    this.coopGuest = true;
+    this.guestView = new CoopGuest(this);
+    try {
+      this.guestView.start(state);
+      this.state = 'playing';
+    } catch (err) {
+      console.error('Co-op join failed', err);
+      logError('coop', err);
+      this.errorCount = getErrors().length;
+      this.cleanup();
+      this.coopGuest = false;
+      this.state = 'menu';
+      this.ui.showMenu();
+      this.ui.toast('Could not join the co-op match.', 'bad');
+    }
+  }
+
+  updateCoopGuest(dt) {
+    this.guestView?.tick(dt);
+  }
+
+  handleOnlineState(state, status) {
+    if (!this.online || this.online.isHost) return;
+    if (this.coopGuest) {
+      if (status === 'closed') {
+        this.quitMatch(true);
+        this.ui.openOnline();
+        return;
+      }
+      if (this.guestView && state && state.v >= 2) {
+        if (state.ended) this.endCoopGuest(state);
+        else if (this.state === 'playing') this.guestView.apply(state);
+      } else if (status === 'ended' || status === 'lobby') {
+        this.endCoopGuest(state || {});
+      }
+      return;
+    }
+    if (status === 'live' && state && state.v >= 2 && this.state === 'menu') this.startCoopGuest(state);
+  }
+
+  endCoopGuest(state) {
+    if (this.state !== 'playing') return;
+    this.state = 'ending';
+    this.guestView?.finish();
+    this.audio.play(state.win ? 'win' : 'lose');
+    this.audio.setTension?.(0);
+    const mapName = MAPS.find((m) => m.id === state.mapId)?.name || '';
+    const nights = state.night ? Math.max(0, state.night - 1) : 0;
+    this.ui.showResults({
+      win: Boolean(state.win),
+      title: state.win ? 'DAWN BREAKS' : 'THE DORM KEEPS YOU',
+      sub: `${this.coopGuestName || state.host?.name || 'Your partner'} hosted ${mapName}. Co-op match ended.`,
+      stats: [
+        ['Nights survived', `${nights}`],
+        ['Host', state.host?.name || 'Host'],
+        ['Your survivor', state.guest?.name || 'Guest'],
+        ['Shared cash', `${state.cash ?? 0}`],
+        ['Monsters killed', `${state.kills ?? 0}`],
+        ['Match result', state.win ? 'SURVIVED' : 'DIED']
+      ],
+      rewards: ['Co-op match · progress stays on the host save'],
+      recap: ''
+    });
   }
 
   startScenario(id) {
@@ -373,6 +660,14 @@ export class Game {
     this.bannedBuilds = new Set();
     this.pendingMutation = false;
     this.mutator = null;
+    if (this.guestView) { this.guestView.stop(); this.guestView = null; }
+    this.coopGuest = false;
+    this.coop = false;
+    this.coopPlayer = null;
+    this.coopGuestName = '';
+    this.coopGuestDef = null;
+    this.coopInput = null;
+    this.coopDownIn = 0;
     this.tutorial?.stop();
     this.ui?.hideMutation();
     if (this.world) {
@@ -388,7 +683,7 @@ export class Game {
   }
 
   quitMatch(silent = false) {
-    if (this.online?.inRoom && this.online.isHost) this.online.leaveRoom();
+    if (this.online?.inRoom && (this.online.isHost || this.coopGuest)) this.online.leaveRoom();
     this.coop = false;
     this.state = 'menu';
     this.paused = false;
@@ -400,7 +695,7 @@ export class Game {
   }
 
   rematch() {
-    if (!this.matchOpts) { this.ui.showMenu(); return; }
+    if (this.coopGuest || !this.matchOpts) { this.quitMatch(true); return; }
     if (this.online?.inRoom && this.online.isHost) this.online.leaveRoom();
     this.matchOpts = { ...this.matchOpts, coop: false };
     this.startMatch(this.matchOpts);
@@ -417,7 +712,7 @@ export class Game {
   /* ---------------------- pause + rearrange room ---------------------- */
   /** Pause the game and let the player move built structures between free slots. */
   startArrange() {
-    if (this.state !== 'playing' || this.mode !== 'solo' || !this.playerRoom) return;
+    if (this.state !== 'playing' || this.mode !== 'solo' || !this.playerRoom || this.coopGuest) return;
     this.cancelBuild();
     this.closeStructure?.();
     this.ui.buildPanel?.classList.add('hidden');
@@ -526,8 +821,10 @@ export class Game {
     switch (action) {
       case 'interact': this.interact(); break;
       case 'attack':
-        if (this.mode === 'solo') this.player?.attack();
-        else this.monsterPlayer?.playerAttack();
+        if (this.mode === 'solo') {
+          this.player?.attack();
+          if (this.coopGuest) this.coopCommand('attack');
+        } else this.monsterPlayer?.playerAttack();
         break;
       case 'build': this.openBuild(); break;
       case 'evolve': this.openMutation(); break;
@@ -635,7 +932,16 @@ export class Game {
     return e;
   }
 
+  /** Guest sends a discrete action to the host. */
+  coopCommand(act, data = {}) {
+    if (!this.coopGuest) return;
+    this.online?.sendCommand({ act, ...data }).catch((err) => {
+      this.ui.toast(err.message || 'The host did not get that action.', 'bad');
+    });
+  }
+
   interact() {
+    if (this.coopGuest) { this.coopCommand('interact'); return; }
     const p = this.player;
     if (!p || !p.alive) return;
     if (p.sleeping) { p.wake(); this.ui.toast('You get up.'); return; }
@@ -692,6 +998,7 @@ export class Game {
     if (!p || !p.alive) return;
     const hidden = p.toggleHide();
     this.ui.toast(hidden ? 'Hidden. Monsters can still find you up close.' : 'You come out.', hidden ? 'good' : '');
+    if (this.coopGuest) this.coopCommand('hide');
   }
 
   openBuild() {
@@ -936,6 +1243,18 @@ export class Game {
 
   buildAt(slot, kind) {
     if (!kind || !slot || !this.playerRoom) return;
+    if (this.coopGuest) {
+      if (this.bannedBuilds.has(kind)) return;
+      if (!this.canAfford(STRUCTURES[kind].cost)) { this.spend(STRUCTURES[kind].cost); return; }
+      const idx = this.playerRoom.slots.indexOf(slot);
+      if (idx < 0) return;
+      this.coopCommand('build', { kind, slot: idx });
+      this.audio.play('click');
+      this.ui.toast(`${STRUCTURES[kind].name}: building…`, 'good');
+      this.cancelBuild();
+      this.ui.closeBuild?.();
+      return;
+    }
     const struct = this.createStructure(this.playerRoom, kind, slot, 'player');
     if (struct) {
       this.audio.play('build');
@@ -985,7 +1304,7 @@ export class Game {
     this.effects.spawnBurst(pile.x, 0.4, pile.z, '#d8c68a', 4, 1);
   }
 
-  claimRoom(room, actor) {
+  claimRoom(room, actor, openPanel = true) {
     if (!room || room.owner) return false;
     const isPlayer = actor === 'player';
     room.owner = isPlayer ? 'player' : 'bot';
@@ -1000,8 +1319,9 @@ export class Game {
     if (isPlayer) {
       this.playerRoom = room;
       if (this.player) this.player.room = room;
+      if (this.coopPlayer) this.coopPlayer.room = room;
       this.ui.toast(`${room.name} is yours. Build a bed, then sleep for cash.`, 'good');
-      this.ui.openBuild(room, null);
+      if (openPanel) this.ui.openBuild(room, null);
     } else {
       this.ui.toast(`${actor.name} claimed ${room.name}.`, '');
     }
@@ -1009,6 +1329,7 @@ export class Game {
   }
 
   upgradeDoor() {
+    if (this.coopGuest) { this.coopCommand('upgradeDoor'); return; }
     const room = this.playerRoom;
     if (!room) { this.ui.toast('Claim a bedroom first.', 'bad'); return; }
     const cost = doorUpgradeCost(room.door.level);
@@ -1020,6 +1341,7 @@ export class Game {
   }
 
   repairDoor() {
+    if (this.coopGuest) { this.coopCommand('repairDoor'); return; }
     const room = this.playerRoom;
     if (!room) return;
     const missing = room.door.broken ? room.door.maxHp : room.door.maxHp - room.door.hp;
@@ -1044,6 +1366,12 @@ export class Game {
   }
 
   upgradeSelected() {
+    if (this.coopGuest) {
+      const s = this.selectedStructure;
+      const idx = s && this.playerRoom ? this.playerRoom.slots.indexOf(s.slot) : -1;
+      if (idx >= 0) this.coopCommand('upgrade', { slot: idx });
+      return;
+    }
     const s = this.selectedStructure;
     if (!s || s.dead) return;
     const cost = s.upgradeCost;
@@ -1063,6 +1391,12 @@ export class Game {
   }
 
   repairSelected() {
+    if (this.coopGuest) {
+      const s = this.selectedStructure;
+      const idx = s && this.playerRoom ? this.playerRoom.slots.indexOf(s.slot) : -1;
+      if (idx >= 0) this.coopCommand('repair', { slot: idx });
+      return;
+    }
     const s = this.selectedStructure;
     if (!s || s.dead) return;
     const cost = s.repairCost;
@@ -1076,6 +1410,13 @@ export class Game {
   }
 
   salvageSelected() {
+    if (this.coopGuest) {
+      const s = this.selectedStructure;
+      const idx = s && this.playerRoom ? this.playerRoom.slots.indexOf(s.slot) : -1;
+      if (idx >= 0) this.coopCommand('salvage', { slot: idx });
+      this.closeStructure();
+      return;
+    }
     const s = this.selectedStructure;
     if (!s || s.dead) return;
     const refund = s.salvage();
@@ -1103,11 +1444,13 @@ export class Game {
   allSurvivors() {
     const list = [];
     if (this.player?.alive) list.push(this.player);
+    if (this.coopPlayer?.alive) list.push(this.coopPlayer);
     for (const b of this.aiSurvivors) if (b.alive) list.push(b);
     return list;
   }
 
   emitNoise(x, z, radius, type = 'noise') {
+    if (this.coopGuest) return;
     this.lastNoise = { x, z, radius, type };
     for (const m of this.monsters) {
       if (m.alive && !m.isPlayer) m.hear(x, z, radius);
@@ -1167,9 +1510,8 @@ export class Game {
     if (this.mode === 'monster') this.ui.toast(`${ABILITIES[name].name} used.`, 'good');
   }
 
-  resolvePlayerAttack() {
-    const p = this.player;
-    if (!p) return;
+  resolvePlayerAttack(p = this.player) {
+    if (this.coopGuest || !p) return;
     this.audio.play('hit', { volume: 0.7 });
     this.emitNoise(p.x, p.z, 12, 'combat');
     let hit = false;
@@ -1181,7 +1523,7 @@ export class Game {
       let diff = Math.abs(((ang - p.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (diff > 1.3) continue;
       const dmg = 14 + (p.def.role === 'Fighter' ? 8 : 0);
-      m.takeDamage(dmg, 'player');
+      m.takeDamage(dmg, p === this.player ? 'player' : 'coop', { x: p.x, z: p.z });
       hit = true;
       this.effects.tracer(p.x, 1.2, p.z, m.x, 1.3, m.z, '#f2ede3');
     }
@@ -1230,7 +1572,11 @@ export class Game {
   onSurvivorDied(who) {
     if (who._deathHandled) return;
     who._deathHandled = true;
-    if (who.isPlayer) { this.onPlayerDied(); return; }
+    if (who.isPlayer) {
+      if (who === this.coopPlayer) this.onCoopGuestDown(who);
+      else this.onPlayerDied(who);
+      return;
+    }
     this.ui.toast(`${who.name} has been killed.`, 'bad');
     this.caption(`${who.name} is dead`);
     if (this.mode === 'monster' && this.monsterPlayer) {
@@ -1247,8 +1593,9 @@ export class Game {
     }
   }
 
-  onPlayerDied() {
+  onPlayerDied(who = this.player) {
     if (this.state !== 'playing') return;
+    if (who && who !== this.player) { this.onCoopGuestDown(who); return; }
     this.audio.play('lose');
     this.audio.setTension(0);
     this.ui.toast('You died in the dark.', 'bad');
@@ -1292,7 +1639,8 @@ export class Game {
     }
     if (this.state === 'playing' && !this.paused) {
       try {
-        this.update(dt);
+        if (this.coopGuest) this.updateCoopGuest(dt);
+        else this.update(dt);
       } catch (err) {
         console.error('Game update failed', err);
         logError('update', err);
@@ -1348,6 +1696,7 @@ export class Game {
       };
       this.player.update(dt, worldMove);
       this.collectSleepIncome(dt);
+      if (this.coopPlayer) this.updateCoopPartner(dt);
     }
 
     // ---- AI survivors ----
@@ -1749,6 +2098,10 @@ export class Game {
       const d = dist(b.x, b.z, actor.x, actor.z);
       return { x: b.x, z: b.z, alive: b.alive, show: b.alive && d < 22, isPlayer: false };
     });
+    if (this.mode === 'solo' && this.coopPlayer) {
+      const d = dist(this.coopPlayer.x, this.coopPlayer.z, actor.x, actor.z);
+      botsShown.push({ x: this.coopPlayer.x, z: this.coopPlayer.z, alive: this.coopPlayer.alive, show: d < 30, isPlayer: false });
+    }
 
     const boss = this.monsters.find((m) => m.alive && m.def.id === 'nightmare' && !m.isClone);
     let threat = 'All quiet';

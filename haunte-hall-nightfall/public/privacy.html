@@ -27,7 +27,7 @@
 <body>
 <main>
   <h1>Privacy</h1>
-  <div class="sub">HAUNTE HALL — Nightfall · 15 December 2026</div>
+  <div class="sub">HAUNTE HALL — Nightfall · 16 December 2026</div>
 
   <div class="card">
     <p>HAUNTE HALL: Nightfall runs on your device. It has no accounts, no sign-in and no advertising. Solo play sends nothing. The optional <strong>PLAY ONLINE</strong> screen uses our own API to carry co-op room links, cloud saves and leaderboards.</p>
@@ -46,7 +46,7 @@
   <h2>What PLAY ONLINE sends</h2>
   <p>Only when you use PLAY ONLINE, the game calls its own API (<code>hauntehall-api</code>, hosted with Supabase in the project "Memory api", in a separate set of <code>hauntehall_*</code> tables):</p>
   <ul>
-    <li><strong>Co-op rooms:</strong> room code, dorm and mode, the display name you type, your random player key, room and player status, and the live match snapshot the host publishes (night, phase, timer, health, cash, scrap, electric, door health, kills, win/loss). Guests can send short ready, cheer and help pings.</li>
+    <li><strong>Co-op rooms:</strong> room code, dorm and mode, the display name you type, your random player key, and room and player status. During a match the host publishes a live snapshot of the shared dorm (night, phase, timer, both survivors' positions and health, shared cash, scrap, electric, gold, room owners, door health and level, structures and their health, monster and AI survivor positions, scrap piles, kills and win/loss). Guests send their move direction and sprint flag, and small action commands (use, attack, hide, build, upgrade, repair, salvage, door upgrade or repair). Guests can also send short ready, cheer and help pings.</li>
     <li><strong>Cloud save:</strong> a copy of your save profile (settings, progress, unlocks, achievements, stats) when you press <strong>Upload save</strong>. <strong>Download save</strong> reads it back.</li>
     <li><strong>Leaderboards:</strong> your display name, board (Endless or Daily), dorm, mode, nights/score, survivor or monster id and the date when a run ends.</li>
   </ul>
@@ -54,7 +54,7 @@
 
   <h2>Retention and deletion</h2>
   <ul>
-    <li>Rooms, players and pings are deleted when the host closes the room, and unclaimed rooms expire within 6 hours.</li>
+    <li>Rooms, players, pings, match state and guest inputs are deleted when the host closes the room, and unclaimed rooms expire within 6 hours. Each new move input replaces the player's previous input row.</li>
     <li>A cloud save stays until you upload a new one. You can overwrite it at any time. A cloud save is tied to the random player key in this browser; clearing site data loses access to it.</li>
     <li>Leaderboard entries stay on the board. To remove one, contact the developer.</li>
     <li>You do not need PLAY ONLINE to play the game.</li>
@@ -78,7 +78,7 @@
   <p>The game is a horror survival game and is not directed at young children. It collects no personal data from any player.</p>
 
   <h2>Changes</h2>
-  <p>If this policy changes, the new text appears on this page. This version is dated 15 December 2026.</p>
+  <p>If this policy changes, the new text appears on this page. This version is dated 16 December 2026.</p>
 
   <a class="back" href="./">Back to the hall</a>
 </main>

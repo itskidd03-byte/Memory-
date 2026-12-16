@@ -257,6 +257,7 @@ src/systems/Audio.js     procedural Web Audio sound and score
 src/ui/UI.js             menus, HUD, build shop, structure panel, minimap
 src/save/SaveManager.js  validated local save, XP, unlocks, achievements
 src/net/Online.js        client for the stand-alone online API
+src/net/CoopGuest.js     guest-side co-op view: renders host snapshots, sends input
 src/core/paths.js        base-path helpers for GitHub Pages and Android
 src/data/content.js      tuning data: survivors, monsters, structures, maps
 supabase/                hauntehall_* migration and hauntehall-api Edge Function
@@ -271,12 +272,15 @@ docs/ONLINE.md           online API actions, rooms, cloud save, leaderboards
 (Supabase Edge Function in the "Memory api" project). Data lives in five
 separate `hauntehall_*` tables; existing tables and functions are not touched.
 
-- **Co-op rooms with a live link:** host a room (6-letter code, up to 4 players),
-a friend joins on another device, and the host starts the match. The host's
-game sends a live snapshot every 1.25 s (night, timer, health, cash, door,
-kills). Guests see it live and send CHEER / HELP pings, which appear as toasts
-and captions in the host's match. **This is not a shared simulation:** the guest
-does not control a second survivor and building/combat are not synced.
+- **Real co-op rooms:** host a room (6-letter code, up to 4 players) and a
+friend joins on another device. When the host presses START CO-OP MATCH, the
+friend enters the host's dorm as a second survivor. Both share one room, door,
+cash, scrap, electric, monsters and build slots. The guest moves, attacks,
+hides, claims the room, repairs doors and builds, upgrades, repairs or salvages
+structures with the shared cash. The host owns the simulation and sends a
+compact snapshot about every 0.3 s; the guest sends move input and action
+commands. A downed guest gets back up next to the host after 4 s. Guests
+without a lobby spot can watch and send CHEER / HELP pings.
 - **Cloud save:** upload or download this profile JSON under a random player
 key stored in the browser (max 200 KB).
 - **Leaderboards:** Endless (all-time) and Daily Run (today, UTC) top 10;
@@ -355,9 +359,12 @@ allows.
 - The Android APK/AAB was tested on an Android 15 emulator only (boot online
   and offline). No real-phone test has been done: check touch size, frame rate,
   heat, audio start, saves after a full restart and the back button on a phone.
-- Online is a live co-op link plus cloud save and leaderboards. The guest
-does not control a second survivor in the host's world; building, combat and
-rewards are not server-validated. Offline play is unaffected.
+- Online co-op is host-authoritative: the guest controls a real second
+survivor in the host's dorm with shared room, door, cash, scrap, electric,
+monsters and building. Building, combat and rewards run on the host, so they
+are not server-validated; the host must stay in the match and guests need a
+working connection. Guest play does not add XP or leaderboard rows to the
+guest's save. Offline play is unaffected.
 - All ten survivors are skinned meshes with skeletal clips (idle, walk, run,
   grasp); most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked

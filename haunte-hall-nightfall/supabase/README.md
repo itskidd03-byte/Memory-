@@ -10,9 +10,11 @@ This folder holds only objects for HAUNTE HALL. It does not change the existing
 - `migrations/0001_hauntehall.sql` — creates `public.hauntehall_rooms`,
   `hauntehall_players`, `hauntehall_events`, `hauntehall_saves`,
   `hauntehall_runs`, indexes, RLS and revokes for `anon` / `authenticated`.
-- `functions/hauntehall-api/index.ts` — Edge Function `hauntehall-api`
+- `functions/hauntehall-api/index.ts` — Edge Function `hauntehall-api` v2
   (`verify_jwt: false`). It is the only reader and writer of the tables and
-  uses the built-in `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+  uses the built-in `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It carries
+  real co-op (state up to 16 KB, guest `input` and `cmd` events), cloud saves
+  and leaderboards.
 
 ## Public endpoint
 

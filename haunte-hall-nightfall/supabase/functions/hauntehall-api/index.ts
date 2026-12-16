@@ -20,7 +20,8 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PLAYERS = 4;
 const BOARDS = new Set(['endless', 'daily']);
 const STATUSES = new Set(['lobby', 'playing', 'ended']);
-const EVENT_KINDS = new Set(['ping', 'msg', 'ready']);
+const EVENT_KINDS = new Set(['ping', 'msg', 'ready', 'input', 'cmd']);
+const STATE_MAX = 16000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -91,7 +92,7 @@ async function membership(room: any, key: string) {
 
 async function handle(action: string, body: any): Promise<Response> {
   if (action === 'health') {
-    return json({ ok: true, service: 'hauntehall-api', version: 1, time: nowIso() });
+    return json({ ok: true, service: 'hauntehall-api', version: 2, time: nowIso() });
   }
 
   if (action === 'room.create') {
@@ -125,9 +126,9 @@ async function handle(action: string, body: any): Promise<Response> {
     if (code.length !== 6) return json({ error: 'Enter a 6-letter room code.' }, 400);
     const room = await findRoom(code);
     if (!room) return json({ error: 'Room not found.' }, 404);
-    if (room.status !== 'lobby') return json({ error: 'This room already started.' }, 409);
     const players = await listPlayers(code);
     const already = players.some((p: any) => p.role === 'guest') ? await membership(room, key) : null;
+    if (room.status !== 'lobby' && !already) return json({ error: 'This room already started.' }, 409);
     if (!already && players.length >= MAX_PLAYERS) return json({ error: 'Room is full.' }, 409);
     const name = safeName(body.name, 'Guest');
     const { error } = await db.from('hauntehall_players').upsert(
@@ -158,7 +159,7 @@ async function handle(action: string, body: any): Promise<Response> {
       .eq('room_code', code)
       .gt('id', after)
       .order('id', { ascending: true })
-      .limit(30);
+      .limit(60);
     if (error) throw error;
     return json({
       you: me,
@@ -193,7 +194,7 @@ async function handle(action: string, body: any): Promise<Response> {
         return json({ error: 'Bad state.' }, 400);
       }
       const encoded = JSON.stringify(body.state);
-      if (encoded.length > 6000) return json({ error: 'State is too large.' }, 413);
+      if (encoded.length > STATE_MAX) return json({ error: 'State is too large.' }, 413);
       patch.state = body.state;
       patch.seq = Number(room.seq || 0) + 1;
     }
@@ -214,6 +215,16 @@ async function handle(action: string, body: any): Promise<Response> {
     const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {};
     if (typeof payload.text === 'string') payload.text = payload.text.trim().slice(0, 90);
     if (JSON.stringify(payload).length > 400) return json({ error: 'Event is too large.' }, 413);
+    // Move input replaces the player's last input so the table stays small and the host
+    // always reads the newest stick direction. Discrete commands stay as events.
+    if (kind === 'input') {
+      await db
+        .from('hauntehall_events')
+        .delete()
+        .eq('room_code', code)
+        .eq('player_key', key)
+        .eq('kind', 'input');
+    }
     const { data, error } = await db
       .from('hauntehall_events')
       .insert({ room_code: code, player_key: key, name: me.name, kind, payload })

@@ -761,7 +761,7 @@ export class UI {
   /* ------------------------------ pause ------------------------------ */
   showPause(on) {
     const g = this.game;
-    const canArrange = g.mode === 'solo' && Boolean(g.playerRoom) && Boolean(g.player?.alive);
+    const canArrange = g.mode === 'solo' && !g.coopGuest && Boolean(g.playerRoom) && Boolean(g.player?.alive);
     $('btn-arrange')?.classList.toggle('hidden', !canArrange);
     $('pause-tip')?.classList.toggle('hidden', !(g.mode === 'solo' && g.playerRoom));
     $('pause').classList.toggle('hidden', !on);
@@ -907,11 +907,12 @@ export class UI {
             <h4>PLAYERS (${online.players.length}/4)</h4>
             <ul class="online-list">${playersHtml}</ul>
             ${online.isHost
-              ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-start" class="primary">START MATCH + LIVE LINK</button><button id="btn-room-leave" class="danger">CLOSE ROOM</button></div>`
-              : `<p class="muted">Waiting for the host to start the match…</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
+              ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-start" class="primary">${online.guestCount > 0 ? 'START CO-OP MATCH' : 'START MATCH + LIVE LINK'}</button><button id="btn-room-leave" class="danger">CLOSE ROOM</button></div>`
+              : `<p class="muted">Waiting for the host to start the match. You will enter the dorm as the second survivor.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
+            <p class="muted small">${online.guestCount > 0 ? 'A guest is in the room. START CO-OP MATCH puts their survivor in your dorm.' : 'No guest yet. Start solo with a live link, or wait for a friend to join for real co-op.'}</p>
             ${online.notice ? `<p class="online-note">${esc(online.notice)}</p>` : ''}
           </div>
-          ${online.isHost ? `<div class="online-card"><h4>HOW THE CO-OP LINK WORKS</h4><p class="muted small">You play this dorm on your device. The live link sends your night, door, health, cash and kills to the room every second. Guests see your match live and can send CHEER and HELP pings during the night. Shared building and combat are not synced yet.</p></div>` : ''}`;
+          ${online.isHost ? `<div class="online-card"><h4>HOW REAL CO-OP WORKS</h4><ul class="online-list"><li>You host the dorm. Your friend joins as a second survivor.</li><li>You share one room, one door, cash, scrap and electric.</li><li>Monsters see and attack both survivors.</li><li>Either of you can claim the room, build, upgrade, repair and salvage with the shared cash.</li><li>Your friend uses the same stick, keys and buttons. USE collects scrap, claims rooms, repairs doors and sleeps. BUILD places structures.</li><li>Your friend respawns next to you after 4 s if a monster downs them.</li><li>You need internet for co-op. Solo modes stay offline.</li></ul></div>` : ''}`;
         $('btn-room-leave')?.addEventListener('click', async () => { await online.leaveRoom(); this.renderOnline(true); });
         $('btn-coop-start')?.addEventListener('click', async () => {
           const btn = $('btn-coop-start');
@@ -925,7 +926,8 @@ export class UI {
               difficulty: this.game.save.settings.difficulty,
               coop: true
             });
-            this.toast(`Live link on · room ${room.code}`, 'good');
+            const guestCount = online.guestCount;
+            this.toast(guestCount > 0 ? `Co-op live · room ${room.code}` : `Live link on · room ${room.code}`, 'good');
           } catch (err) {
             this._onlineMsg('online-msg', err.message || 'Could not start the match.');
             if (btn) btn.disabled = false;
@@ -933,9 +935,15 @@ export class UI {
         });
         return;
       }
+      if (online.isHost && online.status === 'ended') {
+        body.innerHTML = `<div class="online-card"><h4>SESSION ENDED</h4><p class="muted">The co-op match is over. Close the room to let guests go.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="primary">CLOSE ROOM</button></div></div>`;
+        $('btn-room-leave')?.addEventListener('click', async () => { await online.leaveRoom(); this.renderOnline(true); });
+        return;
+      }
       if (!online.isHost) {
         const ended = online.status === 'ended';
-        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : `LIVE CO-OP LINK · ${esc(room.code)}`}</h4><p class="muted small">${ended ? 'The host finished the match.' : `${esc(room.hostName)} is playing on their device. This screen updates live.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
+        const joining = !ended && room.state?.v >= 2;
+        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : joining ? `JOINING CO-OP · ${esc(room.code)}` : `WAITING FOR HOST · ${esc(room.code)}`}</h4><p class="muted small">${ended ? 'The host finished the match.' : joining ? 'Entering the host\'s dorm as the second survivor…' : `${esc(room.hostName)} is in the lobby. The match starts when the host presses START CO-OP MATCH.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended || joining ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
         $('btn-coop-cheer')?.addEventListener('click', async () => {
           try { await online.sendEvent('ping', { text: 'Cheer! You can do it!' }); } catch (err) { this._onlineMsg('online-msg', err.message); }
         });

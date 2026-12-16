@@ -72,7 +72,7 @@ export class Player {
       this.char.setAnim('attack');
       if (!this.attackDone && this.attacking < 0.22) {
         this.attackDone = true;
-        this.game.resolvePlayerAttack();
+                  this.game.resolvePlayerAttack(this);
       }
     }
 
@@ -131,8 +131,10 @@ export class Player {
     } else {
       this.stamina = Math.min(this.maxStamina, this.stamina + (moving ? 8 : 15) * dt);
     }
-    this.hunger = Math.max(0, this.hunger - dt * 0.12);
-    if (this.hunger < 20) this.hp = Math.max(0, this.hp - dt * 0.4);
+    if (!this.game.coopGuest) {
+      this.hunger = Math.max(0, this.hunger - dt * 0.12);
+      if (this.hunger < 20) this.hp = Math.max(0, this.hp - dt * 0.4);
+    }
 
     this.char.speed = this.speed;
     this.char.update(dt);
@@ -188,7 +190,7 @@ export class Player {
     this.hidden = false;
     this.char.setAnim('dead');
     this.game.audio.play('death');
-    this.game.onPlayerDied();
+    this.game.onPlayerDied(this);
   }
 
   startSleep() {

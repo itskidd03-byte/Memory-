@@ -295,8 +295,11 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 - Emulator test done: the signed release build (1.0.10) was installed on an
   Android 15 x86_64 emulator (Pixel 5, software graphics). It booted online and
   in airplane mode, showed the menu and the offline line, opened the survivor
-  select screen by touch, and logcat showed no crash. The 1.2.0 build is rebuilt
-  with the same signing key.
+  select screen by touch, and logcat showed no crash. The 1.2.0 release AAB and
+  APK are rebuilt with the same signing key and the `INTERNET` permission;
+  `builds/android/HaunteHall-1.2.0-release.aab` and
+  `builds/android/HaunteHall-1.2.0-release.apk`. They were not installed on an
+  emulator or phone after this rebuild.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.
@@ -305,15 +308,19 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   1920×1080. Use them as placeholders and swap in phone captures when ready.
 - Offline play: the browser build caches the app shell, models and all eight
   music tracks on the first visit (`dist/sw.js`); the menu line shows when it is
-  ready. The Android app bundles every file and asks for no permissions. Test
-  both on a real phone with airplane mode on before release.
+  ready. The Android app bundles every file and asks only for internet access,
+  used by PLAY ONLINE. Test both on a real phone with airplane mode on before
+  release.
 - Google Play upload, listing, Data safety and content rating are not submitted:
   they need the owner's Play Console account and the signing key backup.
 - Online features are built on the separate `hauntehall-api` (Supabase
-  "Memory api" project): co-op room live link, cloud save and leaderboards.
-  The guest does not control a second survivor in the host's world yet. The
-  privacy policy is updated for the online data. The 1.2.0 Android build now
-  asks for internet access for PLAY ONLINE and still works offline.
+  "Memory api" project, API v2): real co-op rooms, cloud save and leaderboards.
+  In co-op the guest controls a second survivor in the host's dorm and shares
+  the room, door, cash, scrap, electric, monsters and building. The host owns
+  the simulation; the guest does not get match XP or leaderboard rows. The
+  privacy policy is updated for the online data. The signed 1.2.0 APK and AAB
+  are rebuilt with the internet permission and still bundle every file for
+  offline play.
 - `.github/workflows/ci.yml` and `.github/workflows/pages.yml` have not run on
   GitHub yet. Push them once to check that the web job, the debug APK job and
 the Pages deploy pass.
