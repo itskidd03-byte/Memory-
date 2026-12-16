@@ -319,7 +319,7 @@ async function handle(action: string, body: any): Promise<Response> {
     for (const [k, v] of Object.entries(rawPayload)) {
       if (fields >= 12) break;
       if (!/^[A-Za-z0-9_]{1,24}$/.test(k)) continue;
-      if (typeof v === 'string') { payload[k] = v.trim().slice(k === 'text' ? 90 : 120); fields++; }
+      if (typeof v === 'string') { payload[k] = v.trim().slice(0, k === 'text' ? 90 : 120); fields++; }
       else if (typeof v === 'number' && Number.isFinite(v)) { payload[k] = v; fields++; }
       else if (typeof v === 'boolean') { payload[k] = v; fields++; }
     }
