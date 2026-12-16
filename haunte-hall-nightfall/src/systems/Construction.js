@@ -7,9 +7,7 @@ import * as THREE from 'three';
 import { buildStructure } from '../core/Assets.js';
 import { ModelLibrary } from '../core/ModelLibrary.js';
 import { STRUCTURES } from '../data/content.js';
-import { clamp, doublingCost } from '../core/utils.js';
-
-const POWER_CAP = 50000;
+import { clamp, doublingCost, CURRENCY_CAP } from '../core/utils.js';
 
 // Library models that replace a code-built structure once loaded. They are
 // requested on demand so the boot preload stays small.
@@ -72,7 +70,9 @@ export class Structure {
 
   /** Per-level effect values. UI and update() share these, so text is correct. */
   incomeAt(level = this.level) {
-    return this.kind === 'bed' ? (this.def.income || 0) * level : (this.def.income || 0);
+    if (this.kind === 'bed') return (this.def.income || 0) * level;
+    if (this.kind === 'goldOre') return (this.def.income || 0) * 2 ** Math.max(0, level - 1);
+    return this.def.income || 0;
   }
   turretDamageAt(level = this.level) {
     return (this.def.damage || 0) + (level - 1) * (this.def.damagePerLevel || 0);
@@ -83,8 +83,8 @@ export class Structure {
   turretRangeAt(level = this.level) {
     return (this.def.range || 0) + Math.max(0, level - 1) * (this.def.rangePerLevel || 0);
   }
-  goldAt() {
-    return this.def.gold || 0;
+  goldAt(level = this.level) {
+    return (this.def.gold || 0) * 2 ** Math.max(0, level - 1);
   }
   // Repair station: each level repairs more health per tick and ticks faster.
   repairAmountAt(level = this.level) {
@@ -253,9 +253,9 @@ export class Structure {
       case 'generator': {
         const engineerBonus = this.game.mode === 'solo' && this.game.player?.def.id === 'theo' && this.room === this.game.playerRoom ? 1.2 : 1;
         const gain = this.generatorPowerAt(lvl) * engineerBonus * dt;
-        this.game.resources.power = clamp(this.game.resources.power + gain, 0, POWER_CAP);
+        this.game.addResource('power', gain);
         const scrapGain = this.generatorScrapAt(lvl) * dt;
-        if (this.room.owner === 'player') this.game.resources.scrap += scrapGain;
+        if (this.room.owner === 'player') this.game.addResource('scrap', scrapGain);
         else if (this.room.owner === 'bot' && this.room.ai) this.room.ai.scrap += scrapGain;
         this.powerAccum += gain;
         this.noiseTimer -= dt;
@@ -309,7 +309,7 @@ export class Structure {
       }
       case 'researchStation': {
         const researchBonus = this.game.mode === 'solo' && this.game.player?.def.id === 'kestrel' && this.room === this.game.playerRoom ? 1.25 : 1;
-        this.game.resources.research += (def.research + (lvl - 1) * 0.35) * researchBonus * dt;
+        this.game.addResource('research', (def.research + (lvl - 1) * 0.35) * researchBonus * dt);
         break;
       }
       case 'alarm': {
@@ -334,8 +334,9 @@ export class Structure {
       case 'crystalOre': {
         // Ores pay the player cash every second while they stand. Gold Ore also pays gold.
         if (this.game.mode === 'solo' && this.room.owner === 'player') {
-          this.game.resources.cash += this.incomeAt(lvl) * dt;
-          if (this.def.gold) this.game.resources.gold = (this.game.resources.gold || 0) + this.def.gold * dt;
+          this.game.addResource('cash', this.incomeAt(lvl) * dt);
+          const goldRate = this.goldAt(lvl);
+          if (goldRate) this.game.addResource('gold', goldRate * dt);
         }
         break;
       }
@@ -429,4 +430,4 @@ export class Structure {
   }
 }
 
-export const STRUCTURE_POWER_CAP = POWER_CAP;
+export const STRUCTURE_POWER_CAP = CURRENCY_CAP;

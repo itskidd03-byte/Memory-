@@ -133,7 +133,9 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   Door upgrades cost cash to level 6; from level 7 they cost gold and electric
   (10 gold + 1200 electric, doubling each level). Gold comes from Gold Ore.
   Ores cost electric only (510, 1020, 2040, 4080) and pay cash every second
-  (8, 40, 200, 1200); Gold Ore also pays 1 gold/s.
+  (8, 40, 200, 1200); Gold Ore also pays 1 gold/s. Gold Ore can be upgraded
+  (1600 cash, doubling each level), and each level doubles its cash and gold
+  output. Shared resources cap at 999t.
 - **Economy:** cash from sleeping in beds and from ores; scrap from piles and
   generators, used only to repair equipment and to upgrade the Repair Station;
   electric from generators (spent by turrets, traps, stations, ores and late

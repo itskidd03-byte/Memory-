@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap
+  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP
 } from '../src/core/utils.js';
 import {
   STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
@@ -29,6 +29,10 @@ test('doublingCost doubles each level', () => {
 test('format helpers', () => {
   assert.equal(fmt(999), '999');
   assert.equal(fmt(1500), '1.5k');
+  assert.equal(fmt(2.5e6), '2.5m');
+  assert.equal(fmt(3.2e9), '3.2b');
+  assert.equal(fmt(CURRENCY_CAP), '999.0t');
+  assert.equal(CURRENCY_CAP, 999e12);
   assert.equal(fmtTime(65), '1:05');
   assert.equal(fmtTime(9), '9s');
 });
@@ -102,6 +106,8 @@ test('door upgrades cost cash to level 6, then gold and electric', () => {
   assert.deepEqual(doorUpgradeCost(7), { gold: 20, power: 2400 });
   assert.equal(DOOR_UPGRADE.cashLevels, 6);
   assert.equal(STRUCTURES.goldOre.gold, 1);
+  assert.deepEqual(STRUCTURES.goldOre.upgrade, { cash: 1600 });
+  assert.deepEqual(doublingCost(STRUCTURES.goldOre.upgrade, 2), { cash: 3200 });
 });
 
 test('repair station heals more door health faster at higher levels', () => {

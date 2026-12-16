@@ -111,11 +111,16 @@ export class UI {
       });
     });
 
+    const structAction = (fn) => (e) => {
+      // Ignore a ghost click from the tap that just opened this panel.
+      if (performance.now() < (this._structGuardUntil || 0)) { e.preventDefault(); e.stopPropagation(); return; }
+      fn();
+    };
     $('btn-build-close').addEventListener('click', () => this.game.closeBuild());
     $('btn-struct-close').addEventListener('click', () => this.game.closeStructure());
-    $('btn-struct-upgrade').addEventListener('click', () => this.game.upgradeSelected());
-    $('btn-struct-repair').addEventListener('click', () => this.game.repairSelected());
-    $('btn-struct-destroy').addEventListener('click', () => this.game.salvageSelected());
+    $('btn-struct-upgrade').addEventListener('click', structAction(() => this.game.upgradeSelected()));
+    $('btn-struct-repair').addEventListener('click', structAction(() => this.game.repairSelected()));
+    $('btn-struct-destroy').addEventListener('click', structAction(() => this.game.salvageSelected()));
 
     $('btn-mutation-close')?.addEventListener('click', () => this.game.closeMutation());
     $('btn-resume').addEventListener('click', () => this.game.setPaused(false));
@@ -372,9 +377,9 @@ export class UI {
     if (st.mode === 'solo') {
       setText('cash', $('res-cash'), fmt(st.cash));
       setText('scrap', $('res-scrap'), fmt(st.scrap));
-      setText('power', $('res-power'), `${Math.floor(st.power)}`);
-      setText('research', $('res-research'), `${Math.floor(st.research)}`);
-      setText('gold', $('res-gold'), `${Math.floor(st.gold || 0)}`);
+      setText('power', $('res-power'), fmt(st.power));
+      setText('research', $('res-research'), fmt(st.research));
+      setText('gold', $('res-gold'), fmt(st.gold || 0));
     }
     if (st.mode === 'monster') setText('blood', $('res-blood'), `${st.blood ?? 0}`);
     setText('night', $('txt-night'), st.mode === 'monster' ? 'MONSTER MODE' : st.endless ? `NIGHT ${st.night} · ENDLESS` : `NIGHT ${st.night} / ${st.maxNights}`);
@@ -674,7 +679,7 @@ export class UI {
     const g = this.game;
     const r = g.resources;
     const rate = this._roomRates(room);
-    const head = `You have ${fmt(r.cash)} cash · ${Math.floor(r.scrap)} scrap · ${Math.floor(r.power)} electric · ${Math.floor(r.gold || 0)} gold.`;
+    const head = `You have ${fmt(r.cash)} cash · ${fmt(r.scrap)} scrap · ${fmt(r.power)} electric · ${fmt(r.gold || 0)} gold.`;
     if (rate.generators) return `${head} Your ${rate.generators === 1 ? 'generator adds' : `${rate.generators} generators add`} +${rate.power.toFixed(1)} electric/s and +${rate.scrap.toFixed(2)} scrap/s.`;
     return `${head} No generator yet: build one for +8 electric/s and +0.5 scrap/s.`;
   }
@@ -703,6 +708,7 @@ export class UI {
     this.struct = struct;
     this.structPanel.classList.remove('hidden');
     this.refreshStructure();
+    this._structGuardUntil = performance.now() + 300;
   }
 
   refreshStructure() {
@@ -734,8 +740,12 @@ export class UI {
       rows.push(['Scrap', `+${s.generatorScrapAt().toFixed(2)} /s`]);
       if (up) rows.push(['Next level', `electric ${s.generatorPowerAt(s.level + 1).toFixed(1)}/s, scrap ${s.generatorScrapAt(s.level + 1).toFixed(2)}/s`]);
     } else if (s.def.kind === 'income' && s.def.income) {
-      rows.push(['Cash income', `+${s.def.income} cash/s`]);
-      if (s.def.gold) rows.push(['Gold income', `+${s.def.gold} gold/s`]);
+      rows.push(['Cash income', `+${fmt(s.incomeAt())} cash/s`]);
+      if (s.def.gold) rows.push(['Gold income', `+${fmt(s.goldAt())} gold/s`]);
+      if (up) {
+        const next = s.def.gold ? `cash ${fmt(s.incomeAt(s.level + 1))}/s, gold ${fmt(s.goldAt(s.level + 1))}/s` : `cash ${fmt(s.incomeAt(s.level + 1))}/s`;
+        rows.push(['Next level', next]);
+      }
     }
     rows.push(['Upgrade', up ? this._costText(up) : 'MAX LEVEL']);
     rows.push(['Repair', rep ? this._costText(rep) : 'FULL HEALTH']);
@@ -1270,7 +1280,7 @@ export class UI {
       <h4>CONTROLS</h4>
       <p><b>Move</b> left stick or WASD · <b>Use / claim / sleep / collect</b> E · <b>Attack</b> Space · <b>Build</b> B · <b>Hide</b> H · <b>Evolve (monster)</b> M · <b>Camera</b> drag · <b>Zoom</b> pinch or wheel · <b>Pause</b> Esc.</p>
       <h4>RESOURCES</h4>
-      <p>Cash buys structures, turret upgrades and door upgrades up to level 6. Beds pay cash when you sleep. Ores pay cash every second, but they cost electric. Gold Ore also pays 1 gold/s. Generators give scrap and electric only. Each upgrade doubles both outputs. Scrap is only for repairing equipment and Repair Station upgrades. The Repair Station heals your door while monsters hit it, and it repairs damaged structures. Each upgrade heals more and repairs faster. Electric runs turrets, missile batteries and traps. Door upgrades past level 6 cost gold and electric. The Missile Battery costs more than a turret but fires rockets with splash damage. Research unlocks technologies at a research station.</p>
+      <p>Cash buys structures, turret upgrades and door upgrades up to level 6. Beds pay cash when you sleep. Ores pay cash every second, but they cost electric. Gold Ore also pays 1 gold/s. Generators give scrap and electric only. Each upgrade doubles both outputs. Scrap is only for repairing equipment and Repair Station upgrades. The Repair Station heals your door while monsters hit it, and it repairs damaged structures. Each upgrade heals more and repairs faster. Electric runs turrets, missile batteries and traps. Door upgrades past level 6 cost gold and electric. The Missile Battery costs more than a turret but fires rockets with splash damage. Research unlocks technologies at a research station. Gold Ore upgrades double its cash and gold output each level. Resources cap at 999t.</p>
       <h4>ROOMS</h4>
       <p>Bedrooms come in different sizes. The smallest room has 10 build spots. The biggest room has 16 build spots. Expansion Gear costs 10000 cash and makes your room 5× bigger with 5× build spots (for example 12 becomes 60); one per room. Each door upgrade adds health; levels 1–6 cost cash, then gold and electric. Upgrades have no cap, and each level costs twice as much as the last. Turrets and missile batteries fire through walls. Each upgrade adds range as well as damage and fire rate. Tap a turret or choose one in BUILD to see its range circle. Press PAUSE, then REARRANGE ROOM, to move your built structures to other free slots while the game stays paused.</p>
       <h4>MONSTER MODE</h4>

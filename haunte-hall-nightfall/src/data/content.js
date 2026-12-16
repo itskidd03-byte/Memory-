@@ -137,8 +137,8 @@ export const STRUCTURES = {
   },
   goldOre: {
     id: 'goldOre', name: 'Gold Ore', icon: '✦', kind: 'income', slots: 1,
-    desc: 'Gives 200 cash/s and 1 gold/s. Costs electric only. Gold and electric upgrade doors past level 6.',
-    cost: { power: 2040 }, buildTime: 3.2, hp: 240, income: 200, gold: 1
+    desc: 'Gives 200 cash/s and 1 gold/s at level 1. Costs electric only. Each upgrade doubles its cash and gold output. Gold and electric upgrade doors past level 6.',
+    cost: { power: 2040 }, upgrade: { cash: 1600 }, buildTime: 3.2, hp: 240, income: 200, gold: 1
   },
   crystalOre: {
     id: 'crystalOre', name: 'Crystal Ore', icon: '❖', kind: 'income', slots: 1,

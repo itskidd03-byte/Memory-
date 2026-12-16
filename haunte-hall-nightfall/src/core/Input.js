@@ -20,6 +20,8 @@ export class Input {
     this._pointers = new Map();
     this._drag = null;
     this._pinchDist = 0;
+    this._swallowClick = false;
+    this._swallowTimer = 0;
     this._keys = new Set();
     this._bound = false;
     this.keys = { interact: 'KeyE', attack: 'Space', build: 'KeyB', hide: 'KeyH', pause: 'Escape' };
@@ -39,6 +41,16 @@ export class Input {
     this._bindButtons();
     this._bindJoystick();
     this._bindCanvas();
+    // A tap on the canvas can open a panel under the same finger. Swallow the
+    // click that follows pointer-up so it cannot press a new button by mistake.
+    window.addEventListener('click', (e) => {
+      if (!this._swallowClick) return;
+      this._swallowClick = false;
+      clearTimeout(this._swallowTimer);
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+    }, true);
   }
 
   _bindButtons() {
@@ -186,7 +198,12 @@ export class Input {
       this._pointers.delete(e.pointerId);
       if (this._pointers.size < 2) this._pinchDist = 0;
       if (wasDrag) this._drag = null;
-      if (wasDrag && moved < 10) this.onTap(e.clientX, e.clientY);
+      if (wasDrag && moved < 10) {
+        this._swallowClick = true;
+        clearTimeout(this._swallowTimer);
+        this._swallowTimer = setTimeout(() => { this._swallowClick = false; }, 300);
+        this.onTap(e.clientX, e.clientY);
+      }
     };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', (e) => {

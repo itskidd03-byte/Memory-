@@ -1,6 +1,8 @@
 /** Small math and helper utilities used across the game. */
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+/** Most any resource can reach: 999 trillion. */
+export const CURRENCY_CAP = 999e12;
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
 export const smooth = (t) => t * t * (3 - 2 * t);
@@ -24,9 +26,15 @@ export function doublingCost(base, level) {
 /** Frame-rate independent smoothing factor. */
 export const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 
+const FMT_UNITS = [[1e12, 't'], [1e9, 'b'], [1e6, 'm'], [1e3, 'k']];
 export const fmt = (n, digits = 0) => {
   const v = Number(n) || 0;
-  if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  const abs = Math.abs(v);
+  if (abs >= 1000) {
+    for (const [unit, suffix] of FMT_UNITS) {
+      if (abs >= unit) return `${(v / unit).toFixed(1)}${suffix}`;
+    }
+  }
   return v.toFixed(digits);
 };
 

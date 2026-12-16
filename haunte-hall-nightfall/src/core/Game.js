@@ -18,7 +18,7 @@ import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, QUALITY, ABILITIES, ROOM_TRAITS,
 import { Tutorial } from '../systems/Tutorial.js';
 import { logError, getErrors, clearErrors } from '../core/ErrorLog.js';
 import { expansionSlotPositions } from '../core/RoomLayout.js';
-import { clamp, damp, dist, lerp } from '../core/utils.js';
+import { clamp, damp, dist, lerp, CURRENCY_CAP } from '../core/utils.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
 import { CoopGuest } from '../net/CoopGuest.js';
 
@@ -272,8 +272,9 @@ export class Game {
 
     this.resources = { cash: 500, scrap: 100, power: 0, research: 0, gold: 0 };
     this.blood = 0;
-    if (this.survivorDef.id === 'mara') this.resources.cash += 50;
+    if (this.survivorDef.id === 'mara') this.addResource('cash', 50);
     if (this.scenario?.startResources) this.resources = { ...this.resources, ...this.scenario.startResources };
+    for (const k of Object.keys(this.resources)) this.resources[k] = clamp(Number(this.resources[k]) || 0, 0, CURRENCY_CAP);
     this.monsters = [];
     this.aiSurvivors = [];
     this.structures = [];
@@ -441,9 +442,9 @@ export class Game {
         this.ui.toast(`${s.def.name} repaired.`, 'good');
       } else {
         const refund = s.salvage();
-        this.resources.cash += refund.cash || 0;
-        this.resources.scrap += refund.scrap || 0;
-        this.resources.power += refund.power || 0;
+        this.addResource('cash', refund.cash || 0);
+        this.addResource('scrap', refund.scrap || 0);
+        this.addResource('power', refund.power || 0);
         this.ui.toast(`${p.name} salvaged ${s.def.name}.`, 'good');
       }
       return;
@@ -488,7 +489,7 @@ export class Game {
     if (scrap) {
       const bonus = p.def.role === 'Scavenger' ? 1.25 : 1;
       const amount = Math.round(scrap.amount * bonus);
-      this.resources.scrap += amount;
+      this.addResource('scrap', amount);
       scrap.taken = true;
       scrap.mesh.visible = false;
       this.matchStats.scraps++;
@@ -1083,7 +1084,7 @@ export class Game {
     if (scrap) {
       const bonus = p.def.role === 'Scavenger' ? 1.25 : 1;
       const amount = Math.round(scrap.amount * bonus);
-      this.resources.scrap += amount;
+      this.addResource('scrap', amount);
       scrap.taken = true;
       scrap.mesh.visible = false;
       this.matchStats.scraps++;
@@ -1140,6 +1141,13 @@ export class Game {
     }
     this.hideRangeCircle();
     this.ui.openBuild(this.playerRoom, this.pendingBuild);
+  }
+
+  /** Add to a shared resource and keep it between 0 and 999t. */
+  addResource(key, amount) {
+    if (!this.resources) return;
+    const cur = Number(this.resources[key]) || 0;
+    this.resources[key] = clamp(cur + (Number(amount) || 0), 0, CURRENCY_CAP);
   }
 
   canAfford(cost) {
@@ -1551,9 +1559,9 @@ export class Game {
     const s = this.selectedStructure;
     if (!s || s.dead) return;
     const refund = s.salvage();
-    this.resources.cash += refund.cash || 0;
-    this.resources.scrap += refund.scrap || 0;
-    this.resources.power += refund.power || 0;
+    this.addResource('cash', refund.cash || 0);
+    this.addResource('scrap', refund.scrap || 0);
+    this.addResource('power', refund.power || 0);
     const parts = [];
     if (refund.cash) parts.push(`+${refund.cash} cash`);
     if (refund.scrap) parts.push(`+${refund.scrap} scrap`);
@@ -1743,7 +1751,7 @@ export class Game {
     this.save.addStat('kills');
     if (this.mode === 'solo') {
       this.ui.toast(`${monster.name} is destroyed.`, 'good');
-      this.resources.cash += 60;
+      this.addResource('cash', 60);
       const a = this.save.achievement('killer');
       if (a) this.ui.toast(`Achievement: ${a.name}`, 'good');
     } else {
@@ -1880,7 +1888,7 @@ export class Game {
     if (bed) {
       const traitIncome = ROOM_TRAITS[p.room?.trait]?.income || 1;
       const rate = bed.incomeAt() * traitIncome;
-      this.resources.cash += rate * dt;
+      this.addResource('cash', rate * dt);
       this._cashTick = (this._cashTick || 0) + dt;
       if (this._cashTick > 2) { this._cashTick = 0; this.audio.play('cash', { volume: 0.5 }); }
     }
@@ -2401,7 +2409,7 @@ export class Game {
     this.monsters = [];
     this.world.resetScrap();
     const reward = 120 * Math.min(this.night, 12);
-    this.resources.cash += reward;
+    this.addResource('cash', reward);
     if (this.player?.alive) this.player.heal(30);
     const ach = this.save.achievement('first_night');
     if (ach) this.ui.toast(`Achievement: ${ach.name}`, 'good');
