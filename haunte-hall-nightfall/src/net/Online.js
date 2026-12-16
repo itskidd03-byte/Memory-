@@ -1,15 +1,17 @@
 /**
  * Online.js — client for the stand-alone Haunte Hall online API.
  * API: Supabase Edge Function `hauntehall-api` (public, no secret in the client).
- * Covers real co-op rooms (host runs the dorm, guest controls a second
+ * Covers real co-op rooms (host runs the dorm, each guest controls their own
  * survivor), cloud saves and leaderboards.
  * Every call fails soft when offline; the rest of the game keeps working.
  */
 import { SURVIVORS, MONSTERS, STRUCTURES } from '../data/content.js';
 
 export const DEFAULT_API = 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api';
+export const PUBLIC_SITE = 'https://itskidd03-byte.github.io/Memory-/';
 const KEY_SLOT = 'hauntehall.player.v1';
 const NAME_SLOT = 'hauntehall.playername.v1';
+const ROOM_SLOT = 'hauntehall.room.v1';
 const POLL_EVERY = 1.5;
 const COOP_POLL_EVERY = 0.3;
 const PUBLISH_EVERY = 1.25;
@@ -33,6 +35,41 @@ export function cleanCode(code) {
   return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 }
 
+/** A player key can be shown as a backup code and typed on another device. */
+export function cleanBackupCode(code) {
+  const s = String(code || '').trim();
+  return /^[A-Za-z0-9_-]{8,64}$/.test(s) ? s : '';
+}
+
+/** Read a room code from an invite URL. */
+export function roomFromSearch(search = '') {
+  try {
+    return cleanCode(new URLSearchParams(search).get('room'));
+  } catch {
+    return '';
+  }
+}
+
+/** Build a link that opens the game with the room code filled in. */
+export function buildInviteLink(code, loc = globalThis.location) {
+  const c = cleanCode(code);
+  if (c.length !== 6) return '';
+  try {
+    const native = Boolean(globalThis.Capacitor?.isNativePlatform?.());
+    const host = loc?.hostname || '';
+    const proto = loc?.protocol || '';
+    const local = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+    if (!native && !local && (proto === 'http:' || proto === 'https:')) {
+      const path = loc?.pathname ? loc.pathname.replace(/\/?$/, '/') : '';
+      const base = loc?.origin && path
+        ? `${loc.origin}${path}`
+        : new URL(import.meta.env?.BASE_URL || '/', loc.href).href;
+      return `${base}?room=${c}`;
+    }
+  } catch { /* use the public site below */ }
+  return `${PUBLIC_SITE}?room=${c}`;
+}
+
 const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const pct = (hp, max) => Math.max(0, Math.min(100, Math.round(((Number(hp) || 0) / (Number(max) || 1)) * 100)));
@@ -49,7 +86,9 @@ const idxOf = (list, id) => {
  */
 export function buildCoopSnapshot(game) {
   const p = game?.player;
-  const gp = game?.coopPlayer;
+  const partners = Array.isArray(game?.coopPlayers)
+    ? game.coopPlayers
+    : (game?.coopPlayer ? [game.coopPlayer] : []);
   const room = game?.playerRoom;
   const res = game?.resources || {};
   const rooms = [];
@@ -88,11 +127,21 @@ export function buildCoopSnapshot(game) {
     if (world.scrap[i].taken) scrapTaken.push(i);
   }
 
+  const guests = partners.map((gp, i) => ({
+    id: gp.coopId || `guest-${i}`,
+    name: gp.name || 'Guest',
+    survivorId: gp.def?.id || '',
+    x: r1(gp.x), z: r1(gp.z), facing: r2(gp.facing), hp: Math.round(gp.hp), maxHp: Math.round(gp.maxHp || 100),
+    sleeping: Boolean(gp.sleeping), hidden: Boolean(gp.hidden), alive: gp.alive !== false,
+    down: Math.ceil(gp.downIn || 0)
+  }));
+  const reward = game?.lastCoopReward;
   const snap = {
-    v: 2,
+    v: 3,
     mapId: game?.mapDef?.id || '',
     mode: game?.mode || 'solo',
     endless: Boolean(game?.endless),
+    daily: game?.daily?.date || null,
     night: game?.night || 1,
     maxNights: game?.maxNights || 1,
     phase: game?.phase || 'prep',
@@ -105,6 +154,9 @@ export function buildCoopSnapshot(game) {
     scrap: Math.round(res.scrap || 0),
     power: Math.round(res.power || 0),
     kills: game?.matchStats?.kills || 0,
+    elapsed: Math.round(game?.time || 0),
+    xp: Math.round(reward?.xp || 0),
+    echoes: Math.round(reward?.echoes || 0),
     door: room?.door
       ? { hp: Math.round(room.door.hp), maxHp: Math.round(room.door.maxHp || 1), level: room.door.level || 1 }
       : null,
@@ -115,13 +167,9 @@ export function buildCoopSnapshot(game) {
       x: r1(p?.x), z: r1(p?.z), facing: r2(p?.facing), hp: p ? Math.round(p.hp) : 0,
       maxHp: p ? Math.round(p.maxHp || 100) : 100, sleeping: Boolean(p?.sleeping), hidden: Boolean(p?.hidden), alive: p ? p.alive !== false : true
     },
-    guest: gp ? {
-      name: game?.coopGuestName || 'Guest',
-      survivorId: game?.coopGuestDef?.id || '',
-      x: r1(gp.x), z: r1(gp.z), facing: r2(gp.facing), hp: Math.round(gp.hp), maxHp: Math.round(gp.maxHp || 100),
-      sleeping: Boolean(gp.sleeping), hidden: Boolean(gp.hidden), alive: gp.alive !== false,
-      down: Math.ceil(game?.coopDownIn || 0)
-    } : null,
+    guests,
+    // Kept for older clients and tests: the first guest is also the legacy single guest.
+    guest: guests[0] || null,
     sharedRoom: room ? world?.rooms?.indexOf(room) ?? -1 : -1,
     rooms,
     structs,
@@ -181,11 +229,13 @@ export class OnlineClient {
     this.status = 'idle'; // idle | lobby | live | ended | closed
     this.notice = '';
     this.busy = false;
-    this.onEvent = null;   // pings and chat from other players
-    this.onInput = null;   // continuous move input from a guest (host side)
-    this.onCommand = null; // discrete actions from a guest (host side)
-    this.onState = null;   // room state/status changed (guest side)
+    this.onEvent = null;    // pings and chat from other players
+    this.onInput = null;    // continuous move input from a guest (host side)
+    this.onCommand = null;  // discrete actions from a guest (host side)
+    this.onState = null;    // room state/status changed (guest side)
     this.onChange = null;
+    this.onReconnect = null; // called with true when the link drops, false when it returns
+    this.inviteCode = roomFromSearch(globalThis.location?.search || '');
     this._pollIn = 0;
     this._pubIn = 0;
     this._polling = false;
@@ -196,7 +246,18 @@ export class OnlineClient {
     this._seq = -1;
     this._leaveToken = 0;
     this._fails = 0;
+    this._offline = false;
     this._closed = false;
+    // A guest on a phone or browser can come back after an app switch, a short
+    // network drop or a page reload. Poll again as soon as the page is visible.
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) this._wake();
+      });
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('online', () => this._wake());
+    }
   }
 
   _load(key) {
@@ -204,6 +265,35 @@ export class OnlineClient {
   }
   _store(key, value) {
     try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ }
+  }
+  _remove(key) {
+    try { globalThis.localStorage?.removeItem(key); } catch { /* private mode */ }
+  }
+  _savedRoom() {
+    try {
+      const raw = globalThis.localStorage?.getItem(ROOM_SLOT);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      const code = cleanCode(data?.code);
+      if (code.length !== 6 || data?.role !== 'guest') return null;
+      return { code, role: 'guest' };
+    } catch { return null; }
+  }
+  _saveRoom(code, role = 'guest') {
+    try {
+      if (role === 'guest') this._store(ROOM_SLOT, JSON.stringify({ code: cleanCode(code), role: 'guest' }));
+    } catch { /* private mode */ }
+  }
+  _clearSavedRoom() { this._remove(ROOM_SLOT); }
+
+  _wake() {
+    if (!this.room || this._closed || this._polling) return;
+    this._pollIn = 0;
+    this.poll();
+  }
+
+  inviteLink() {
+    return this.room?.code ? buildInviteLink(this.room.code) : '';
   }
 
   get isHost() { return Boolean(this.room && this.you?.role === 'host'); }
@@ -273,6 +363,8 @@ export class OnlineClient {
     this.notice = '';
     this._closed = false;
     this._fails = 0;
+    this._offline = false;
+    this.inviteCode = '';
     this._pollIn = 0.4;
     this._syncRoom(res.room);
     this._seq = Number(res.room?.seq || 0);
@@ -291,11 +383,54 @@ export class OnlineClient {
     this.notice = '';
     this._closed = false;
     this._fails = 0;
+    this._offline = false;
+    this.inviteCode = '';
     this._pollIn = 0.4;
     this._syncRoom(res.room);
     this._seq = Number(res.room?.seq || 0);
+    this._saveRoom(clean, 'guest');
     this._changed();
     return res;
+  }
+
+  /**
+   * A guest can come back to the same room after a reload or app restart.
+   * The API lets an existing guest rejoin a playing room with the same player key.
+   */
+  async resumeRoom() {
+    if (this.room) return { ok: true, status: this.status, room: this.room };
+    if (this.busy) return { ok: false };
+    const saved = this._savedRoom();
+    if (!saved) return { ok: false };
+    this.busy = true;
+    try {
+      const res = await this.call('room.join', { playerKey: this.playerKey, name: this.name || 'Guest', code: saved.code });
+      if (!res.room || res.room.status === 'ended') {
+        this._clearSavedRoom();
+        try { await this.call('room.leave', { code: saved.code, playerKey: this.playerKey }); } catch { /* room may already be gone */ }
+        return { ok: false, ended: true };
+      }
+      this.you = res.you;
+      this.players = res.players || [];
+      this.feed = [];
+      this.lastEventId = 0;
+      this.notice = '';
+      this._closed = false;
+      this._fails = 0;
+      this._offline = false;
+      this._pollIn = 0.3;
+      this._syncRoom(res.room);
+      this._seq = Number(res.room?.seq || 0);
+      this._saveRoom(saved.code, 'guest');
+      this._changed();
+      if (this.status === 'live') this._emitState();
+      return { ok: true, status: this.status, room: this.room };
+    } catch (err) {
+      if ([400, 403, 404, 409].includes(Number(err?.status))) this._clearSavedRoom();
+      return { ok: false, reason: err.message || '' };
+    } finally {
+      this.busy = false;
+    }
   }
 
   stop() {
@@ -320,7 +455,9 @@ export class OnlineClient {
     this.notice = '';
     this._closed = false;
     this._fails = 0;
+    this._offline = false;
     this._seq = -1;
+    this._clearSavedRoom();
     if (room) {
       try { await this.call('room.leave', { code: room.code, playerKey: this.playerKey }); } catch { /* room may already be gone */ }
     }
@@ -339,7 +476,7 @@ export class OnlineClient {
       this._pollIn = pollEvery;
       this.poll();
     }
-    if (this.isHost && playing && this.game?.state === 'playing' && !this.game.paused && !this._pubBusy) {
+    if (this.isHost && playing && this.game?.state === 'playing' && !this._pubBusy) {
       this._pubIn -= d;
       if (this._pubIn <= 0) {
         this._pubIn = coop ? COOP_PUBLISH_EVERY : PUBLISH_EVERY;
@@ -372,15 +509,19 @@ export class OnlineClient {
       if (res.players) this.players = res.players;
       this._syncRoom(res.room);
       this._fails = 0;
+      if (this._offline) {
+        this._offline = false;
+        try { this.onReconnect?.(false); } catch { /* ignore */ }
+      }
       for (const ev of res.events || []) {
         this.lastEventId = Math.max(this.lastEventId, ev.id || 0);
         if (ev.mine) continue;
         if (ev.kind === 'input') {
-          try { this.onInput?.(ev.payload || {}); } catch (err) { console.warn('online input', err); }
+          try { this.onInput?.(ev.payload || {}, ev); } catch (err) { console.warn('online input', err); }
           continue;
         }
         if (ev.kind === 'cmd') {
-          try { this.onCommand?.(ev.payload || {}); } catch (err) { console.warn('online cmd', err); }
+          try { this.onCommand?.(ev.payload || {}, ev); } catch (err) { console.warn('online cmd', err); }
           continue;
         }
         this.feed = [...this.feed.slice(-11), ev];
@@ -394,6 +535,7 @@ export class OnlineClient {
       if (err.status === 403 || err.status === 404) {
         this._closed = true;
         this.stop();
+        this._clearSavedRoom();
         this.room = null;
         this.players = [];
         this.status = 'closed';
@@ -403,7 +545,11 @@ export class OnlineClient {
       } else {
         this._fails++;
         this.notice = err.message || 'The online API is not reachable.';
-        if (this._fails === 1) this._changed();
+        if (!this._offline) {
+          this._offline = true;
+          try { this.onReconnect?.(true, err); } catch { /* ignore */ }
+          this._changed();
+        }
       }
     } finally {
       if (token === this._leaveToken) this._polling = false;
@@ -483,6 +629,20 @@ export class OnlineClient {
   async downloadSave() {
     const res = await this.call('save.get', { playerKey: this.playerKey });
     return res.save || null;
+  }
+
+  backupCode() { return this.playerKey; }
+
+  /** Save from another device, then make its backup code this device's key. */
+  async restoreSaveWithCode(code) {
+    const key = cleanBackupCode(code);
+    if (!key) throw new Error('Enter a valid backup code.');
+    if (this.room) throw new Error('Close your room before you restore a save.');
+    const res = await this.call('save.get', { playerKey: key });
+    if (!res.save || !res.save.profile) throw new Error('No cloud save for that backup code.');
+    this.playerKey = key;
+    this._store(KEY_SLOT, key);
+    return { save: res.save, playerKey: key };
   }
 
   async submitRun(run) {

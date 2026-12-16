@@ -20,7 +20,7 @@ const check = (cond, label) => {
 const rnd = () => Math.random().toString(36).slice(2, 10);
 
 const health = await (await fetch(`${API}?action=health`)).json();
-check(health.ok === true && health.service === 'hauntehall-api' && health.version === 2, 'public health (no key needed), API v2');
+check(health.ok === true && health.service === 'hauntehall-api' && health.version === 3, 'public health (no key needed), API v3');
 
 const hostKey = `host_${rnd()}${rnd()}`;
 const guestKey = `guest_${rnd()}${rnd()}`;
@@ -29,15 +29,18 @@ const tag = `Smoke${rnd().slice(0, 4)}`;
 const created = await post('room.create', { playerKey: hostKey, name: `${tag} Host`, mapId: 'chapel', mode: 'solo' });
 check(created.room && /^[A-Z0-9]{6}$/.test(created.room.code), `room created with code ${created.room.code}`);
 check(created.room.host_key === undefined, 'host key is not leaked');
+check(/^p[0-9a-f]{16}$/.test(created.you.id), 'public player id is issued');
+check(!JSON.stringify(created).includes(hostKey), 'raw player key is not in the response');
 const code = created.room.code;
 
 const joined = await post('room.join', { playerKey: guestKey, name: `${tag} Guest`, code });
 check(joined.players.length === 2 && joined.you.role === 'guest', 'guest joined the lobby');
+check(joined.you.id !== created.you.id && joined.players.some((p) => p.id === joined.you.id), 'each guest has a distinct public id');
 
 // A co-op snapshot can be larger than the old 6 KB link state.
-const bigState = { v: 2, night: 2, phase: 'night', timer: 42.5, cash: 300, hp: 75, pad: 'x'.repeat(9000) };
+const bigState = { v: 3, night: 2, phase: 'night', timer: 42.5, cash: 300, hp: 75, guests: [{ id: joined.you.id, survivorId: 'ellis' }], pad: 'x'.repeat(9000) };
 const updated = await post('room.update', { playerKey: hostKey, code, status: 'playing', state: bigState });
-check(updated.room.status === 'playing' && updated.room.seq === 1 && updated.room.state.v === 2, 'host published a v2 co-op state over 6 KB');
+check(updated.room.status === 'playing' && updated.room.seq === 1 && updated.room.state.v === 3, 'host published a v3 co-op state over 6 KB');
 
 const late = await post('room.join', { playerKey: guestKey, name: `${tag} Guest`, code });
 check(late.you.role === 'guest' && late.room.status === 'playing', 'existing guest can rejoin a playing room');
@@ -55,7 +58,8 @@ check(in1.ok && in2.ok && cmd.ok, 'guest sent move input and a build command');
 
 const polled = await post('room.poll', { playerKey: hostKey, code, after: 0 });
 const kinds = polled.events.map((e) => e.kind);
-check(polled.room.state.v === 2 && polled.room.state.night === 2, 'host sees the v2 co-op state');
+check(polled.room.state.v === 3 && polled.room.state.night === 2, 'host sees the v3 co-op state');
+check(polled.you.id === created.you.id && polled.events.some((e) => e.playerId === joined.you.id), 'poll carries public player ids');
 check(kinds.filter((k) => k === 'input').length === 1 && polled.events.some((e) => e.kind === 'input' && e.payload.mz === 1), 'newest guest input replaces the older input');
 check(polled.events.some((e) => e.kind === 'cmd' && e.payload.act === 'build' && e.payload.slot === 2), 'host sees the guest build command');
 check(polled.events.some((e) => e.kind === 'ping'), 'host still sees guest pings');
@@ -72,6 +76,8 @@ check(badKind, 'unknown event kind is rejected');
 await post('save.put', { playerKey: hostKey, profile: { v: 2, profile: { name: tag, xp: 123 } } });
 const got = await post('save.get', { playerKey: hostKey });
 check(got.save && got.save.profile.profile.xp === 123, 'cloud save round-trip');
+const restored = await post('save.get', { playerKey: hostKey });
+check(restored.save && restored.save.profile.profile.xp === 123, 'backup code can read the same cloud save');
 const empty = await post('save.get', { playerKey: `nobody_${rnd()}${rnd()}` });
 check(empty.save === null, 'missing cloud save returns null');
 
@@ -81,6 +87,16 @@ const board = await post('run.board', { board: 'endless', limit: 25 });
 check(board.runs.some((r) => r.name === tag && r.score === 7), 'endless leaderboard lists the run');
 const daily = await post('run.board', { board: 'daily', limit: 25 });
 check(daily.runs.some((r) => r.name === tag && r.score === 5), 'daily leaderboard lists the run');
+
+let badScore = false;
+try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'chapel', nights: 5, score: 50000 }); } catch { badScore = true; }
+check(badScore, 'run with score not equal to nights is rejected');
+let badMap = false;
+try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'nowhere', nights: 5, score: 5 }); } catch { badMap = true; }
+check(badMap, 'run with an unknown map is rejected');
+
+const usage = await post('usage', { playerKey: hostKey });
+check(usage.ok && usage.usage.runsLastHour >= 2 && usage.limits.runsPerHour === 12 && /^p[0-9a-f]{16}$/.test(usage.playerId), 'usage shows limits and recent runs');
 
 const bad = await fetch(`${API}?action=nope`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"nope"}' });
 check(bad.status === 404, 'unknown action is rejected');

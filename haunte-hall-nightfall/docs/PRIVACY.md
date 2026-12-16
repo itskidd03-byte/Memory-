@@ -2,7 +2,7 @@
 
 Last updated: 16 December 2026
 
-Public page: https://haunte-hall-nightfall-zgibll.freebuff.site/privacy.html
+Public page: https://itskidd03-byte.github.io/Memory-/privacy.html
 (the same text is in `public/privacy.html`).
 
 ## Summary
@@ -22,8 +22,9 @@ This includes:
 - a small error log (up to 8 entries) so you can report a crash. It stays on
   this device and is never uploaded.
 - a backup copy of the save file and the last saved dorm layout for Dorm Raid
-- a random player key (for example `hh-…`) and the display name you type for
-  online play. These stay in local storage.
+- a random player key / backup code (for example `hh-…`), the display name
+  you type for online play, and the last guest room code for reconnect. These
+  stay in local storage.
 
 You can delete this data at any time. Open **Profile** in the game and use
 **Clear error log**, or clear the app data or the site data in your browser.
@@ -37,18 +38,25 @@ separate set of `hauntehall_*` tables:
 
 - **Co-op rooms:** room code, dorm and mode, the display name you type, your
   random player key, and room and player status. During a match the host
-  publishes a live snapshot of the shared dorm (night, phase, timer, both
-  survivors' positions and health, shared cash, scrap, electric, gold, room
+  publishes a live snapshot of the shared dorm (night, phase, timer, every
+  survivor's position and health, shared cash, scrap, electric, gold, room
   owners, door health and level, structures and their health, monster and AI
   survivor positions, scrap piles, kills and win/loss). Guests send their move
   direction and sprint flag, and small action commands (use, attack, hide,
   build, upgrade, repair, salvage, door upgrade or repair). Guests can also
-  send short ready, cheer and help pings.
+  send short ready, cheer and help pings. The server gives each player a public
+  id (a one-way hash of the player key) for routing in the room; the API does
+  not send raw player keys to other players.
 - **Cloud save:** a copy of your save profile (settings, progress, unlocks,
   achievements, stats) when you press **Upload save**. **Download save** reads
-  it back.
+  it back. **Restore with backup code** reads a cloud save with the code you
+  enter and makes that code this device's code.
 - **Leaderboards:** your display name, board (Endless or Daily), dorm, mode,
-  nights/score, survivor or monster id and the date when a run ends.
+  nights/score, survivor or monster id and the date when a run ends. A co-op
+  guest also sends their own run when the shared Endless or Daily match ends.
+- **Guest progress:** a guest's XP, echoes, stats and achievements are worked
+  out on the guest's own device and saved locally there. The guest device only
+  sends the normal leaderboard row when a board run ends.
 
 No email address, no account, no location, no contacts and no advertising
 identifier is sent. The API host (Supabase) and its network may keep standard
@@ -57,11 +65,13 @@ request logs (IP address, time) to run and protect the service.
 ## Retention and deletion
 
 - Rooms, players, pings, match state and guest inputs are deleted when the
-  host closes the room, and unclaimed rooms expire within 6 hours. Each new
-  move input replaces the player's previous input row.
+  host closes the room, and expired rooms (6 hours after the last host update)
+  are removed with their players and events. Each new move input replaces the
+  player's previous input row.
 - A cloud save stays until you upload a new one. You can overwrite it at any
-  time. A cloud save is tied to the random player key in this browser; clearing
-  site data loses access to it.
+  time. A cloud save is tied to the backup code (random player key) in this
+  browser; anyone with that code can read or overwrite it. Clearing site data
+  loses the code unless you wrote it down.
 - Leaderboard entries stay on the board. To remove one, contact the developer.
 - You do not need PLAY ONLINE to play the game.
 
@@ -74,9 +84,11 @@ reporting, advertising or accounts.
 
 ## Hosting
 
-The game files are served by a static web host. The host may keep standard
-request logs (IP address, time, requested file) to run and protect the service.
-The game does not add any tracking to those requests.
+The game files are served by GitHub Pages and the online API runs on Supabase.
+Both hosts may keep standard request logs (IP address, time, requested file)
+to run and protect the service. The API also applies short-term rate limits to
+rooms, events, saves and leaderboard runs. The game does not add any tracking
+to those requests.
 
 ## Permissions
 

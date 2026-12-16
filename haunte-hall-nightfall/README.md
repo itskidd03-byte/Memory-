@@ -272,19 +272,24 @@ docs/ONLINE.md           online API actions, rooms, cloud save, leaderboards
 (Supabase Edge Function in the "Memory api" project). Data lives in five
 separate `hauntehall_*` tables; existing tables and functions are not touched.
 
-- **Real co-op rooms:** host a room (6-letter code, up to 4 players) and a
-friend joins on another device. When the host presses START CO-OP MATCH, the
-friend enters the host's dorm as a second survivor. Both share one room, door,
-cash, scrap, electric, monsters and build slots. The guest moves, attacks,
-hides, claims the room, repairs doors and builds, upgrades, repairs or salvages
-structures with the shared cash. The host owns the simulation and sends a
-compact snapshot about every 0.3 s; the guest sends move input and action
-commands. A downed guest gets back up next to the host after 4 s. Guests
-without a lobby spot can watch and send CHEER / HELP pings.
-- **Cloud save:** upload or download this profile JSON under a random player
-key stored in the browser (max 200 KB).
+- **Real co-op rooms:** host a room (6-letter code, up to 4 players: host and
+up to 3 guests) and friends join on other devices with the code or a shared
+invite link (`?room=CODE`). When the host presses START CO-OP MATCH, each guest
+enters the host's dorm as their own survivor. All share one room, door, cash,
+scrap, electric, monsters and build slots. Guests move, attack, hide, claim
+the room, repair doors and build, upgrade, repair or salvage structures with
+the shared cash. The host owns the simulation and sends a compact snapshot
+about every 0.3 s; each guest sends move input and action commands. A downed
+guest gets back up next to the host after 4 s. Each guest earns their own XP,
+echoes, stats, achievements and Endless / Daily board rows. A guest who drops
+or switches app rejoins the same room automatically; CHEER and HELP pings are
+still there in the lobby.
+- **Cloud save:** upload or download this profile JSON under a random backup
+code stored in the browser (max 200 KB). Show or copy the backup code, then
+**RESTORE WITH BACKUP CODE** on another device to load that save there.
 - **Leaderboards:** Endless (all-time) and Daily Run (today, UTC) top 10;
-Endless and Daily Run results post automatically when a run ends.
+Endless and Daily Run results post automatically when a run ends, including
+for co-op guests on their own device.
 
 Full API actions, tables and limits: [docs/ONLINE.md](docs/ONLINE.md).
 Health check: `curl -s "https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api?action=health"`.
@@ -330,17 +335,17 @@ Release helpers:
 
 ```bash
 npm run release:check            # tests, production build and dist check
-npm run version:bump -- 1.2.0    # updates package.json, package-lock, build.gradle (versionCode +1) and STORE.md
+npm run version:bump -- 1.3.0    # updates package.json, package-lock, build.gradle (versionCode +1) and STORE.md
 npm run release:aab              # release check + signed AAB
 ```
 
 `.github/workflows/ci.yml` runs the web checks and a debug Android build on
 every push and pull request. That workflow has not run yet: test it on GitHub.
 
-The release AAB (1.0.10) was installed from bundletool's universal APK on an
-Android 15 x86_64 emulator (Pixel 5, software graphics). It booted online and in
-airplane mode, showed the menu and the offline line, opened the survivor select
-screen by touch, and had no crash in logcat. Real-phone checks remain.
+The release APK was installed on an Android 15 x86_64 emulator (Pixel 5,
+software graphics). It booted online and in airplane mode, showed the menu and
+the offline line, opened the survivor select screen by touch, hosted an online
+room, and had no crash in logcat. Real-phone checks remain.
 
 The release build reads its signing values from `android/keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). The properties file

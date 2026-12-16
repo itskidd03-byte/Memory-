@@ -53,7 +53,10 @@ try {
     setTimeout(() => {
       loading?.classList.add('hidden');
       // A slow preload must never pull a player out of a match that already started.
-      if (game.state === 'menu' && !game.world) game.ui.showMenu();
+      if (game.state === 'menu' && !game.world) {
+        game.ui.showMenu();
+        game.resumeOnlineSession?.();
+      }
     }, 260);
   };
   Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 25000))]).then(finish).catch(finish);

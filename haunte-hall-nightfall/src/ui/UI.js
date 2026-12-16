@@ -313,6 +313,10 @@ export class UI {
     $('menu-profile-line').textContent = `Level ${s.level} · ${s.xp} XP · ${s.stats.wins || 0} wins${best ? ` · Endless best ${best}` : ''} · ${Object.keys(s.achievements).length}/${ACHIEVEMENTS.length} achievements`;
     const goalEl = $('menu-goal');
     if (goalEl) {
+      if (!s.data.tutorialDone && (s.stats.matches || 0) === 0) {
+        goalEl.textContent = 'New here? Pick SOLO SURVIVAL. The first-night guide shows every step.';
+        return;
+      }
       const next = s.nextUnlock();
       if (!next) goalEl.textContent = 'Every survivor and monster is unlocked.';
       else {
@@ -877,7 +881,7 @@ export class UI {
     const sig = JSON.stringify([
       online.status, online.room?.code, online.room?.status, online.room?.seq, online.room?.state?.at || 0,
       online.you?.role, online.players.map((p) => `${p.name}:${p.role}:${p.online ? 1 : 0}`),
-      online.notice, online._closed, online.feed.length
+      online.notice, online._closed, online.feed.length, online.inviteCode
     ]);
     if (!force && sig === this._onlineSig) return;
     this._onlineSig = sig;
@@ -903,17 +907,20 @@ export class UI {
           <div class="online-card">
             <h4>ROOM CODE</h4>
             <p class="online-code" id="online-code">${esc(room.code)}</p>
-            <p class="muted small">Share this code with a friend. They open PLAY ONLINE → JOIN ROOM. Dorm: ${esc(mapName)}.</p>
+            <p class="muted small">Share this code or invite link. A friend opens PLAY ONLINE → JOIN ROOM. Dorm: ${esc(mapName)}.</p>
+            ${online.isHost ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-invite" class="primary">SHARE INVITE</button><button id="btn-coop-copy">COPY CODE</button></div><p class="muted small online-invite-link" id="online-invite-link">${esc(online.inviteLink())}</p>` : ''}
             <h4>PLAYERS (${online.players.length}/4)</h4>
             <ul class="online-list">${playersHtml}</ul>
             ${online.isHost
               ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-start" class="primary">${online.guestCount > 0 ? 'START CO-OP MATCH' : 'START MATCH + LIVE LINK'}</button><button id="btn-room-leave" class="danger">CLOSE ROOM</button></div>`
-              : `<p class="muted">Waiting for the host to start the match. You will enter the dorm as the second survivor.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
-            <p class="muted small">${online.guestCount > 0 ? 'A guest is in the room. START CO-OP MATCH puts their survivor in your dorm.' : 'No guest yet. Start solo with a live link, or wait for a friend to join for real co-op.'}</p>
+              : `<p class="muted">Waiting for the host to start the match. You will enter the dorm as your own survivor. If you drop, open PLAY ONLINE again to rejoin.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
+            <p class="muted small">${online.guestCount > 0 ? `${online.guestCount} guest${online.guestCount === 1 ? '' : 's'} ready. START CO-OP MATCH puts each guest's own survivor in your dorm.` : 'No guest yet. Start solo with a live link, or wait for up to 3 friends to join for real co-op.'}</p>
             ${online.notice ? `<p class="online-note">${esc(online.notice)}</p>` : ''}
           </div>
-          ${online.isHost ? `<div class="online-card"><h4>HOW REAL CO-OP WORKS</h4><ul class="online-list"><li>You host the dorm. Your friend joins as a second survivor.</li><li>You share one room, one door, cash, scrap and electric.</li><li>Monsters see and attack both survivors.</li><li>Either of you can claim the room, build, upgrade, repair and salvage with the shared cash.</li><li>Your friend uses the same stick, keys and buttons. USE collects scrap, claims rooms, repairs doors and sleeps. BUILD places structures.</li><li>Your friend respawns next to you after 4 s if a monster downs them.</li><li>You need internet for co-op. Solo modes stay offline.</li></ul></div>` : ''}`;
+          ${online.isHost ? `<div class="online-card"><h4>HOW REAL CO-OP WORKS</h4><ul class="online-list"><li>You host the dorm. Up to 3 friends join, each with their own survivor.</li><li>You share one room, one door, cash, scrap and electric.</li><li>Monsters see and attack every survivor.</li><li>Any of you can claim the room, build, upgrade, repair and salvage with the shared cash.</li><li>Guests use the same stick, keys and buttons. USE collects scrap, claims rooms, repairs doors and sleeps. BUILD places structures.</li><li>A downed guest gets back up next to you after 4 s. If you fall, the match ends.</li><li>Guests earn their own XP, achievements and Endless / Daily board rows.</li><li>Guests reconnect to the same room after a short drop or app switch.</li><li>You need internet for co-op. Solo modes stay offline.</li></ul></div>` : ''}`;
         $('btn-room-leave')?.addEventListener('click', async () => { await online.leaveRoom(); this.renderOnline(true); });
+        $('btn-coop-invite')?.addEventListener('click', () => this.shareCoopInvite());
+        $('btn-coop-copy')?.addEventListener('click', () => this.copyText(room.code, 'Room code copied.'));
         $('btn-coop-start')?.addEventListener('click', async () => {
           const btn = $('btn-coop-start');
           if (btn) btn.disabled = true;
@@ -943,7 +950,7 @@ export class UI {
       if (!online.isHost) {
         const ended = online.status === 'ended';
         const joining = !ended && room.state?.v >= 2;
-        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : joining ? `JOINING CO-OP · ${esc(room.code)}` : `WAITING FOR HOST · ${esc(room.code)}`}</h4><p class="muted small">${ended ? 'The host finished the match.' : joining ? 'Entering the host\'s dorm as the second survivor…' : `${esc(room.hostName)} is in the lobby. The match starts when the host presses START CO-OP MATCH.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended || joining ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
+        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : joining ? `JOINING CO-OP · ${esc(room.code)}` : `WAITING FOR HOST · ${esc(room.code)}`}</h4><p class="muted small">${ended ? 'The host finished the match.' : joining ? 'Entering the host\'s dorm as your own survivor…' : `${esc(room.hostName)} is in the lobby. The match starts when the host presses START CO-OP MATCH.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended || joining ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
         $('btn-coop-cheer')?.addEventListener('click', async () => {
           try { await online.sendEvent('ping', { text: 'Cheer! You can do it!' }); } catch (err) { this._onlineMsg('online-msg', err.message); }
         });
@@ -966,13 +973,22 @@ export class UI {
           <select id="online-map" class="online-input">${MAPS.map((m) => `<option value="${esc(m.id)}" ${m.id === selMap ? 'selected' : ''}>${esc(m.name)} (${m.nights} nights)</option>`).join('')}</select>
           <div class="panel-actions" style="justify-content:flex-start"><button id="btn-online-host" class="primary">HOST CO-OP ROOM</button></div>
           <label class="online-label" for="online-code-input">JOIN WITH ROOM CODE</label>
-          <div class="online-join"><input id="online-code-input" class="online-input online-code-input" maxlength="6" placeholder="ABC123" autocomplete="off" autocapitalize="characters" /><button id="btn-online-join">JOIN ROOM</button></div>
+          <div class="online-join"><input id="online-code-input" class="online-input online-code-input" maxlength="6" value="${esc(online.inviteCode || '')}" placeholder="ABC123" autocomplete="off" autocapitalize="characters" /><button id="btn-online-join">JOIN ROOM</button></div>
+          ${online.inviteCode ? '<p class="muted small">Invite code loaded. Check your name, then press JOIN ROOM.</p>' : ''}
           <p class="online-note" id="online-msg">${esc(online.notice || '')}</p>
         </div>
         <div class="online-card">
           <h4>CLOUD SAVE</h4>
-          <p class="muted small">Keep a copy of this profile on the server. It belongs to this browser's player key. Local save still works offline.</p>
+          <p class="muted small">Keep a copy of this profile on the server. It belongs to this device's backup code. Local save still works offline.</p>
           <div class="panel-actions" style="justify-content:flex-start"><button id="btn-cloud-upload">UPLOAD SAVE</button><button id="btn-cloud-download">DOWNLOAD SAVE</button></div>
+          <div class="panel-actions" style="justify-content:flex-start"><button id="btn-cloud-backup">SHOW BACKUP CODE</button></div>
+          <div id="cloud-backup" class="online-backup hidden">
+            <label class="online-label" for="cloud-backup-code">BACKUP CODE · KEEP IT PRIVATE</label>
+            <div class="online-join"><input id="cloud-backup-code" class="online-input" readonly value="${esc(online.backupCode?.() || '')}" /><button id="btn-cloud-copy-code">COPY</button></div>
+            <p class="muted small">Type this code on another device to restore the cloud save. Anyone with the code can open it.</p>
+          </div>
+          <label class="online-label" for="cloud-restore-input">RESTORE WITH BACKUP CODE</label>
+          <div class="online-join"><input id="cloud-restore-input" class="online-input" placeholder="hh-…" autocomplete="off" autocapitalize="none" spellcheck="false" /><button id="btn-cloud-restore">RESTORE</button></div>
           <p class="online-note" id="cloud-msg"></p>
           <h4>LEADERBOARDS</h4>
           <div class="panel-actions" style="justify-content:flex-start"><button id="btn-board-endless" class="primary">ENDLESS</button><button id="btn-board-daily">DAILY RUN</button></div>
@@ -1024,14 +1040,82 @@ export class UI {
       this._onlineMsg('cloud-msg', 'Checking the cloud…', false);
       try {
         const save = await online.downloadSave();
-        if (!save || !save.profile) { this._onlineMsg('cloud-msg', 'No cloud save for this browser yet. Upload one first.'); return; }
+        if (!save || !save.profile) { this._onlineMsg('cloud-msg', 'No cloud save for this device yet. Upload one first.'); return; }
         this.game.save.importJSON(JSON.stringify(save.profile));
         this.refreshMenuProfile();
         this._onlineMsg('cloud-msg', `Cloud save loaded (saved ${new Date(save.updatedAt).toLocaleString()}).`, false);
       } catch (err) { this._onlineMsg('cloud-msg', err.message || 'Download failed.'); }
     });
+    $('btn-cloud-backup')?.addEventListener('click', () => {
+      const box = $('cloud-backup');
+      if (!box) return;
+      box.classList.toggle('hidden');
+      const codeEl = $('cloud-backup-code');
+      if (codeEl) codeEl.value = online.backupCode();
+      if (!box.classList.contains('hidden')) this._onlineMsg('cloud-msg', 'Backup code shown. Keep it private.', false);
+    });
+    $('btn-cloud-copy-code')?.addEventListener('click', () => this.copyText(online.backupCode(), 'Backup code copied. Keep it private.'));
+    $('btn-cloud-restore')?.addEventListener('click', async () => {
+      this._onlineMsg('cloud-msg', 'Looking up that backup code…', false);
+      try {
+        const code = $('cloud-restore-input')?.value || '';
+        const res = await online.restoreSaveWithCode(code);
+        this.game.save.importJSON(JSON.stringify(res.save.profile));
+        online.setPlayerName(res.save.profile?.profile?.name || online.name || 'Survivor');
+        const backupEl = $('cloud-backup-code');
+        if (backupEl) backupEl.value = online.backupCode();
+        if ($('cloud-restore-input')) $('cloud-restore-input').value = '';
+        this.refreshMenuProfile();
+        this._onlineMsg('cloud-msg', `Save restored (saved ${new Date(res.save.updatedAt).toLocaleString()}). This device now uses that backup code.`, false);
+      } catch (err) { this._onlineMsg('cloud-msg', err.message || 'Restore failed.'); }
+    });
     $('btn-board-endless')?.addEventListener('click', () => this.loadOnlineBoard('endless'));
     $('btn-board-daily')?.addEventListener('click', () => this.loadOnlineBoard('daily'));
+  }
+
+  /** Copy text with a fallback that also works in older Android WebViews. */
+  async copyText(text, okMsg = 'Copied.') {
+    const value = String(text || '');
+    if (!value) return false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        this.toast(okMsg, 'good');
+        return true;
+      }
+    } catch { /* try the textarea fallback */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) { this.toast(okMsg, 'good'); return true; }
+    } catch { /* show one clear error below */ }
+    this.toast('Could not copy. Select the text by hand.', 'bad');
+    return false;
+  }
+
+  /** Open the Android share sheet when the browser has it, else copy the invite. */
+  async shareCoopInvite() {
+    const online = this.game.online;
+    const code = online?.room?.code;
+    if (!code) return;
+    const link = online.inviteLink();
+    const text = `Join my Haunte Hall co-op room ${code}: ${link}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Haunte Hall co-op', text, url: link });
+        this.toast('Invite shared.', 'good');
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    await this.copyText(text, 'Invite copied. Send it to a friend.');
   }
 
   async loadOnlineBoard(board) {
@@ -1248,7 +1332,7 @@ export class UI {
       <label class="muted"><input type="checkbox" id="set-big" ${s.bigHud ? 'checked' : ''}> Larger buttons</label>
       <label class="muted"><input type="checkbox" id="set-motion" ${s.reduceMotion ? 'checked' : ''}> Reduce motion and camera shake</label>
       <h4>SAVE</h4>
-      <p class="small">Local save: active, checked on load, and kept with a backup copy. Cloud save: pending a server. Bad saves are backed up and rebuilt.${this.game.save.saveFailed ? ' Storage is full. Export your save from Profile.' : ''}</p>
+      <p class="small">Local save: active, checked on load, and kept with a backup copy. Cloud save: optional, in PLAY ONLINE → CLOUD SAVE. You can restore it on another device with your backup code. Bad saves are backed up and rebuilt.${this.game.save.saveFailed ? ' Storage is full. Export your save from Profile.' : ''}</p>
       ${this.game.save.restoredFromBackup ? '<p class="small" style="color:#e8a743">The main save was bad. The backup copy was restored.</p>' : ''}`);
     document.querySelectorAll('[data-quality]').forEach((b) => {
       b.addEventListener('click', () => {

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OnlineClient, buildCoopSnapshot, cleanCode, cleanInput, cleanCommand, DEFAULT_API, STATE_LIMIT } from '../src/net/Online.js';
+import {
+  OnlineClient, buildCoopSnapshot, cleanCode, cleanInput, cleanCommand, cleanBackupCode, roomFromSearch, buildInviteLink,
+  DEFAULT_API, PUBLIC_SITE, STATE_LIMIT
+} from '../src/net/Online.js';
 
 function mockFetch(handler) {
   const calls = [];
@@ -27,6 +30,25 @@ test('online helpers: code cleaning, input and command cleaning, default API', (
   assert.deepEqual(cleanCommand({ act: 'upgrade', slot: -5 }), { act: 'upgrade', slot: 0 });
 });
 
+test('invite links and backup codes', () => {
+  assert.equal(roomFromSearch('?room=ab-c234'), 'ABC234');
+  assert.equal(roomFromSearch(''), '');
+  assert.equal(buildInviteLink('bad', {}), '');
+  assert.equal(
+    buildInviteLink('abc234', { hostname: 'localhost', protocol: 'http:', href: 'http://localhost:5173/', origin: 'http://localhost:5173', pathname: '/' }),
+    `${PUBLIC_SITE}?room=ABC234`
+  );
+  assert.equal(
+    buildInviteLink('abc234', {
+      hostname: 'itskidd03-byte.github.io', protocol: 'https:', href: 'https://itskidd03-byte.github.io/Memory-/',
+      origin: 'https://itskidd03-byte.github.io', pathname: '/Memory-/'
+    }),
+    'https://itskidd03-byte.github.io/Memory-/?room=ABC234'
+  );
+  assert.equal(cleanBackupCode(' hh-abc_DEF-123 '), 'hh-abc_DEF-123');
+  assert.equal(cleanBackupCode('bad key'), '');
+});
+
 function fakeGame() {
   const slot = { x: 4, z: 4, structure: null };
   const room = {
@@ -41,7 +63,7 @@ function fakeGame() {
   const monster = { alive: true, isClone: false, def: { id: 'stalker' }, x: 12.34, z: -3.21, facing: 1.234, hp: 80, maxHp: 160 };
   const bot = { alive: true, def: { id: 'sable' }, x: 3, z: 4, facing: 0.5 };
   const player = { hp: 74.6, maxHp: 100, x: 1.234, z: 2.345, facing: 0.5, alive: true, sleeping: false, hidden: false };
-  const coopPlayer = { hp: 90, maxHp: 100, x: 5.678, z: 6.789, facing: -1, alive: true, sleeping: false, hidden: true };
+  const coopPlayer = { name: 'Guest One', def: { id: 'ellis' }, hp: 90, maxHp: 100, x: 5.678, z: 6.789, facing: -1, alive: true, sleeping: false, hidden: true };
   return {
     mapDef: { id: 'chapel' }, mode: 'solo', endless: true, night: 3, maxNights: 5, phase: 'night', timer: 41.2, phaseLen: 78,
     time: 3, player, coopPlayer, coopGuestName: 'Guest One', coopGuestDef: { id: 'ellis' }, coopDownIn: 0,
@@ -54,7 +76,7 @@ function fakeGame() {
 
 test('co-op snapshot carries shared dorm state and trims to the API limit', () => {
   const snap = buildCoopSnapshot(fakeGame());
-  assert.equal(snap.v, 2);
+  assert.equal(snap.v, 3);
   assert.equal(snap.mapId, 'chapel');
   assert.equal(snap.timer, 42);
   assert.equal(snap.timerExact, 41.2);
@@ -70,6 +92,11 @@ test('co-op snapshot carries shared dorm state and trims to the API limit', () =
   assert.equal(snap.guest.name, 'Guest One');
   assert.equal(snap.guest.x, 5.7);
   assert.equal(snap.guest.hidden, true);
+  assert.equal(snap.guests.length, 1);
+  assert.equal(snap.guests[0].name, 'Guest One');
+  assert.equal(snap.guests[0].survivorId, 'ellis');
+  assert.equal(snap.xp, 0);
+  assert.equal(snap.echoes, 0);
   assert.equal(snap.rooms.length, 1);
   assert.deepEqual(snap.rooms[0], [0, 2, 121, 200, 2, 0, 0]);
   assert.equal(snap.structs.length, 1);
@@ -88,6 +115,23 @@ test('co-op snapshot carries shared dorm state and trims to the API limit', () =
   assert.equal(bare.door, null);
   assert.equal(bare.night, 1);
   assert.equal(bare.guest, null);
+  assert.deepEqual(bare.guests, []);
+
+  // Several guests each keep their own survivor and reward data.
+  const multi = fakeGame();
+  multi.coopPlayers = [
+    { ...multi.coopPlayer, coopId: 'p-guest-a', name: 'Guest A', def: { id: 'ellis' } },
+    { ...multi.coopPlayer, coopId: 'p-guest-b', name: 'Guest B', def: { id: 'sable' }, x: 9.87, hidden: false }
+  ];
+  multi.lastCoopReward = { xp: 420, echoes: 105 };
+  const ms = buildCoopSnapshot(multi);
+  assert.equal(ms.guests.length, 2);
+  assert.equal(ms.guest.id, 'p-guest-a');
+  assert.equal(ms.guests[1].id, 'p-guest-b');
+  assert.equal(ms.guests[1].survivorId, 'sable');
+  assert.equal(ms.guests[1].x, 9.9);
+  assert.equal(ms.xp, 420);
+  assert.equal(ms.echoes, 105);
 
   // A huge late-game board must still fit under the API state limit.
   const big = fakeGame();
@@ -246,4 +290,43 @@ test('online cloud save and leaderboards call the right actions', async () => {
   assert.deepEqual(actions, ['save.put', 'save.get', 'run.submit', 'run.board']);
   assert.equal(calls[2].body.playerKey, c.playerKey);
   assert.equal(calls[3].body.limit, 10);
+  assert.match(c.backupCode(), /^hh-/);
+  const restored = await c.restoreSaveWithCode('hh-other_key_12345');
+  assert.equal(restored.playerKey, 'hh-other_key_12345');
+  assert.equal(c.backupCode(), 'hh-other_key_12345');
+  await assert.rejects(() => c.restoreSaveWithCode('bad key'), /valid backup code/);
+});
+
+test('saved guest room can resume after a reload', async () => {
+  const store = new Map();
+  const fakeLS = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  };
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = fakeLS;
+  try {
+    const room = { code: 'ABC234', hostName: 'Host', mode: 'solo', mapId: 'blackwood', status: 'playing', state: { v: 3, night: 2, at: 9 }, seq: 4 };
+    const { fetch, calls } = mockFetch((action) => {
+      if (action === 'room.join') return { you: { id: 'p-guest-a', name: 'Guest', role: 'guest' }, room, players: [] };
+      if (action === 'room.leave') return { ok: true, closed: false };
+      return { ok: true };
+    });
+    const first = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    await first.joinRoom('abc234');
+    assert.deepEqual(first._savedRoom(), { code: 'ABC234', role: 'guest' });
+    const second = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    assert.equal(second.playerKey, first.playerKey);
+    let gotState = null;
+    second.onState = (st) => { gotState = st; };
+    const res = await second.resumeRoom();
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 'live');
+    assert.equal(gotState.v, 3);
+    assert.ok(calls.filter((c) => c.action === 'room.join').length === 2);
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+  }
 });

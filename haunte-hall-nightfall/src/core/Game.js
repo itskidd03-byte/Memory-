@@ -80,16 +80,18 @@ export class Game {
       this.ui.toast(`${ev.name} (${kind}): ${text}`, 'good');
       this.ui.caption(`${ev.name}: ${text}`);
     };
-    this.online.onInput = (payload) => this.applyCoopInput(payload);
-    this.online.onCommand = (payload) => this.applyCoopCommand(payload);
+    this.online.onInput = (payload, ev) => this.applyCoopInput(payload, ev);
+    this.online.onCommand = (payload, ev) => this.applyCoopCommand(payload, ev);
     this.online.onState = (state, status) => this.handleOnlineState(state, status);
     this.online.onChange = () => this.ui.onlineChanged?.();
+    this.online.onReconnect = (down) => {
+      if (this.state === 'playing' && (this.coop || this.coopGuest || this.online.inRoom)) {
+        this.ui.toast(down ? 'Connection lost. Reconnecting…' : 'Connection restored.', down ? 'bad' : 'good');
+      }
+    };
     this.coop = false;
-    this.coopPlayer = null;
-    this.coopGuestName = '';
-    this.coopGuestDef = null;
-    this.coopInput = null;
-    this.coopDownIn = 0;
+    this.coopPlayers = [];
+    this.lastCoopReward = null;
     this.coopGuest = false;
     this.guestView = null;
     this.tutorial = new Tutorial(this);
@@ -178,6 +180,23 @@ export class Game {
   }
 
   showOnlineInfo() { this.ui.openOnline(); }
+
+  /** After boot, return to a saved guest room or open an invite link. */
+  async resumeOnlineSession() {
+    if (!this.online) return;
+    if (this.online.inviteCode && this.state === 'menu') {
+      this.ui.openOnline();
+      return;
+    }
+    const saved = this.online._savedRoom?.();
+    if (!saved) return;
+    const res = await this.online.resumeRoom().catch(() => null);
+    if (!res?.ok || this.state !== 'menu') return;
+    if (res.status === 'lobby') {
+      this.ui.openOnline();
+      this.ui.toast(`Back in room ${res.room.code}. Waiting for the host.`, 'good');
+    }
+  }
 
   dailyInfo() {
     const now = new Date();
@@ -273,11 +292,12 @@ export class Game {
     this.cam.target.set(this.world.start.x, 1, this.world.start.z);
 
     this.coop = Boolean(opts.coop) && this.online.isHost && this.online.room?.status === 'playing' && this.mode === 'solo';
+    this.lastCoopReward = null;
     if (this.mode === 'solo') {
       this.player = new Player(this, this.survivorDef, this.world.start);
       this.tempObjects.push(this.player.mesh);
       this.spawnBots(3);
-      if (this.coop) this.setupCoopPartner();
+      if (this.coop) this.setupCoopPartners();
     } else {
       const spawn = this.world.monsterSpawns[0] || this.world.start;
       this.monsterPlayer = new Monster(this, this.monsterDef, spawn, { playerControlled: true, night: 1 });
@@ -314,38 +334,65 @@ export class Game {
   }
 
   /* ============================== real co-op ============================== */
-  /** Host side: add the second survivor that the guest controls. */
-  setupCoopPartner() {
+  /** Host side: add one real survivor for each guest in the room. */
+  setupCoopPartners() {
     const guests = (this.online.players || []).filter((p) => p.role === 'guest');
-    const guestName = guests[0]?.name || 'Guest';
-    const guestDef = SURVIVORS.find((s) => s.id !== this.survivorDef.id && s.unlock <= 1) || SURVIVORS[1] || SURVIVORS[0];
-    const spawn = this.world.nearestOpen(this.world.start.x + 1.6, this.world.start.z + 0.6);
-    this.coopGuestName = guestName;
-    this.coopGuestDef = guestDef;
-    this.coopPlayer = new Player(this, guestDef, spawn);
-    this.coopPlayer.coopPartner = true;
-    this.coopPlayer.name = guestName;
-    this.tempObjects.push(this.coopPlayer.mesh);
-    this.coopInput = { x: 0, z: 0, sprint: false, at: this.time };
-    this.coopDownIn = 0;
-    this.ui.toast(`Co-op on: ${guestName} is your second survivor (${guestDef.name}). You share cash, room, doors, monsters and building.`, 'good');
+    this.coopPlayers = [];
+    if (!guests.length) return;
+    const used = new Set([this.survivorDef.id]);
+    guests.slice(0, 3).forEach((guest, i) => {
+      let def = SURVIVORS.find((s) => !used.has(s.id) && s.unlock <= 1);
+      if (!def) def = SURVIVORS.find((s) => !used.has(s.id));
+      if (!def) def = SURVIVORS.find((s) => s.id !== this.survivorDef.id) || SURVIVORS[0];
+      used.add(def.id);
+      const spawn = this.world.nearestOpen(this.world.start.x + 1.6 + i * 0.9, this.world.start.z + 0.6 + (i % 2) * 0.8);
+      const p = new Player(this, def, spawn);
+      p.coopPartner = true;
+      p.coopId = guest.id || `guest-${i}`;
+      p.name = guest.name || 'Guest';
+      p.coopInput = { x: 0, z: 0, sprint: false, at: this.time };
+      p.downIn = 0;
+      this.tempObjects.push(p.mesh);
+      this.coopPlayers.push(p);
+    });
+    const names = this.coopPlayers.map((p) => `${p.name} (${p.def.name})`).join(', ');
+    this.ui.toast(`Co-op on: ${names}. Each guest has their own survivor. You share cash, room, doors, monsters and building.`, 'good');
   }
 
-  /** Host receives the guest's move input and applies it to the second survivor. */
-  applyCoopInput(payload) {
-    if (!this.coopPlayer || this.mode !== 'solo') return;
-    const p = payload && typeof payload === 'object' ? payload : {};
+  /** Route a guest event to that guest's own survivor by public id, then name. */
+  _coopPartnerFor(ev) {
+    if (!this.coopPlayers?.length) return null;
+    const id = ev?.playerId || '';
+    if (id) {
+      const byId = this.coopPlayers.find((p) => p.coopId === id);
+      if (byId) return byId;
+    }
+    const name = ev?.name || '';
+    if (name) {
+      const byName = this.coopPlayers.find((p) => p.name === name);
+      if (byName) return byName;
+    }
+    return this.coopPlayers.length === 1 ? this.coopPlayers[0] : null;
+  }
+
+  /** Host receives one guest's move input and applies it to that guest's survivor. */
+  applyCoopInput(payload, ev) {
+    if (!this.coopPlayers?.length || this.mode !== 'solo') return;
+    const p = this._coopPartnerFor(ev);
+    if (!p) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
     const clampAxis = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0; };
-    this.coopInput = { x: clampAxis(p.mx), z: clampAxis(p.mz), sprint: Boolean(p.sp), at: this.time };
+    p.coopInput = { x: clampAxis(data.mx), z: clampAxis(data.mz), sprint: Boolean(data.sp), at: this.time };
   }
 
-  /** Host applies a discrete guest action to the shared dorm. */
-  applyCoopCommand(payload) {
-    if (!this.coopPlayer || this.mode !== 'solo' || this.state !== 'playing') return;
+  /** Host applies a discrete guest action to the shared dorm, for that guest's survivor. */
+  applyCoopCommand(payload, ev) {
+    if (!this.coopPlayers?.length || this.mode !== 'solo' || this.state !== 'playing') return;
     const cmd = payload && typeof payload === 'object' ? payload : {};
     const act = String(cmd.act || '');
-    const p = this.coopPlayer;
-    if (act === 'interact') { this.coopInteract(); return; }
+    const p = this._coopPartnerFor(ev);
+    if (!p) return;
+    if (act === 'interact') { this.coopInteract(p); return; }
     if (act === 'attack') {
       if (p.alive) p.attack();
       return;
@@ -419,9 +466,8 @@ export class Game {
     return room.structures.find((s) => !s.dead && room.slots.indexOf(s.slot) === slotIdx) || null;
   }
 
-  /** The guest survivor uses doors, scrap, beds and rooms just like the host player. */
-  coopInteract() {
-    const p = this.coopPlayer;
+  /** A guest survivor uses doors, scrap, beds and rooms just like the host player. */
+  coopInteract(p = this.coopPlayers?.[0]) {
     if (!p?.alive) return;
     if (p.sleeping) { p.wake(); this.ui.toast(`${p.name} gets up.`); return; }
     if (p.hidden) { p.toggleHide(); return; }
@@ -478,29 +524,28 @@ export class Game {
     this.ui.toast(`${p.name}: find a bedroom and press USE inside it.`, '');
   }
 
-  updateCoopPartner(dt) {
-    const p = this.coopPlayer;
-    if (!p) return;
-    const inp = this.coopInput;
-    if (inp && this.time - inp.at > 1.5) { inp.x = 0; inp.z = 0; }
-    if (p.alive) p.update(dt, { x: inp?.x || 0, z: inp?.z || 0, sprint: Boolean(inp?.sprint) });
-    else p.char.update(dt);
-    if (this.coopDownIn > 0) {
-      this.coopDownIn -= dt;
-      if (this.coopDownIn <= 0) this.respawnCoopGuest();
+  updateCoopPartners(dt) {
+    for (const p of this.coopPlayers || []) {
+      const inp = p.coopInput;
+      if (inp && this.time - inp.at > 1.5) { inp.x = 0; inp.z = 0; }
+      if (p.alive) p.update(dt, { x: inp?.x || 0, z: inp?.z || 0, sprint: Boolean(inp?.sprint) });
+      else p.char.update(dt);
+      if (p.downIn > 0) {
+        p.downIn -= dt;
+        if (p.downIn <= 0) this.respawnCoopGuest(p);
+      }
     }
   }
 
   onCoopGuestDown(who) {
     if (!who || who._downHandled) return;
     who._downHandled = true;
-    this.coopDownIn = 4;
+    who.downIn = 4;
     this.caption(`${who.name} is down`);
     this.ui.toast(`${who.name} is down. Back on their feet in 4 s.`, 'bad');
   }
 
-  respawnCoopGuest() {
-    const p = this.coopPlayer;
+  respawnCoopGuest(p = this.coopPlayers?.[0]) {
     if (!p) return;
     const base = this.player?.alive ? this.player : { x: this.world.start.x, z: this.world.start.z };
     const spawn = this.world.nearestOpen(base.x + 1.2, base.z + 0.6);
@@ -547,7 +592,9 @@ export class Game {
     if (!this.online || this.online.isHost) return;
     if (this.coopGuest) {
       if (status === 'closed') {
+        const notice = this.online.notice || 'The host closed the room.';
         this.quitMatch(true);
+        this.online.notice = notice;
         this.ui.openOnline();
         return;
       }
@@ -562,6 +609,7 @@ export class Game {
     if (status === 'live' && state && state.v >= 2 && this.state === 'menu') this.startCoopGuest(state);
   }
 
+  /** Guest side: award local progress, then show the shared result screen. */
   endCoopGuest(state) {
     if (this.state !== 'playing') return;
     this.state = 'ending';
@@ -570,19 +618,85 @@ export class Game {
     this.audio.setTension?.(0);
     const mapName = MAPS.find((m) => m.id === state.mapId)?.name || '';
     const nights = state.night ? Math.max(0, state.night - 1) : 0;
+    const kills = Number(state.kills) || 0;
+    const win = Boolean(state.win);
+    const isEndless = Boolean(state.endless);
+    const ended = Boolean(state.ended || this.online?.room?.status === 'ended' || state.win !== undefined);
+    const guests = Array.isArray(state.guests) ? state.guests : state.guest ? [state.guest] : [];
+    const myId = this.online?.you?.id || '';
+    const me = guests.find((g) => myId && g.id === myId) || state.guest || guests[0] || {};
+    const myDef = SURVIVORS.find((s) => s.id === me.survivorId) || this.guestView?._guestDef || null;
+    const survivorName = myDef?.name || me.name || 'Guest';
+    const s = this.save;
+    const rewards = [];
+    let xp = 0;
+    const echoes = Math.max(0, Math.round(Number(state.echoes) || 0));
+    if (ended) {
+      const base = 100 + nights * (isEndless ? 200 : 160) + kills * 70 + (win ? 300 : 0);
+      xp = Math.max(20, Math.round(Number(state.xp) || base));
+      const levelBefore = s.level;
+      const res = s.addXp(xp);
+      const echoGain = echoes || Math.round(xp * 0.25);
+      s.addEchoes(echoGain);
+      s.addStat('matches');
+      s.addStat(win ? 'wins' : 'losses');
+      s.addStat('nights', nights);
+      if (Number.isFinite(Number(state.elapsed))) s.addStat('playSeconds', Math.max(0, Math.round(Number(state.elapsed))));
+      s.stats.bestNight = Math.max(s.stats.bestNight || 0, nights);
+      if (isEndless) s.stats.bestEndless = Math.max(s.stats.bestEndless || 0, nights);
+      const newAch = [];
+      const award = (id, cond) => {
+        if (!cond) return;
+        const a = s.achievement(id);
+        if (a) newAch.push(a.name);
+      };
+      award('first_night', nights >= 1);
+      award('full_match', win);
+      award('killer', kills >= 1);
+      if (isEndless) {
+        award('endless_5', nights >= 5);
+        award('endless_10', nights >= 10);
+        award('endless_20', nights >= 20);
+      }
+      s.addReport({
+        mode: isEndless ? 'endless' : 'solo', monster: false, map: mapName, nights, kills, built: 0,
+        cash: Math.round(state.cash || 0), door: state.door ? Math.round(state.door.hp || 0) : 0,
+        seconds: Math.max(0, Math.round(Number(state.elapsed) || 0)), win, cause: null
+      });
+      const unlocks = [...new Set([
+        ...SURVIVORS.filter((x) => x.unlock > levelBefore && x.unlock <= s.level).map((x) => x.name),
+        ...MONSTERS.filter((x) => x.unlock > levelBefore && x.unlock <= s.level).map((x) => x.name)
+      ])];
+      s.save();
+      rewards.push(`+${xp} XP`, `+${echoGain} echoes`, 'Co-op rewards saved on your device');
+      if (res.leveled) rewards.push(`Level up: ${levelBefore} → ${s.level}`);
+      for (const a of newAch) rewards.push(`Achievement: ${a}`);
+      for (const u of unlocks) rewards.push(`Unlocked: ${u}`);
+      const board = state.daily ? 'daily' : isEndless ? 'endless' : null;
+      if (board) {
+        this.online?.submitRun({
+          name: s.data.profile?.name || 'Survivor', board,
+          mode: isEndless ? 'endless' : 'solo', mapId: state.mapId || 'blackwood',
+          survivorId: myDef?.id || null, nights, score: nights,
+          meta: { coop: true, host: state.host?.name || 'Host', win, survivor: survivorName }
+        }).catch(() => { /* offline: the local rewards stay */ });
+      }
+    } else {
+      rewards.push('Co-op match ended');
+    }
     this.ui.showResults({
-      win: Boolean(state.win),
-      title: state.win ? 'DAWN BREAKS' : 'THE DORM KEEPS YOU',
-      sub: `${this.coopGuestName || state.host?.name || 'Your partner'} hosted ${mapName}. Co-op match ended.`,
+      win,
+      title: win ? 'DAWN BREAKS' : 'THE DORM KEEPS YOU',
+      sub: `${state.host?.name || 'Your partner'} hosted ${mapName}. Co-op match ended.`,
       stats: [
-        ['Nights survived', `${nights}`],
+        ['Nights survived', `${nights}${isEndless ? '' : ` / ${state.maxNights || 1}`}`],
         ['Host', state.host?.name || 'Host'],
-        ['Your survivor', state.guest?.name || 'Guest'],
+        ['Your survivor', survivorName],
         ['Shared cash', `${state.cash ?? 0}`],
-        ['Monsters killed', `${state.kills ?? 0}`],
-        ['Match result', state.win ? 'SURVIVED' : 'DIED']
+        ['Monsters killed', `${kills}`],
+        ['Match result', win ? 'SURVIVED' : 'DIED']
       ],
-      rewards: ['Co-op match · progress stays on the host save'],
+      rewards,
       recap: ''
     });
   }
@@ -663,11 +777,8 @@ export class Game {
     if (this.guestView) { this.guestView.stop(); this.guestView = null; }
     this.coopGuest = false;
     this.coop = false;
-    this.coopPlayer = null;
-    this.coopGuestName = '';
-    this.coopGuestDef = null;
-    this.coopInput = null;
-    this.coopDownIn = 0;
+    this.coopPlayers = [];
+    this.lastCoopReward = null;
     this.tutorial?.stop();
     this.ui?.hideMutation();
     if (this.world) {
@@ -1319,7 +1430,7 @@ export class Game {
     if (isPlayer) {
       this.playerRoom = room;
       if (this.player) this.player.room = room;
-      if (this.coopPlayer) this.coopPlayer.room = room;
+      for (const cp of this.coopPlayers || []) cp.room = room;
       this.ui.toast(`${room.name} is yours. Build a bed, then sleep for cash.`, 'good');
       if (openPanel) this.ui.openBuild(room, null);
     } else {
@@ -1444,7 +1555,7 @@ export class Game {
   allSurvivors() {
     const list = [];
     if (this.player?.alive) list.push(this.player);
-    if (this.coopPlayer?.alive) list.push(this.coopPlayer);
+    for (const cp of this.coopPlayers || []) if (cp.alive) list.push(cp);
     for (const b of this.aiSurvivors) if (b.alive) list.push(b);
     return list;
   }
@@ -1573,7 +1684,7 @@ export class Game {
     if (who._deathHandled) return;
     who._deathHandled = true;
     if (who.isPlayer) {
-      if (who === this.coopPlayer) this.onCoopGuestDown(who);
+      if (who.coopPartner || (this.coopPlayers || []).includes(who)) this.onCoopGuestDown(who);
       else this.onPlayerDied(who);
       return;
     }
@@ -1595,7 +1706,7 @@ export class Game {
 
   onPlayerDied(who = this.player) {
     if (this.state !== 'playing') return;
-    if (who && who !== this.player) { this.onCoopGuestDown(who); return; }
+    if (who && who !== this.player && (who.coopPartner || (this.coopPlayers || []).includes(who))) { this.onCoopGuestDown(who); return; }
     this.audio.play('lose');
     this.audio.setTension(0);
     this.ui.toast('You died in the dark.', 'bad');
@@ -1696,7 +1807,7 @@ export class Game {
       };
       this.player.update(dt, worldMove);
       this.collectSleepIncome(dt);
-      if (this.coopPlayer) this.updateCoopPartner(dt);
+      if (this.coopPlayers?.length) this.updateCoopPartners(dt);
     }
 
     // ---- AI survivors ----
@@ -2098,9 +2209,11 @@ export class Game {
       const d = dist(b.x, b.z, actor.x, actor.z);
       return { x: b.x, z: b.z, alive: b.alive, show: b.alive && d < 22, isPlayer: false };
     });
-    if (this.mode === 'solo' && this.coopPlayer) {
-      const d = dist(this.coopPlayer.x, this.coopPlayer.z, actor.x, actor.z);
-      botsShown.push({ x: this.coopPlayer.x, z: this.coopPlayer.z, alive: this.coopPlayer.alive, show: d < 30, isPlayer: false });
+    if (this.mode === 'solo') {
+      for (const cp of this.coopPlayers || []) {
+        const d = dist(cp.x, cp.z, actor.x, actor.z);
+        botsShown.push({ x: cp.x, z: cp.z, alive: cp.alive, show: d < 30, isPlayer: false });
+      }
     }
 
     const boss = this.monsters.find((m) => m.alive && m.def.id === 'nightmare' && !m.isClone);
@@ -2347,6 +2460,7 @@ export class Game {
       ? 120 + this.matchStats.survivorKills * 90 + (win ? 320 : 0) + Math.round((420 - this.timer) * 0.3)
       : 100 + this.matchStats.nights * (isEndless ? 200 : 160) + this.matchStats.kills * 70 + (win ? 300 : 0);
     const xp = Math.max(20, Math.round(base * (this.difficulty?.xp || 1)));
+    this.lastCoopReward = { xp, echoes: Math.round(xp * 0.25) };
     const levelBefore = s.level;
     const res = s.addXp(xp);
     s.addEchoes(Math.round(xp * 0.25));
@@ -2461,11 +2575,13 @@ export class Game {
       cause: recap?.cause || null
     });
     this.save.save();
-    // Live co-op link: tell guests the match ended. Endless and Daily runs go to the boards.
+    // Live co-op rooms: tell every guest the match ended and what they earned.
     if (this.online?.inRoom && this.online.isHost) {
       const snap = buildCoopSnapshot(this);
       snap.ended = true;
       snap.win = Boolean(win);
+      snap.xp = xp;
+      snap.echoes = Math.round(xp * 0.25);
       this.online.setStatus('ended', snap).catch(() => {});
     }
     if (!isMonster) {

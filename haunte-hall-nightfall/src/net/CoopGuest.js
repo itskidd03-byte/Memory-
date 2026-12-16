@@ -31,15 +31,71 @@ export class CoopGuest {
     this.structs = new Map();
     this.state = null;
     this.host = null;
+    this.guestId = '';
+    this.otherGuestViews = new Map();
     this._hostName = '';
     this._hostDef = null;
     this._guestDef = null;
+    this._me = null;
     this._inputIn = 0;
     this._inputKey = '';
   }
 
+  /** All guest rows in a v3 snapshot (or the one legacy row in a v2 snapshot). */
+  _guestRows(state) {
+    if (Array.isArray(state?.guests)) return state.guests;
+    if (state?.guests && typeof state.guests === 'object') return Object.values(state.guests);
+    return state?.guest ? [state.guest] : [];
+  }
+
+  /** Find this guest in the snapshot by public player id. Old snapshots fall back to the first row. */
+  _pickMe(state) {
+    const rows = this._guestRows(state);
+    const myId = this.guestId || this.game?.online?.you?.id || '';
+    return rows.find((g) => myId && g.id === myId) || rows[0] || null;
+  }
+
+  _makeRemoteGuest(def, x, z) {
+    const view = new Player(this.game, def, { x, z });
+    if (view.torch) view.torch.intensity = 0;
+    view.isCoopRemote = true;
+    this.game.tempObjects.push(view.mesh);
+    return view;
+  }
+
+  _syncRemoteGuest(entry, dt, instant = false) {
+    const v = entry.view;
+    const t = entry.target;
+    if (!v || !t) return;
+    if (instant) {
+      v.x = t.x; v.z = t.z; v.facing = t.facing;
+      v.mesh.position.set(t.x, 0, t.z);
+      v.mesh.rotation.y = t.facing;
+    } else {
+      const k = damp(12, dt);
+      const px = v.mesh.position.x, pz = v.mesh.position.z;
+      v.mesh.position.x += (t.x - px) * k;
+      v.mesh.position.z += (t.z - pz) * k;
+      let diff = ((t.facing - v.mesh.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      v.mesh.rotation.y += diff * damp(12, dt);
+      const speed = Math.hypot(t.x - px, t.z - pz) / Math.max(0.001, dt);
+      if (t.alive && !t.sleeping) {
+        v.char.speed = speed > 0.2 ? (speed > 4 ? 5.6 : 3.4) : 0;
+        v.char.setAnim(speed > 4 ? 'run' : speed > 0.2 ? 'walk' : 'idle');
+      }
+    }
+    v.alive = t.alive;
+    if (!t.alive) { v.char.setAnim('dead'); v.char.speed = 0; }
+    else if (t.sleeping) { v.char.setAnim('sleep'); v.char.speed = 0; }
+    else if (t.hidden) { v.char.setAnim('hide'); v.char.speed = 0; }
+    v.char.update(dt);
+  }
+
   start(state) {
     const game = this.game;
+    this.guestId = this.game?.online?.you?.id || '';
+    this._me = this._pickMe(state);
+    if (this._me?.id) this.guestId = this._me.id;
     const mapDef = MAPS.find((m) => m.id === state.mapId) || MAPS[0];
     this.mapDef = mapDef;
     this.world = new World(mapDef, game.quality);
@@ -72,13 +128,14 @@ export class CoopGuest {
     game.respawnTimer = 0;
     game.matchStats = { nights: 0, kills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false };
     this._hostDef = SURVIVORS.find((s) => s.id === state.host?.survivorId) || SURVIVORS[0];
-    this._guestDef = SURVIVORS.find((s) => s.id === state.guest?.survivorId) || SURVIVORS.find((s) => s.id !== this._hostDef.id) || SURVIVORS[0];
+    this._guestDef = SURVIVORS.find((s) => s.id === this._me?.survivorId) || SURVIVORS.find((s) => s.id !== this._hostDef.id) || SURVIVORS[0];
     this._hostName = state.host?.name || 'Host';
 
     const hx = state.host?.x ?? this.world.start.x;
     const hz = state.host?.z ?? this.world.start.z;
-    const gx = state.guest?.x ?? this.world.start.x + 1.4;
-    const gz = state.guest?.z ?? this.world.start.z;
+    const gx = this._me?.x ?? this.world.start.x + 1.4;
+    const gz = this._me?.z ?? this.world.start.z;
+    this._guestName = this._me?.name || this.game?.online?.you?.name || 'Guest';
     game.player = new Player(game, this._guestDef, { x: gx, z: gz });
     game.tempObjects.push(game.player.mesh);
     this.avatar = game.player;
@@ -101,7 +158,7 @@ export class CoopGuest {
     this.apply(state);
     game.audio.init?.();
     game.audio.resume?.();
-    game.ui.toast(`Co-op: you joined ${this._hostName}'s dorm as ${this._guestDef.name}. Cash, room, doors, monsters and building are shared.`, 'good');
+    game.ui.toast(`Co-op: you joined ${this._hostName}'s dorm as ${this._guestDef.name}. You have your own survivor. Cash, room, doors, monsters and building are shared.`, 'good');
   }
 
   apply(state) {
@@ -268,8 +325,10 @@ export class CoopGuest {
       if (b) { b.alive = false; b.rig.group.visible = false; }
     }
 
-    // 7. Survivors.
-    const g = state.guest || {};
+    // 7. Survivors. Each guest finds their own row by public player id.
+    const rows = this._guestRows(state);
+    const g = this._pickMe(state) || {};
+    this._me = g;
     const av = this.avatar;
     if (av) {
       av.maxHp = Number(g.maxHp) || av.maxHp || 100;
@@ -322,6 +381,43 @@ export class CoopGuest {
       alive: h.alive !== false, sleeping: Boolean(h.sleeping), hidden: Boolean(h.hidden)
     };
     if (this.hostView) this._syncHostView(0, true);
+
+    // Draw the other guests too, each with their own survivor.
+    const seenGuests = new Set();
+    for (const row of rows) {
+      if (!row || row === g || (g.id && row.id === g.id)) continue;
+      const key = row.id || `${row.name || 'guest'}:${row.survivorId || ''}`;
+      if (seenGuests.has(key)) continue;
+      seenGuests.add(key);
+      const def = SURVIVORS.find((s) => s.id === row.survivorId) || SURVIVORS[0];
+      let entry = this.otherGuestViews.get(key);
+      const x = Number(row.x) || this.world.start.x;
+      const z = Number(row.z) || this.world.start.z;
+      if (entry && entry.defId !== def.id) {
+        entry.view.mesh.removeFromParent();
+        const idx = this.game.tempObjects.indexOf(entry.view.mesh);
+        if (idx >= 0) this.game.tempObjects.splice(idx, 1);
+        entry = null;
+      }
+      if (!entry) {
+        entry = { defId: def.id, view: this._makeRemoteGuest(def, x, z), target: null };
+        this.otherGuestViews.set(key, entry);
+        this._syncRemoteGuest(entry, 0, true);
+      }
+      entry.target = {
+        x, z, facing: Number(row.facing) || 0,
+        alive: row.alive !== false, sleeping: Boolean(row.sleeping), hidden: Boolean(row.hidden)
+      };
+      entry.view.mesh.visible = entry.target.alive;
+      this._syncRemoteGuest(entry, 0, true);
+    }
+    for (const [key, entry] of [...this.otherGuestViews]) {
+      if (seenGuests.has(key)) continue;
+      entry.view.mesh.removeFromParent();
+      const idx = this.game.tempObjects.indexOf(entry.view.mesh);
+      if (idx >= 0) this.game.tempObjects.splice(idx, 1);
+      this.otherGuestViews.delete(key);
+    }
   }
 
   _syncDoorVisual(room, d) {
@@ -382,7 +478,7 @@ export class CoopGuest {
     const game = this.game;
     const p = this.avatar;
     if (!p?.alive) { game.ui.prompt(null); game.ui.setHint('You are down. You get back up in a few seconds.'); return; }
-    game.ui.setHint(`Co-op with ${this._hostName}: shared cash, room, doors and monsters. BUILD places shared structures.`);
+    game.ui.setHint(`Co-op with ${this._hostName}: shared cash, room, doors and monsters. You are ${this._guestDef?.name || 'a survivor'}. BUILD places shared structures.`);
     if (p.sleeping) { game.ui.prompt('Wake up', 'E'); return; }
     if (p.hidden) { game.ui.prompt('Come out', 'E'); return; }
     const scrap = this.world.scrap.find((s) => !s.taken && dist(s.x, s.z, p.x, p.z) < 2.1);
@@ -434,6 +530,9 @@ export class CoopGuest {
         game.online?.sendInput({ mx, mz, sprint: worldMove.sprint });
       }
     }
+
+    // Other guests' survivors.
+    for (const entry of this.otherGuestViews.values()) this._syncRemoteGuest(entry, dt);
 
     // Host survivor view.
     const hv = this.hostView;
@@ -504,12 +603,15 @@ export class CoopGuest {
     this.finished = false;
     for (const v of this.monsters) v?.view?.mesh?.removeFromParent();
     for (const b of this.bots) b?.rig?.group?.removeFromParent();
+    for (const entry of this.otherGuestViews.values()) entry.view?.mesh?.removeFromParent();
+    this.otherGuestViews.clear();
     this.monsters = [];
     this.bots = [];
     this.structs.clear();
     this.hostView = null;
     this.avatar = null;
     this.host = null;
+    this._me = null;
     this.world = null;
     this.state = null;
   }
