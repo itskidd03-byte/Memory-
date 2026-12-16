@@ -275,8 +275,9 @@ separate `hauntehall_*` tables; existing tables and functions are not touched.
 - **Real co-op rooms:** host a room (6-letter code, up to 4 players: host and
 up to 3 guests) and friends join on other devices with the code or a shared
 invite link (`?room=CODE`). When the host presses START CO-OP MATCH, each guest
-enters the host's dorm as their own survivor. All share one room, door, cash,
-scrap, electric, monsters and build slots. Guests move, attack, hide, claim
+enters the host's dorm as their own survivor. The dorm always has 4 survivors:
+AI survivors fill any empty spots when fewer than 4 people play. All share one
+room, door, cash, scrap, electric, monsters and build slots. Guests move, attack, hide, claim
 the room, repair doors and build, upgrade, repair or salvage structures with
 the shared cash. The host owns the simulation and sends a compact snapshot
 about every 0.3 s; each guest sends move input and action commands. A downed

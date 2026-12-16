@@ -297,8 +297,14 @@ export class Game {
     if (this.mode === 'solo') {
       this.player = new Player(this, this.survivorDef, this.world.start);
       this.tempObjects.push(this.player.mesh);
-      this.spawnBots(3);
-      if (this.coop) this.setupCoopPartners();
+      if (this.coop) {
+        // Co-op always has 4 survivors. AI fills every spot that no human player takes.
+        this.setupCoopPartners();
+        const humans = 1 + (this.coopPlayers?.length || 0);
+        this.spawnBots(Math.max(0, 4 - humans));
+      } else {
+        this.spawnBots(3);
+      }
     } else {
       const spawn = this.world.monsterSpawns[0] || this.world.start;
       this.monsterPlayer = new Monster(this, this.monsterDef, spawn, { playerControlled: true, night: 1 });
@@ -357,7 +363,9 @@ export class Game {
       this.coopPlayers.push(p);
     });
     const names = this.coopPlayers.map((p) => `${p.name} (${p.def.name})`).join(', ');
-    this.ui.toast(`Co-op on: ${names}. Each guest has their own survivor. You share cash, room, doors, monsters and building.`, 'good');
+    const fill = Math.max(0, 4 - 1 - this.coopPlayers.length);
+    const aiNote = fill > 0 ? ` AI fills ${fill} empty spot${fill === 1 ? '' : 's'}.` : '';
+    this.ui.toast(`Co-op on: ${names}.${aiNote} Each guest has their own survivor. You share cash, room, doors, monsters and building.`, 'good');
   }
 
   /** Route a guest event to that guest's own survivor by public id, then name. */
@@ -735,9 +743,16 @@ export class Game {
   }
 
   spawnBots(count) {
-    const count2 = Math.min(count, this.world.survivorSpawns.length);
+    // Use different survivor models for the AI so every survivor in the dorm is distinct.
+    const used = new Set([
+      this.survivorDef?.id,
+      ...(this.coopPlayers || []).map((p) => p.def?.id)
+    ].filter(Boolean));
+    const pool = SURVIVORS.filter((s) => !used.has(s.id));
+    const list = pool.length ? pool : SURVIVORS;
+    const count2 = Math.min(count, this.world.survivorSpawns.length, list.length);
     for (let i = 0; i < count2; i++) {
-      const def = SURVIVORS[(i + 2 + Math.floor(Math.random() * 3)) % SURVIVORS.length];
+      const def = list[i % list.length];
       const personality = PERSONALITY_LIST[(i + (this.mode === 'monster' ? 1 : 0)) % PERSONALITY_LIST.length];
       const base = this.world.survivorSpawns[i % this.world.survivorSpawns.length];
       const spawn = this.world.nearestOpen(base.x + (Math.random() - 0.5) * 2, base.z + (Math.random() - 0.5) * 2);
