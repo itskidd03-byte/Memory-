@@ -30,8 +30,8 @@ Open **PLAY ONLINE** in the main menu.
    fills in the room code. On a phone the host can press **SHARE INVITE** to
    open the Android share sheet; on a browser it copies the invite text.
 4. The host presses **START CO-OP MATCH**. Every guest in the lobby enters the
-   host's dorm as their own survivor. The survivor the guest has selected in
-   Profile is used; if it is locked, the first unlocked survivor is used.
+   host's dorm. Each guest gets a different unlocked survivor; the guest's
+   screen uses that same survivor.
 5. All players see the same dorm. They share **one room and door, one cash pot,
    one scrap pile count, one electric pool, the monsters and the build slots**.
 6. Guests play with the same stick, keys and buttons as the host:

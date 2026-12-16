@@ -184,18 +184,19 @@ export class Game {
   /** After boot, return to a saved guest room or open an invite link. */
   async resumeOnlineSession() {
     if (!this.online) return;
-    if (this.online.inviteCode && this.state === 'menu') {
-      this.ui.openOnline();
-      return;
-    }
     const saved = this.online._savedRoom?.();
-    if (!saved) return;
-    const res = await this.online.resumeRoom().catch(() => null);
-    if (!res?.ok || this.state !== 'menu') return;
-    if (res.status === 'lobby') {
-      this.ui.openOnline();
-      this.ui.toast(`Back in room ${res.room.code}. Waiting for the host.`, 'good');
+    if (saved) {
+      const res = await this.online.resumeRoom().catch(() => null);
+      if (this.state !== 'menu') return;
+      if (res?.ok) {
+        if (res.status === 'lobby') {
+          this.ui.openOnline();
+          this.ui.toast(`Back in room ${res.room.code}. Waiting for the host.`, 'good');
+        }
+        return;
+      }
     }
+    if (this.online.inviteCode && this.state === 'menu') this.ui.openOnline();
   }
 
   dailyInfo() {
