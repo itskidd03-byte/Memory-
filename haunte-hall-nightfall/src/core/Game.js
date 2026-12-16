@@ -24,6 +24,10 @@ import { CoopGuest } from '../net/CoopGuest.js';
 
 const MATCH_PREP = [70, 45, 45, 40, 40];
 const NIGHT_LEN = 78;
+// Max survivor roster: 9 survivors in a match (humans + AI), plus a hunter.
+const MAX_SURVIVORS = 9;
+// When a player takes the hunter in Monster Mode, 8 AI survivors fill the dorm.
+const HUNTER_MODE_AI_SURVIVORS = 8;
 const newMatchStats = () => ({ nights: 0, kills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false });
 
 export class Game {
@@ -298,12 +302,12 @@ export class Game {
       this.player = new Player(this, this.survivorDef, this.world.start);
       this.tempObjects.push(this.player.mesh);
       if (this.coop) {
-        // Co-op always has 4 survivors. AI fills every spot that no human player takes.
+        // Co-op fills to 9 survivors: with 2 real players, 7 AI survivors join.
         this.setupCoopPartners();
         const humans = 1 + (this.coopPlayers?.length || 0);
-        this.spawnBots(Math.max(0, 4 - humans));
+        this.spawnBots(Math.max(0, MAX_SURVIVORS - humans));
       } else {
-        this.spawnBots(3);
+        this.spawnBots(MAX_SURVIVORS - 1);
       }
     } else {
       const spawn = this.world.monsterSpawns[0] || this.world.start;
@@ -312,7 +316,7 @@ export class Game {
       // traps and survivor AI treat it with the same rules.
       this.monsters.push(this.monsterPlayer);
       this.tempObjects.push(this.monsterPlayer.mesh);
-      this.spawnBots(4);
+      this.spawnBots(HUNTER_MODE_AI_SURVIVORS);
     }
 
     if (this.mode === 'solo' && !this.save.data.tutorialDone) this.tutorial.start('survivor');
@@ -363,9 +367,9 @@ export class Game {
       this.coopPlayers.push(p);
     });
     const names = this.coopPlayers.map((p) => `${p.name} (${p.def.name})`).join(', ');
-    const fill = Math.max(0, 4 - 1 - this.coopPlayers.length);
-    const aiNote = fill > 0 ? ` AI fills ${fill} empty spot${fill === 1 ? '' : 's'}.` : '';
-    this.ui.toast(`Co-op on: ${names}.${aiNote} Each guest has their own survivor. You share cash, room, doors, monsters and building.`, 'good');
+    const fill = Math.max(0, MAX_SURVIVORS - 1 - this.coopPlayers.length);
+    const aiNote = fill > 0 ? ` AI fills ${fill} survivor spot${fill === 1 ? '' : 's'} for a total of ${MAX_SURVIVORS}.` : '';
+    this.ui.toast(`Co-op on: ${names}.${aiNote} A hunter comes at night. You share cash, room, doors, monsters and building.`, 'good');
   }
 
   /** Route a guest event to that guest's own survivor by public id, then name. */
@@ -750,7 +754,7 @@ export class Game {
     ].filter(Boolean));
     const pool = SURVIVORS.filter((s) => !used.has(s.id));
     const list = pool.length ? pool : SURVIVORS;
-    const count2 = Math.min(count, this.world.survivorSpawns.length, list.length);
+    const count2 = Math.min(count, list.length);
     for (let i = 0; i < count2; i++) {
       const def = list[i % list.length];
       const personality = PERSONALITY_LIST[(i + (this.mode === 'monster' ? 1 : 0)) % PERSONALITY_LIST.length];

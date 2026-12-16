@@ -31,9 +31,10 @@ Open **PLAY ONLINE** in the main menu.
    open the Android share sheet; on a browser it copies the invite text.
 4. The host presses **START CO-OP MATCH**. Every guest in the lobby enters the
    host's dorm. Each guest gets a different unlocked survivor; the guest's
-   screen uses that same survivor. The dorm always has 4 survivors, so AI
-   survivors fill every empty spot: host + 1 guest = 2 AI, host + 2 guests = 1
-   AI, host + 3 guests = no AI.
+   screen uses that same survivor. A match has up to 9 survivors, so AI
+   survivors fill every empty spot: host + 1 guest = 7 AI survivors (plus the
+   hunter), host + 2 guests = 6 AI, host + 3 guests = 5 AI. Solo = 8 AI
+   survivors. Monster Mode (player as hunter) = 8 AI survivors.
 5. All players see the same dorm. They share **one room and door, one cash pot,
    one scrap pile count, one electric pool, the monsters and the build slots**.
 6. Guests play with the same stick, keys and buttons as the host:
@@ -72,8 +73,10 @@ raw key never leaves the server.
 
 **Limits:**
 - Up to 3 guests, each with their own survivor and own local rewards.
-- With fewer than 4 human players, AI survivors fill the remaining spots so the
-  dorm always has 4 survivors. AI survivors use different survivor models.
+- AI survivors fill the roster to 9 survivors in survivor mode. With 2 real
+  players there are 7 AI survivors and the hunter. When a player chooses the
+  hunter in Monster Mode, 8 AI survivors fill the dorm. AI survivors use
+  different survivor models.
 - Combat damage, doors, cash and building are owned by the host, so there is no
   server-side cheat protection for a private room with friends.
 - A new guest cannot join after the match has started. An existing guest in that

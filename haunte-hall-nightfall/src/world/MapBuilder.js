@@ -538,13 +538,19 @@ export class World {
       { x: (this.W - 3) * TILE, z: (H - 3) * TILE }
     ].filter((p) => !this.solidAt(p.x, p.z));
 
-    // AI survivor deployment: corridor ends and cafeteria.
+    // AI survivor deployment: spaced along the main corridor and cafeteria so
+    // a full roster of 8 AI survivors does not stack on a few tiles.
     this.survivorSpawns = [
+      { x: 4 * TILE, z: (this.corridorZ + 1) * TILE },
       { x: 6 * TILE, z: (this.corridorZ + 1) * TILE },
-      { x: (utilX + 1) * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 8 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 10 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 12 * TILE, z: (this.corridorZ + 1) * TILE },
       { x: 14 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 16 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: (utilX + 1) * TILE, z: (this.corridorZ + 1) * TILE },
       { x: 8 * TILE, z: 4 * TILE }
-    ];
+    ].filter((p) => !this.solidAt(p.x, p.z));
   }
 
   _makeSlots(room) {
