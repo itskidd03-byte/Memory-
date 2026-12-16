@@ -14,7 +14,7 @@ import { Player } from '../entities/Player.js';
 import { SurvivorAI, PERSONALITY_LIST } from '../entities/SurvivorAI.js';
 import { Monster } from '../entities/Monster.js';
 import { Structure } from '../systems/Construction.js';
-import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, QUALITY, ABILITIES, ROOM_TRAITS, MUTATORS, MUTATIONS, MUTATION_CHAINS, CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DIFFICULTIES, SCENARIOS, doorUpgradeCost, doorTierName, survivorAllowedInMode, aiSurvivorTeam } from '../data/content.js';
+import { SURVIVORS, MONSTERS, MAPS, STRUCTURES, QUALITY, ABILITIES, ROOM_TRAITS, MUTATORS, MUTATIONS, MUTATION_CHAINS, CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DIFFICULTIES, SCENARIOS, doorUpgradeCost, doorTierName, survivorAllowedInMode, aiSurvivorTeam, SHAWN, TIFF, JESS } from '../data/content.js';
 import { Tutorial } from '../systems/Tutorial.js';
 import { logError, getErrors, clearErrors } from '../core/ErrorLog.js';
 import { expansionSlotPositions } from '../core/RoomLayout.js';
@@ -1114,7 +1114,7 @@ export class Game {
           return;
         }
         p.startSleep();
-        this.ui.toast(`Sleeping. Cash: +${bed.incomeAt().toFixed(1)}/s`, 'good');
+        this.ui.toast(`Sleeping. Cash: +${(bed.incomeAt() * this.resourceGainMult('cash')).toFixed(1)}/s`, 'good');
         return;
       }
       if (dist(room.door.x, room.door.z, p.x, p.z) < 2.6 && room.door.hp < room.door.maxHp) {
@@ -1149,11 +1149,33 @@ export class Game {
     this.ui.openBuild(this.playerRoom, this.pendingBuild);
   }
 
+  /** True when a human player in this match uses this survivor. */
+  hasPlayerSurvivor(id) {
+    if (this.mode !== 'solo') return false;
+    if (this.survivorDef?.id === id || this.player?.def?.id === id) return true;
+    return Boolean((this.coopPlayers || []).some((p) => p.def?.id === id));
+  }
+
+  /** Shawn doubles every resource gain. */
+  resourceGainMult(key) {
+    if (!this.hasPlayerSurvivor('shawn')) return 1;
+    return ['cash', 'scrap', 'power', 'gold', 'research'].includes(key) ? SHAWN.resourceMult : 1;
+  }
+
+  /** Tiff doubles all damage from the player's side in the shared room. */
+  playerDamageMult(room = null) {
+    if (!this.hasPlayerSurvivor('tiff')) return 1;
+    if (room && this.playerRoom && room !== this.playerRoom) return 1;
+    return TIFF.damageMult;
+  }
+
   /** Add to a shared resource and keep it between 0 and 999t. */
   addResource(key, amount) {
     if (!this.resources) return;
+    let gain = Number(amount) || 0;
+    if (gain > 0) gain *= (this.resourceGainMult?.(key) ?? 1);
     const cur = Number(this.resources[key]) || 0;
-    this.resources[key] = clamp(cur + (Number(amount) || 0), 0, CURRENCY_CAP);
+    this.resources[key] = clamp(cur + gain, 0, CURRENCY_CAP);
   }
 
   canAfford(cost) {
@@ -1479,6 +1501,10 @@ export class Game {
       room.door.diamond = true;
       room.door.visualLevel = 0;
     }
+    if (isPlayer && this.hasPlayerSurvivor('jess')) {
+      room.door.shieldMax = JESS.shieldHp;
+      room.door.shieldHp = JESS.shieldHp;
+    }
     this.world.refreshDoor(room);
     room.door.hp = room.door.maxHp;
     this.audio.play('cash');
@@ -1594,9 +1620,14 @@ export class Game {
     this.addResource('scrap', refund.scrap || 0);
     this.addResource('power', refund.power || 0);
     const parts = [];
-    if (refund.cash) parts.push(`+${refund.cash} cash`);
-    if (refund.scrap) parts.push(`+${refund.scrap} scrap`);
-    if (refund.power) parts.push(`+${refund.power} electric`);
+    const paid = {
+      cash: (refund.cash || 0) * this.resourceGainMult('cash'),
+      scrap: (refund.scrap || 0) * this.resourceGainMult('scrap'),
+      power: (refund.power || 0) * this.resourceGainMult('power')
+    };
+    if (paid.cash) parts.push(`+${paid.cash} cash`);
+    if (paid.scrap) parts.push(`+${paid.scrap} scrap`);
+    if (paid.power) parts.push(`+${paid.power} electric`);
     this.ui.toast(`Salvaged ${parts.join(', ')}.`, 'good');
     this.closeStructure();
   }
@@ -1692,7 +1723,7 @@ export class Game {
       const ang = Math.atan2(m.x - p.x, m.z - p.z);
       let diff = Math.abs(((ang - p.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (diff > 1.3) continue;
-      const dmg = 14 + (p.def.role === 'Fighter' ? 8 : 0);
+      const dmg = (14 + (p.def.role === 'Fighter' ? 8 : 0)) * (p.damageMult || 1);
       m.takeDamage(dmg, p === this.player ? 'player' : 'coop', { x: p.x, z: p.z });
       hit = true;
       this.effects.tracer(p.x, 1.2, p.z, m.x, 1.3, m.z, '#f2ede3');
@@ -2489,7 +2520,7 @@ export class Game {
     this.phaseLen = this.timer;
     this.audio.playMusic('prep', { fade: 2.4 });
     if (this.player) this.player.damageTakenThisNight = 0;
-    this.ui.toast(`Dawn. +${reward} cash. Night ${this.night} comes.`, 'good');
+    this.ui.toast(`Dawn. +${Math.round(reward * this.resourceGainMult('cash'))} cash. Night ${this.night} comes.`, 'good');
   }
 
   respawnPlayerMonster() {

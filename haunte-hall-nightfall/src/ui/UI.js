@@ -420,12 +420,19 @@ export class UI {
     const doorShown = st.mode === 'solo' && st.room;
     $('door-widget').classList.toggle('show', Boolean(doorShown));
     if (doorShown) {
-      setWidth('door', $('bar-door'), (st.door.hp / st.door.maxHp) * 100);
-      $('bar-door').style.background = st.door.broken ? '#c8382f' : '';
+      const shieldHp = Number(st.door.shieldHp) || 0;
+      const shielded = shieldHp > 0;
+      if (shielded) {
+        setWidth('door', $('bar-door'), (shieldHp / (st.door.shieldMax || 1)) * 100);
+        $('bar-door').style.background = '#6fd6e8';
+      } else {
+        setWidth('door', $('bar-door'), (st.door.hp / st.door.maxHp) * 100);
+        $('bar-door').style.background = st.door.broken ? '#c8382f' : '';
+      }
       const diamond = Boolean(st.door.diamond);
-      const label = diamond ? 'DIAMOND' : st.door.broken ? 'REBUILD' : st.door.hp < st.door.maxHp * 0.35 ? 'REPAIR' : 'DOOR';
+      const label = diamond ? 'DIAMOND' : shielded ? 'SHIELD' : st.door.broken ? 'REBUILD' : st.door.hp < st.door.maxHp * 0.35 ? 'REPAIR' : 'DOOR';
       if (L.doorLabel !== label) { $('btn-repair-door').textContent = label; L.doorLabel = label; }
-      $('btn-repair-door').disabled = diamond;
+      $('btn-repair-door').disabled = diamond || shielded;
     }
 
     // Keep the open build shop current: resources tick while it is open.
@@ -1333,7 +1340,9 @@ export class UI {
       <h4>SOUND IS DANGER</h4>
       <p>Running, building, turrets and doors make noise. A monster that hears you will walk to the exact spot it heard. It remembers where it last saw you. Monsters also learn your defenses: they prefer weak doors and weak rooms, back off from defended doors that hurt them, and smash structures after they get inside.</p>
       <h4>WAYNE</h4>
-      <p>Wayne is a level 1 survivor for Solo Survival and Endless Run only. His card shows only his curses: louder footsteps and only 1 health. He cannot join co-op or monster mode, and AI survivors never play as him.</p>`);
+      <p>Wayne is a level 1 survivor for Solo Survival and Endless Run only. His card shows only his curses: louder footsteps and only 1 health. He cannot join co-op or monster mode, and AI survivors never play as him.</p>
+      <h4>SHAWN, TIFF AND JESS</h4>
+      <p>Shawn earns 2× cash, scrap, electric, gold and research. Tiff deals 2× damage with melee attacks, turrets, missiles, the Impaler, electric traps and Impaler bleed. Jess gets a 300 health shield over her door when she claims a room. Monsters must break the shield before the door takes any damage. The shield does not come back after it breaks.</p>`);
   }
 
   openScenarios() {

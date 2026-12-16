@@ -55,6 +55,11 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   join co-op or monster mode, and AI survivors never play as him. The rest of
   his kit (2× speed, an unbreakable Diamond Door and his hidden Impaler
   structure) is not listed on his card.
+- **Shawn, Tiff and Jess (level 1):** Shawn earns 2× cash, scrap, electric, gold
+  and research. Tiff deals 2× damage with melee attacks, turrets, missiles, the
+  Impaler (hit and bleed) and electric traps. Jess gets a 300 health shield
+  over her door when she claims a room. Monsters must break the shield before
+  the door takes any damage, and the shield does not return after it breaks.
 - **Endless Run:** no final night. Survive as long as you can. Waves grow to four
   monsters, The Nightmare arrives every fifth night, and monsters gain health,
   speed and damage each night. Best run is saved and shown on the menu.
@@ -166,7 +171,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   corrupt-save recovery and a storage-full warning.
   Permanent progression unlocks variety, not raw power.
 - **Presentation:** imported GLB art with procedural fallbacks — ten distinct
-  skinned survivor figures (Grab3D, CC0) plus Wayne's low-poly hooded rig, each role with its own build, height,
+  skinned survivor figures (Grab3D, CC0) plus low-poly rigs for Wayne, Shawn, Tiff and Jess, each role with its own build, height,
   hair, clothing, scars and tattoos; articulated monsters, the skinned
   flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
   sculpt, with vertex-colour mottling), a real gothic bed, a user-supplied
@@ -387,7 +392,7 @@ are not server-validated; the host must stay in the match and guests need a
 working connection. Guest play does not add XP or leaderboard rows to the
 guest's save. Offline play is unaffected.
 - Ten survivors are skinned meshes with skeletal clips (idle, walk, run,
-  grasp); Wayne uses the low-poly character rig with a hood and gem. Most monsters are articulated figures driven by node-transform clips
+  grasp); Wayne, Shawn, Tiff and Jess use the low-poly character rig (Wayne has a hood and gem). Most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked
   clips. Survivor figures are 8k–11.5k triangles reduced from ~300k source
   meshes (Grab3D, AI-assisted), so fine facial detail is limited. The 68

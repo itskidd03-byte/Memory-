@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { buildSurvivor } from '../core/Assets.js';
 import { clamp, damp } from '../core/utils.js';
-import { WAYNE } from '../data/content.js';
+import { WAYNE, SHAWN, TIFF, JESS } from '../data/content.js';
 
 export class Player {
   constructor(game, def, spawn) {
@@ -22,6 +22,9 @@ export class Player {
     this.radius = 0.42;
     this.facing = 0;
     this._isWayne = def.id === 'wayne';
+    this.resourceMult = def.id === 'shawn' ? SHAWN.resourceMult : 1;
+    this.damageMult = def.id === 'tiff' ? TIFF.damageMult : 1;
+    this.doorShield = def.id === 'jess' ? JESS.shieldHp : 0;
     const wayneSpeed = this._isWayne ? WAYNE.speedMult : 1;
     this.moveSpeed = 3.4 * wayneSpeed;
     this.sprintSpeed = 5.6 * wayneSpeed;

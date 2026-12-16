@@ -84,6 +84,12 @@ check(empty.save === null, 'missing cloud save returns null');
 await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'mara', nights: 7, score: 7 });
 await post('run.submit', { playerKey: hostKey, name: `${tag}W`, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'wayne', nights: 6, score: 6 });
 await post('run.submit', { playerKey: hostKey, name: tag, board: 'daily', mode: 'solo', mapId: 'blackwood', survivorId: 'mara', nights: 5, score: 5 });
+const wayneSolo = await post('run.submit', { playerKey: hostKey, name: `${tag}WS`, board: 'endless', mode: 'solo', mapId: 'chapel', survivorId: 'wayne', nights: 3, score: 3 });
+check(wayneSolo.ok, 'Wayne run in solo mode is accepted');
+const shawnRun = await post('run.submit', { playerKey: hostKey, name: `${tag}S`, board: 'endless', mode: 'solo', mapId: 'blackwood', survivorId: 'shawn', nights: 4, score: 4 });
+const tiffRun = await post('run.submit', { playerKey: hostKey, name: `${tag}T`, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'tiff', nights: 4, score: 4 });
+const jessRun = await post('run.submit', { playerKey: hostKey, name: `${tag}J`, board: 'daily', mode: 'solo', mapId: 'hollowcreek', survivorId: 'jess', nights: 4, score: 4 });
+check(shawnRun.ok && tiffRun.ok && jessRun.ok, 'runs with shawn, tiff and jess are accepted');
 const board = await post('run.board', { board: 'endless', limit: 25 });
 check(board.runs.some((r) => r.name === tag && r.score === 7), 'endless leaderboard lists the run');
 check(board.runs.some((r) => r.name === `${tag}W` && r.survivorId === 'wayne' && r.score === 6), 'endless leaderboard lists the Wayne run');
@@ -99,9 +105,15 @@ check(badMap, 'run with an unknown map is rejected');
 let badSurvivor = false;
 try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'endless', mapId: 'chapel', survivorId: 'nobody', nights: 5, score: 5 }); } catch { badSurvivor = true; }
 check(badSurvivor, 'run with an unknown survivor is rejected');
+let wayneMonster = false;
+try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'endless', mode: 'monster', mapId: 'chapel', survivorId: 'wayne', nights: 5, score: 5 }); } catch { wayneMonster = true; }
+check(wayneMonster, 'Wayne run in monster mode is rejected');
+let wayneDaily = false;
+try { await post('run.submit', { playerKey: hostKey, name: tag, board: 'daily', mode: 'daily', mapId: 'blackwood', survivorId: 'wayne', nights: 5, score: 5 }); } catch { wayneDaily = true; }
+check(wayneDaily, 'Wayne run in daily mode is rejected');
 
 const usage = await post('usage', { playerKey: hostKey });
-check(usage.ok && usage.usage.runsLastHour >= 2 && usage.limits.runsPerHour === 12 && /^p[0-9a-f]{16}$/.test(usage.playerId), 'usage shows limits and recent runs');
+check(usage.ok && usage.usage.runsLastHour >= 7 && usage.limits.runsPerHour === 12 && /^p[0-9a-f]{16}$/.test(usage.playerId), 'usage shows limits and recent runs');
 
 const bad = await fetch(`${API}?action=nope`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"nope"}' });
 check(bad.status === 404, 'unknown action is rejected');

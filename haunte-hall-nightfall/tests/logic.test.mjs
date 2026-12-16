@@ -6,10 +6,11 @@ import {
   clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP
 } from '../src/core/utils.js';
 import {
-  STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, MUTATIONS, MUTATION_CHAINS, ABILITIES,
+  STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, SHAWN, TIFF, JESS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
   CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost,
   hunterScale, HUNTER_SCALE, survivorAllowedInMode, aiSurvivorTeam
 } from '../src/data/content.js';
+import { Game } from '../src/core/Game.js';
 import { Player } from '../src/entities/Player.js';
 import { Monster } from '../src/entities/Monster.js';
 import { World } from '../src/world/MapBuilder.js';
@@ -324,7 +325,7 @@ test('monster brain picks weak rooms and remembers defended ones', () => {
 test('Wayne is level 1, shows only curses, and is solo/endless only', () => {
   const wayne = SURVIVORS.find((s) => s.id === 'wayne');
   assert.ok(wayne);
-  assert.equal(SURVIVORS.length, 11);
+  assert.equal(SURVIVORS.length, 14);
   assert.equal(wayne.unlock, 1);
   assert.deepEqual(wayne.curses, ['Louder footsteps', 'Only 1 health']);
   assert.deepEqual(wayne.modes, ['solo', 'endless']);
@@ -338,7 +339,7 @@ test('Wayne is level 1, shows only curses, and is solo/endless only', () => {
   assert.equal(survivorAllowedInMode('wayne', 'monster'), false);
   assert.equal(survivorAllowedInMode('mara', 'monster'), true);
   assert.ok(!aiSurvivorTeam().some((s) => s.id === 'wayne'));
-  assert.equal(aiSurvivorTeam().length, 10);
+  assert.equal(aiSurvivorTeam().length, 13);
   // The Impaler is Wayne's secret structure and sits before Expansion Gear.
   const imp = STRUCTURES.impaler;
   assert.ok(imp);
@@ -375,6 +376,129 @@ test('Wayne has 1 health, 2x speed, loud footsteps, and healing cannot pass 1', 
   assert.equal(mara.maxHp, 100);
   assert.equal(mara.moveSpeed, 3.4);
   assert.equal(mara.noiseMod, 1);
+});
+
+test('shawn, tiff and jess join the survivor roster with their perks', () => {
+  const byId = Object.fromEntries(SURVIVORS.map((s) => [s.id, s]));
+  for (const id of ['shawn', 'tiff', 'jess']) {
+    assert.ok(byId[id], id);
+    assert.equal(byId[id].unlock, 1);
+    assert.ok(byId[id].perk && byId[id].perk.length > 0);
+    assert.equal(survivorAllowedInMode(id, 'solo'), true);
+    assert.equal(survivorAllowedInMode(id, 'endless'), true);
+    assert.ok(aiSurvivorTeam().some((s) => s.id === id));
+  }
+  assert.match(byId.shawn.perk, /2×.*cash.*scrap.*electric.*gold.*research/i);
+  assert.equal(SHAWN.resourceMult, 2);
+  assert.equal(TIFF.damageMult, 2);
+  assert.equal(JESS.shieldHp, 300);
+});
+
+test('Shawn doubles all resource gains and Tiff doubles all player damage', () => {
+  const scene = { add() {} };
+  const makeGame = () => ({
+    scene, coopGuest: false,
+    audio: { play() {} }, effects: { spawnBurst() {} },
+    ui: { flashDamage() {} }, shake() {}, onPlayerDied() {}
+  });
+  const shawnDef = SURVIVORS.find((s) => s.id === 'shawn');
+  const tiffDef = SURVIVORS.find((s) => s.id === 'tiff');
+  const jessDef = SURVIVORS.find((s) => s.id === 'jess');
+  const maraDef = SURVIVORS.find((s) => s.id === 'mara');
+  const shawnPlayer = new Player(makeGame(), shawnDef, { x: 0, z: 0 });
+  const tiffPlayer = new Player(makeGame(), tiffDef, { x: 0, z: 0 });
+  const jessPlayer = new Player(makeGame(), jessDef, { x: 0, z: 0 });
+  const maraPlayer = new Player(makeGame(), maraDef, { x: 0, z: 0 });
+  assert.equal(shawnPlayer.resourceMult, 2);
+  assert.equal(tiffPlayer.damageMult, 2);
+  assert.equal(jessPlayer.doorShield, 300);
+  assert.equal(maraPlayer.resourceMult, 1);
+  assert.equal(maraPlayer.damageMult, 1);
+  assert.equal(maraPlayer.doorShield, 0);
+
+  const mkGame = (id, mode = 'solo') => ({
+    mode, survivorDef: { id }, player: { def: { id } }, coopPlayers: [],
+    playerRoom: { id: 'shared' },
+    resources: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 },
+    hasPlayerSurvivor: Game.prototype.hasPlayerSurvivor,
+    resourceGainMult: Game.prototype.resourceGainMult,
+    playerDamageMult: Game.prototype.playerDamageMult,
+    addResource: Game.prototype.addResource
+  });
+  const sg = mkGame('shawn');
+  for (const k of ['cash', 'scrap', 'power', 'gold', 'research']) sg.addResource(k, 10);
+  assert.deepEqual(sg.resources, { cash: 20, scrap: 20, power: 20, gold: 20, research: 20 });
+  const monsterShawn = mkGame('shawn', 'monster');
+  monsterShawn.addResource('cash', 10);
+  assert.equal(monsterShawn.resources.cash, 10);
+  const plain = mkGame('mara');
+  plain.addResource('cash', 10);
+  assert.equal(plain.resources.cash, 10);
+
+  const tg = mkGame('tiff');
+  assert.equal(tg.playerDamageMult(tg.playerRoom), 2);
+  assert.equal(tg.playerDamageMult({ id: 'other' }), 1);
+  assert.equal(mkGame('tiff', 'monster').playerDamageMult(), 1);
+
+  // Tiff's melee hit is doubled; another survivor's is not.
+  const hits = [];
+  const fake = {
+    coopGuest: false, audio: { play() {} }, emitNoise() {},
+    effects: { spawnBurst() {}, tracer() {} },
+    monsters: [{ alive: true, x: 0, z: 1, takeDamage(d) { hits.push(d); } }],
+    player: tiffPlayer
+  };
+  const tiffAttack = { x: 0, z: 0, facing: 0, def: tiffPlayer.def, damageMult: tiffPlayer.damageMult };
+  Game.prototype.resolvePlayerAttack.call(fake, tiffAttack);
+  assert.equal(hits[0], 28);
+  const otherHits = [];
+  fake.monsters = [{ alive: true, x: 0, z: 1, takeDamage(d) { otherHits.push(d); } }];
+  Game.prototype.resolvePlayerAttack.call(fake, { x: 0, z: 0, facing: 0, def: maraPlayer.def, damageMult: maraPlayer.damageMult });
+  assert.equal(otherHits[0], 14);
+});
+
+test('Jess gets a door shield that must break before the door takes damage', () => {
+  const refreshed = [];
+  const world = { refreshDoor(room) { refreshed.push(room); } };
+  const game = {
+    mode: 'solo', survivorDef: { id: 'jess' }, player: null, coopPlayers: [], playerRoom: null,
+    world, tutorial: { event() {} }, audio: { play() {} }, effects: { spawnBurst() {} },
+    ui: { toast() {}, openBuild() {} },
+    hasPlayerSurvivor: Game.prototype.hasPlayerSurvivor,
+    claimRoom: Game.prototype.claimRoom
+  };
+  const room = {
+    name: 'Room 1', owner: null, center: { x: 0, z: 0 }, slots: [], structures: [],
+    door: { hp: 0, maxHp: 240, level: 1, broken: false, hits: 0 }
+  };
+  assert.equal(game.claimRoom(room, 'player', false), true);
+  assert.equal(refreshed.length, 1);
+  assert.equal(room.door.shieldHp, JESS.shieldHp);
+  assert.equal(room.door.shieldMax, JESS.shieldHp);
+  assert.equal(room.door.hp, room.door.maxHp);
+
+  // Other survivors do not get a shield.
+  game.survivorDef = { id: 'mara' };
+  const maraRoom = {
+    name: 'Room 2', owner: null, center: { x: 0, z: 0 }, slots: [], structures: [],
+    door: { hp: 0, maxHp: 240, level: 1, broken: false, hits: 0 }
+  };
+  game.claimRoom(maraRoom, 'player', false);
+  assert.equal(maraRoom.door.shieldHp, undefined);
+
+  const emptyWorld = {};
+  const d = room.door;
+  assert.equal(World.prototype.attackDoor.call(emptyWorld, room, 100), false);
+  assert.equal(d.hp, 240);
+  assert.equal(d.shieldHp, 200);
+  assert.equal(d.broken, false);
+  assert.equal(World.prototype.attackDoor.call(emptyWorld, room, 250), false);
+  assert.equal(d.hp, 240);
+  assert.equal(d.shieldHp, 0);
+  assert.equal(d.broken, false);
+  assert.equal(World.prototype.attackDoor.call(emptyWorld, room, 50), false);
+  assert.equal(d.hp, 190);
+  assert.equal(d.shieldHp, 0);
 });
 
 test('Diamond Door ignores all damage and the Impaler pins and bleeds a monster', () => {

@@ -726,9 +726,19 @@ export class World {
       lamp.position.set(0, 2.68, 0.26);
       g.add(lamp);
 
+      // Jess's door shield: a cyan barrier in front of the leaf.
+      const shield = new THREE.Mesh(
+        BOX(1.95, 2.3, 0.06),
+        new THREE.MeshBasicMaterial({ color: '#6fd6e8', transparent: true, opacity: 0.3, depthWrite: false })
+      );
+      shield.position.set(0, 1.15, 0.22);
+      shield.visible = false;
+      g.add(shield);
+
       room.door.group = g;
       room.door.leaf = leaf;
       room.door.lamp = lamp;
+      room.door.shieldMesh = shield;
       room.door.frameParts = [post1, post2, lintel, bracket];
       this.group.add(g);
       this.doors.push(room.door);
@@ -1108,6 +1118,15 @@ export class World {
       room.door.hp = Math.min(max, Math.max(1, max * ratio));
     }
     this._doorVisual(room);
+    this._doorShieldVisual(room);
+  }
+
+  _doorShieldVisual(room) {
+    const d = room.door;
+    if (!d.shieldMesh) return;
+    const hp = Number(d.shieldHp) || 0;
+    d.shieldMesh.visible = hp > 0;
+    if (hp > 0) d.shieldMesh.material.opacity = 0.12 + 0.22 * Math.min(1, hp / (d.shieldMax || 1));
   }
 
   _doorVisual(room) {
@@ -1147,6 +1166,12 @@ export class World {
   attackDoor(room, amount) {
     const d = room.door;
     if (d.broken || d.diamond) return false;
+    if (d.shieldHp > 0) {
+      d.shieldHp = Math.max(0, d.shieldHp - amount);
+      d.hits++;
+      this._doorShieldVisual?.(room);
+      return false;
+    }
     d.hp -= amount;
     d.hits++;
     if (d.hp <= 0) {

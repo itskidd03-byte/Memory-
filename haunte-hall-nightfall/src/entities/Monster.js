@@ -860,9 +860,10 @@ export class Monster {
       e.attempts = (e.attempts || 0) + 1;
     }
     const dmg = this.def.stats.doorDamage * (this.doorScale || 1) * (this.damageMult || 1) * (this.chargeT > 0 ? 1.8 : 1) * (this.isClone ? 0.5 : 1);
+    const shielded = room.door.shieldHp > 0;
     const broke = this.game.world.attackDoor(room, dmg);
     this.game.audio.play('doorHit', { volume: 1 });
-    this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, '#8a6a42', 9, 2);
+    this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, shielded ? '#6fd6e8' : '#8a6a42', 9, 2);
     this.game.emitNoise(room.door.x, room.door.z, 24, 'door');
     this.game.shake(0.16);
     if (broke) {
@@ -936,8 +937,9 @@ export class Monster {
     this.game.audio.play('roar', { volume: 0.35 });
     const room = this.game.world.doorRoomNear(this.x, this.z, 3.2);
     if (room && !room.door.broken) {
+      const shielded = room.door.shieldHp > 0;
       const broke = this.game.world.attackDoor(room, doorDmg);
-      this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, '#8a6a42', 10, 2.4);
+      this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, shielded ? '#6fd6e8' : '#8a6a42', 10, 2.4);
       this.game.audio.play('doorHit');
       this.game.shake(0.22);
       this.game.emitNoise(this.x, this.z, 24, 'door');

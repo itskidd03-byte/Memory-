@@ -171,7 +171,7 @@ export class Structure {
           const cost = def.powerPerShot;
           if (this.game.usePower(cost)) {
             this.cooldown = 1 / this.turretFireRateAt(lvl);
-            const dmg = this.turretDamageAt(lvl);
+            const dmg = this.turretDamageAt(lvl) * (this.game.playerDamageMult?.(this.room) ?? 1);
             const mx = this.slot.x + Math.sin(this.angle) * 0.7;
             const mz = this.slot.z + Math.cos(this.angle) * 0.7;
             this.game.effects.tracer(mx, 1.35, mz, target.x, target.hitY ?? 1.2, target.z, '#ffd27a');
@@ -198,7 +198,7 @@ export class Structure {
         }
         if (target && this.cooldown <= 0 && this.game.usePower(def.powerPerShot)) {
           this.cooldown = 1 / this.turretFireRateAt(lvl);
-          const dmg = this.turretDamageAt(lvl);
+          const dmg = this.turretDamageAt(lvl) * (this.game.playerDamageMult?.(this.room) ?? 1);
           const splash = this.splashAt(lvl);
           const mx = this.slot.x + Math.sin(this.angle) * 0.8;
           const mz = this.slot.z + Math.cos(this.angle) * 0.8;
@@ -234,13 +234,14 @@ export class Structure {
         }
         if (target && this.cooldown <= 0 && this.game.usePower(def.powerPerShot)) {
           this.cooldown = 1 / this.turretFireRateAt(lvl);
-          const dmg = this.turretDamageAt(lvl);
+          const dmgMult = this.game.playerDamageMult?.(this.room) ?? 1;
+          const dmg = this.turretDamageAt(lvl) * dmgMult;
           const mx = this.slot.x + Math.sin(this.angle) * 0.7;
           const mz = this.slot.z + Math.cos(this.angle) * 0.7;
           this.game.effects.tracer(mx, 1.35, mz, target.x, target.hitY ?? 1.2, target.z, '#9fe8ff');
           this.game.effects.spawnBurst(mx, 1.35, mz, '#c8f7ff', 6, 1.6);
           this.game.audio.play('impale', { volume: 0.85 });
-          const wasPinned = target.impale?.(this.bleedAt(lvl), this);
+          const wasPinned = target.impale?.(this.bleedAt(lvl) * dmgMult, this);
           if (wasPinned) this.game.ui.toast(`Impaler pinned ${target.name}. It bleeds out.`, 'good');
           target.takeDamage(dmg, 'impaler', { x: this.slot.x, z: this.slot.z });
           this.game.audio.play('turret', { volume: 0.5 });
@@ -254,8 +255,9 @@ export class Structure {
           const hit = this.game.monsters.filter((m) => m.alive && m.distTo(this.slot.x, this.slot.z) < def.range + lvl * 0.12);
           if (hit.length && this.game.usePower(def.powerPerTrigger)) {
             this.cooldown = def.interval;
+            const trapMult = this.game.playerDamageMult?.(this.room) ?? 1;
             for (const m of hit) {
-              m.takeDamage(def.damage + (lvl - 1) * 6, 'trap');
+              m.takeDamage((def.damage + (lvl - 1) * 6) * trapMult, 'trap');
               m.applySlow(0.35, 0.7);
               this.game.effects.spawnBurst(m.x, 0.9, m.z, '#9fe8ff', 10, 2.2);
             }

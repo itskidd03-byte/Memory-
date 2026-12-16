@@ -23,7 +23,8 @@ const STATUSES = new Set(['lobby', 'playing', 'ended']);
 const EVENT_KINDS = new Set(['ping', 'msg', 'ready', 'input', 'cmd']);
 const MAP_IDS = new Set(['blackwood', 'hollowcreek', 'ashwood', 'chapel']);
 const MODES = new Set(['solo', 'endless', 'monster', 'daily']);
-const SURVIVOR_IDS = new Set(['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'bram', 'nia', 'kestrel', 'wayne']);
+const WAYNE_MODES = new Set(['solo', 'endless']);
+const SURVIVOR_IDS = new Set(['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'bram', 'nia', 'kestrel', 'wayne', 'shawn', 'tiff', 'jess']);
 const MONSTER_IDS = new Set(['stalker', 'brute', 'phantom', 'screamer', 'butcher', 'nightmare', 'warden']);
 const STATE_MAX = 16000;
 const REQUEST_MAX = 220000;
@@ -414,6 +415,7 @@ async function handle(action: string, body: any): Promise<Response> {
     if (!MODES.has(mode)) return json({ error: 'Bad game mode.' }, 400);
     if (!MAP_IDS.has(mapId)) return json({ error: 'Bad map.' }, 400);
     if (survivorId && !SURVIVOR_IDS.has(survivorId)) return json({ error: 'Bad survivor.' }, 400);
+    if (survivorId === 'wayne' && !WAYNE_MODES.has(mode)) return json({ error: 'Wayne only plays solo or endless.' }, 400);
     if (monsterId && !MONSTER_IDS.has(monsterId)) return json({ error: 'Bad monster.' }, 400);
     const meta = body.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? body.meta : {};
     if (JSON.stringify(meta).length > 1500) return json({ error: 'Run data is too large.' }, 413);

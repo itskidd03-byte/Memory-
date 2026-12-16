@@ -123,7 +123,7 @@ from several hosts. Requests larger than 220 KB are rejected.
 | `room.leave` | `playerKey, code` | Host leave deletes the room; guest leave removes their player and input rows |
 | `save.put` | `playerKey, profile` | Profile max 200 KB; max 30 uploads per player per hour |
 | `save.get` | `playerKey` | Returns `save` or `null` |
-| `run.submit` | `playerKey, name, board, nights, score, ...` | `board`: `endless` or `daily`; `nights` 1–999, `score` must equal `nights`; map, mode, survivor (11 ids, including `wayne`) and monster must be known; max 12 runs per hour and 40 per day |
+| `run.submit` | `playerKey, name, board, nights, score, ...` | `board`: `endless` or `daily`; `nights` 1–999, `score` must equal `nights`; map, mode, survivor (14 ids, including `wayne`, `shawn`, `tiff` and `jess`) and monster must be known; `wayne` runs must use mode `solo` or `endless`; max 12 runs per hour and 40 per day |
 | `run.board` | `board, limit` | Top runs (limit 1–25) |
 
 Expired rooms (6 hours after the last host update) are removed together with
@@ -152,8 +152,8 @@ npm test                       # unit tests incl. tests/online.test.mjs
 node scripts/online-smoke.mjs  # live API test: rooms, guests, input/cmd, save, boards, usage
 ```
 
-The smoke test creates and deletes its own room. It leaves one save row and two
-board rows, so delete those test rows afterwards if you want empty tables.
+The smoke test creates and deletes its own room. It leaves one save row and
+seven board rows, so delete those test rows afterwards if you want empty tables.
 
 ## Re-deploy the function
 

@@ -15,11 +15,20 @@ export const SURVIVORS = [
   { id: 'bram', name: 'Bram Coyle', role: 'Leader', desc: 'Keeps the group together. Survivors near him work faster.', skin: '#a97652', hair: '#3a2a20', shirt: '#5a4232', pants: '#30323a', accent: '#e8cf8d', unlock: 5, perk: 'Nearby survivors build faster' },
   { id: 'nia', name: 'Nia Sol', role: 'Runner', desc: 'Fast, light, and always first to the scrap pile.', skin: '#7d5238', hair: '#221a16', shirt: '#6b4455', pants: '#33303c', accent: '#e88fa8', unlock: 6, perk: '+15% sprint speed' },
   { id: 'kestrel', name: 'Kestrel Vane', role: 'Researcher', desc: 'Collects the dorm\'s old records. Every night teaches her something.', skin: '#cfa07f', hair: '#5b4a3a', shirt: '#46485c', pants: '#2c2b33', accent: '#b8a0ff', unlock: 8, perk: 'Research +25%' },
-  { id: 'wayne', name: 'Wayne', role: 'Cursed', desc: 'Every step Wayne takes rings through the hall. One hit is all it takes.', skin: '#d8c4b0', hair: '#2a2420', shirt: '#2f3542', pants: '#1f222b', accent: '#8fe8ff', unlock: 1, perk: 'Louder footsteps · Only 1 health', curses: ['Louder footsteps', 'Only 1 health'], modes: ['solo', 'endless'] }
+  { id: 'wayne', name: 'Wayne', role: 'Cursed', desc: 'Every step Wayne takes rings through the hall. One hit is all it takes.', skin: '#d8c4b0', hair: '#2a2420', shirt: '#2f3542', pants: '#1f222b', accent: '#8fe8ff', unlock: 1, perk: 'Louder footsteps · Only 1 health', curses: ['Louder footsteps', 'Only 1 health'], modes: ['solo', 'endless'] },
+  { id: 'shawn', name: 'Shawn', role: 'Broker', desc: 'Turns every find into a better deal. Nothing in the dorm goes to waste.', skin: '#b98763', hair: '#2e2119', shirt: '#3b4a5c', pants: '#242a33', accent: '#f0c96a', unlock: 1, perk: '2× cash, scrap, electric, gold and research' },
+  { id: 'tiff', name: 'Tiff', role: 'Bruiser', desc: 'Fights twice as hard as anyone else in the dorm.', skin: '#d7a98a', hair: '#5a2e2a', shirt: '#5a2f38', pants: '#26242b', accent: '#ff7a5c', unlock: 1, perk: '2× all damage' },
+  { id: 'jess', name: 'Jess', role: 'Guardian', desc: 'Raises a shield over her door. Monsters must break it before the door takes damage.', skin: '#c28f6d', hair: '#1f1a18', shirt: '#324b45', pants: '#26302e', accent: '#6fd6e8', unlock: 1, perk: 'Door shield: 300 health before the door' }
 ];
 
 /** Wayne's hidden stats. His card shows only his curses, never these bonuses. */
 export const WAYNE = { hp: 1, speedMult: 2, noiseMult: 2 };
+/** Shawn doubles every resource gain. */
+export const SHAWN = { resourceMult: 2 };
+/** Tiff doubles all damage from the player side. */
+export const TIFF = { damageMult: 2 };
+/** Jess starts with a shield over her door that absorbs damage first. */
+export const JESS = { shieldHp: 300 };
 
 /** Can this survivor be picked as the player in this mode? Wayne is solo/endless only. */
 export function survivorAllowedInMode(id, mode = 'solo', opts = {}) {
