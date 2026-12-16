@@ -2043,11 +2043,12 @@ export class Game {
     if (struct.kind === 'expand') this.expandRoom(struct.room);
   }
 
-  /** Expansion Gear: 5× build spots in the same room shell (10 columns × rows). */
+  /** Expansion Gear: open the room's outer bay (twice the floor) and add 2× clean build spots. */
   expandRoom(room, silent = false) {
     if (!room || room.expanded) return 0;
     const base = room.slots.length;
-    const slots = expansionSlotPositions(room, base).map((p) => ({ x: p.x, z: p.z, structure: null, extra: true }));
+    if (!this.world?.expandRoomGeometry(room)) return 0;
+    const slots = expansionSlotPositions(room).map((p) => ({ x: p.x, z: p.z, structure: null, extra: true }));
     // Re-bind built structures to the closest new slot; they stay in the room.
     for (const s of room.structures) {
       if (!s.slot || s.dead) { if (s.slot && s.slot.structure === s) s.slot.structure = null; continue; }
@@ -2067,13 +2068,27 @@ export class Game {
     room.slots = slots;
     room.baseSpots = base;
     room.expanded = true;
+    // The minimap grid and room outline changed; rebuild its cached base.
+    this.ui.initMinimap?.(this.world);
     if (!silent) {
       this.effects.spawnBurst(room.center.x, 1.2, room.center.z, '#8fd6ff', 26, 4);
       this.audio.play('build');
-      this.ui.toast(`Room expanded: ${slots.length} build spots (was ${base}).`, 'good');
+      this.ui.toast(`Room expanded: twice the floor and ${slots.length} build spots (was ${base}).`, 'good');
       if (this.pendingBuild) this.showBuildMarkers();
     }
     return slots.length - base;
+  }
+
+  /** Sum of built structure levels in the player room; grows the hunter, capped. */
+  hunterPower() {
+    const room = this.playerRoom;
+    if (!room) return 0;
+    let power = 0;
+    for (const s of room.structures || []) {
+      if (s.dead || !s.built) continue;
+      power += Math.max(1, s.level || 1);
+    }
+    return Math.min(30, power);
   }
 
   /* --------------------------- night director --------------------------- */
@@ -2380,7 +2395,7 @@ export class Game {
       const def = MONSTERS.find((m) => m.id === ids[i]) || MONSTERS[0];
       const spawnBase = this.world.monsterSpawns[(i + this.night) % this.world.monsterSpawns.length] || this.world.monsterSpawns[0];
       const spawn = this.world.nearestOpen(spawnBase.x, spawnBase.z);
-      const m = new Monster(this, def, spawn, { night: this.night, hpMult, speedMult, damageMult });
+      const m = new Monster(this, def, spawn, { night: this.night, hpMult, speedMult, damageMult, power: this.hunterPower() });
       this.monsters.push(m);
       this.tempObjects.push(m.mesh);
       this.effects.spawnBurst(spawn.x, 1, spawn.z, def.colors.glow, 16, 3);

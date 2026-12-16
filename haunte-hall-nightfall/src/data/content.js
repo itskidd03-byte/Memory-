@@ -177,7 +177,7 @@ export const STRUCTURES = {
   },
   expand: {
     id: 'expand', name: 'Expansion Gear', icon: '⤢', kind: 'utility', slots: 1,
-    desc: 'Makes your room 5× bigger: 5× build spots (12 → 60). One per room. Lasts for the match.',
+    desc: 'Doubles your room size and build spots (12 → 24). One per room. Lasts for the match.',
     cost: { cash: 10000 }, buildTime: 4.0, hp: 100
   }
 };
@@ -283,6 +283,32 @@ export const MUTATORS = [
   { id: 'rush', name: 'Blood Rush', desc: 'Monsters move 25% faster. One extra monster.' },
   { id: 'horde', name: 'Horde', desc: 'Two extra monsters, but they have 25% less health.' }
 ];
+
+/** Hunter scaling: each night makes AI hunters tougher, and your built
+ *  upgrades add a small, capped boost. Caps keep every hunter beatable. */
+export const HUNTER_SCALE = {
+  hpNight: 0.18, hpLateNight: 0.06, hpPower: 0.013, hpMax: 5.0,
+  speedNight: 0.045, speedMaxNight: 12, speedPower: 0.004, speedMax: 1.45,
+  damageNight: 0.08, damageLateNight: 0.03, damagePower: 0.012, damageMax: 2.0,
+  doorNight: 0.05, doorLateNight: 0.02, doorPower: 0.012, doorMax: 2.5,
+  powerCap: 30
+};
+
+/** Multipliers for an AI hunter at a night with a given player build power.
+ *  power is the sum of levels of built structures in the player's room. */
+export function hunterScale(night = 1, power = 0) {
+  const S = HUNTER_SCALE;
+  const n = Math.max(0, (Number(night) || 1) - 1);
+  const p = Math.max(0, Math.min(S.powerCap, Number(power) || 0));
+  const late = Math.max(0, n - 15);
+  const cap = (v, max) => Math.min(max, Math.max(1, v));
+  return {
+    hp: cap((1 + S.hpNight * Math.min(n, 20) + S.hpLateNight * Math.max(0, n - 20)) * (1 + S.hpPower * p), S.hpMax),
+    speed: cap((1 + S.speedNight * Math.min(n, S.speedMaxNight)) * (1 + S.speedPower * p), S.speedMax),
+    damage: cap((1 + S.damageNight * Math.min(n, 15) + S.damageLateNight * late) * (1 + S.damagePower * p), S.damageMax),
+    doorDamage: cap((1 + S.doorNight * Math.min(n, 15) + S.doorLateNight * late) * (1 + S.doorPower * p), S.doorMax)
+  };
+}
 
 /** Difficulty choices for survivor matches. */
 export const DIFFICULTIES = {

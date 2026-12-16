@@ -6,10 +6,11 @@ import {
 } from '../src/core/utils.js';
 import {
   STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
-  CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost
+  CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost,
+  hunterScale, HUNTER_SCALE
 } from '../src/data/content.js';
 import { scoreRoom, pickAssaultRoom, liveDefense } from '../src/core/MonsterBrain.js';
-import { expansionSlotPositions } from '../src/core/RoomLayout.js';
+import { expansionSlotPositions, slotGridPositions } from '../src/core/RoomLayout.js';
 
 test('clamp and lerp stay in range', () => {
   assert.equal(clamp(5, 0, 3), 3);
@@ -176,25 +177,66 @@ test('generator output and ore costs scale together', () => {
   }
 });
 
-test('expansion gear costs 10k cash and makes 5x build spots', () => {
+test('expansion gear costs 10k cash, doubles the room and makes 2x build spots', () => {
   const ex = STRUCTURES.expand;
   assert.ok(ex);
   assert.deepEqual(ex.cost, { cash: 10000 });
   assert.equal(ex.upgrade, undefined);
   assert.equal(BUILD_ORDER[BUILD_ORDER.length - 1], 'expand');
-  const room = { minX: 0, maxX: 10, minZ: 0, maxZ: 8, center: { x: 5, z: 4 }, door: { x: 5, z: 0 }, slots: new Array(12).fill(0) };
-  const spots = expansionSlotPositions(room, 12);
-  assert.equal(spots.length, 60);
-  for (const p of spots) {
-    assert.ok(p.x > room.minX && p.x < room.maxX && p.z > room.minZ && p.z < room.maxZ);
+  // Every room size ends with exactly 2x spots, split cleanly over both halves.
+  const sizes = [[5, 2], [4, 3], [6, 2], [7, 2], [5, 3], [4, 4]];
+  for (const [cols, rows] of sizes) {
+    const base = cols * rows;
+    const original = { minX: 0, maxX: 10, minZ: 20, maxZ: 30, cols, rows, door: { side: 'north', x: 4, z: 19 } };
+    const before = slotGridPositions(original);
+    assert.equal(before.length, base);
+    // Bottom rooms grow south (maxZ doubles), top rooms grow north (minZ halves).
+    const grown = { ...original, minZ: 10, maxZ: 30, door: { side: 'north', x: 4, z: 9 } };
+    const spots = expansionSlotPositions(grown);
+    assert.equal(spots.length, base * 2);
+    for (const p of spots) {
+      assert.ok(p.x > grown.minX && p.x < grown.maxX && p.z > grown.minZ && p.z < grown.maxZ);
+    }
+    // Original half keeps exactly the old clean positions.
+    for (const p of before) {
+      assert.ok(spots.some((s) => Math.abs(s.x - p.x) < 1e-9 && Math.abs(s.z - p.z) < 1e-9));
+    }
+    const inOldHalf = spots.filter((p) => p.z >= original.minZ && p.z <= original.maxZ);
+    const inNewHalf = spots.filter((p) => p.z < original.minZ);
+    assert.equal(inOldHalf.length, base);
+    assert.equal(inNewHalf.length, base);
+    // Top rooms mirror the same rule and keep the door half first.
+    const topBefore = { ...original, door: { side: 'south', x: 4, z: 31 } };
+    const topGrown = { ...topBefore, minZ: 10, maxZ: 30 };
+    const topSpots = expansionSlotPositions(topGrown);
+    assert.equal(topSpots.length, base * 2);
+    for (const p of slotGridPositions(topBefore)) {
+      assert.ok(topSpots.some((s) => Math.abs(s.x - p.x) < 1e-9 && Math.abs(s.z - p.z) < 1e-9));
+    }
   }
-  // Doorway approach stays clear.
-  assert.equal(spots.some((p) => Math.abs(p.x - 5) < 1.25 && p.z < 1.6), false);
-  // Every room size ends with exactly 5x spots.
-  for (const base of [10, 12, 14, 15, 16]) {
-    const r = { minX: 0, maxX: 10, minZ: 0, maxZ: 8, door: { x: 5, z: 0 }, slots: new Array(base).fill(0) };
-    assert.equal(expansionSlotPositions(r, base).length, base * 5);
-  }
+});
+
+test('hunter scales with night and player upgrades, with beatable caps', () => {
+  assert.deepEqual(hunterScale(1, 0), { hp: 1, speed: 1, damage: 1, doorDamage: 1 });
+  const early = hunterScale(2, 0);
+  const mid = hunterScale(6, 20);
+  const late = hunterScale(20, 30);
+  assert.ok(mid.hp > early.hp && mid.damage > early.damage && mid.speed > early.speed && mid.doorDamage > early.doorDamage);
+  assert.ok(late.hp > mid.hp && late.damage >= mid.damage);
+  // Player upgrades add a real boost at the same night.
+  const bare = hunterScale(4, 0);
+  const built = hunterScale(4, 20);
+  for (const k of ['hp', 'speed', 'damage', 'doorDamage']) assert.ok(built[k] > bare[k], k);
+  // Caps hold even on extreme Endless nights and fully built rooms.
+  const maxed = hunterScale(999, 999);
+  assert.equal(maxed.hp, HUNTER_SCALE.hpMax);
+  assert.equal(maxed.speed, HUNTER_SCALE.speedMax);
+  assert.equal(maxed.damage, HUNTER_SCALE.damageMax);
+  assert.equal(maxed.doorDamage, HUNTER_SCALE.doorMax);
+  assert.ok(maxed.hp <= 5 && maxed.speed <= 1.45 && maxed.damage <= 2 && maxed.doorDamage <= 2.5);
+  // Scaling never drops below base values, even with bad input.
+  const low = hunterScale(0, -50);
+  for (const k of ['hp', 'speed', 'damage', 'doorDamage']) assert.equal(low[k], 1, k);
 });
 
 test('mutation chains unlock tier 2 after tier 1', () => {

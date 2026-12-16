@@ -9,7 +9,7 @@ has been done yet.
 The web build is live at https://itskidd03-byte.github.io/Memory-/ and the
 privacy policy is public at
 https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.3.3**.
+`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.3.4**.
 
 ## 1. What is already set up
 
@@ -88,16 +88,16 @@ Edit `android/app/build.gradle`:
 ```gradle
 defaultConfig {
     applicationId "com.hauntehall.nightfall"
-    versionCode 16
-    versionName "1.3.3"
+    versionCode 17
+    versionName "1.3.4"
     minSdkVersion 26
     targetSdkVersion 37
 }
 ```
 
 Increase `versionCode` by 1 for every upload. Never reuse a code. `versionName`
-is the public version string. The workspace is already at `versionCode 16` and
-`versionName "1.3.3"`, which matches `package.json`.
+is the public version string. The workspace is already at `versionCode 17` and
+`versionName "1.3.4"`, which matches `package.json`.
 
 ## 5. Create a signing keystore (once)
 
@@ -224,7 +224,7 @@ keystore for every future update; losing it blocks updates.
       touch size, audio start after the first tap, pause/resume, the Android
       back button, saves after closing the app, and audio after a phone call
       or app switch.
-- [ ] Check the version in the AAB: `versionCode 16`, `versionName 1.3.3`.
+- [ ] Check the version in the AAB: `versionCode 17`, `versionName 1.3.4`.
 
 ## 8. Listing text
 
@@ -246,7 +246,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Claim a room and make it yours.
 > - Build 17 structures, including gun turrets, a missile battery, traps,
 >   stations, four cash ores that cost electric and Expansion Gear (10000 cash,
->   5× bigger room with 5× build spots).
+>   twice as deep room with 2× build spots).
 > - Pause the game and rearrange your built structures to other free slots.
 > - Monsters learn your defenses: they pick weak doors, back off from defended
 >   doors that hurt them, and smash structures inside a room they break into.
@@ -300,9 +300,9 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   airplane mode, showed the menu and no crash appeared in logcat
   (`shots/emu130-online-boot.png`, `shots/emu130-offline-boot.png`). Earlier
   1.2.0 emulator checks opened the survivor select screen by touch and hosted
-  an online room. The 1.3.3 build is
-  `builds/android/HaunteHall-1.3.3-release.aab` and
-  `builds/android/HaunteHall-1.3.3-release.apk` (signed with the same key and
+  an online room. The 1.3.4 build is
+  `builds/android/HaunteHall-1.3.4-release.aab` and
+  `builds/android/HaunteHall-1.3.4-release.apk` (signed with the same key and
   the `INTERNET` permission). It was not installed on an emulator after the
   AI-fill change; the live web build was checked with host + guest.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
@@ -325,7 +325,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   "Memory api" project, API v3): real co-op rooms for up to 3 guests with their
   own survivors and own rewards, invite links, guest reconnect, backup-code
   cloud save restore, Endless / Daily leaderboards and API rate limits. The
-  privacy policy is updated for the online data. The signed 1.3.3 APK and AAB
+  privacy policy is updated for the online data. The signed 1.3.4 APK and AAB
   use the internet permission and still bundle every file for offline play.
 - The live web build is deployed on GitHub Pages at
   https://itskidd03-byte.github.io/Memory-/ by the `haunte-hall-pages.yml`

@@ -5,7 +5,7 @@
  * abilities are all handled here.
  */
 import { buildMonster, buildSurvivor } from '../core/Assets.js';
-import { ABILITIES, ROOM_TRAITS, SURVIVORS } from '../data/content.js';
+import { ABILITIES, ROOM_TRAITS, SURVIVORS, hunterScale } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 import { liveDefense, scoreRoom } from '../core/MonsterBrain.js';
 
@@ -39,13 +39,17 @@ export class Monster {
     this.spawn = { ...spawn };
     this.radius = def.stats.radius;
     this.facing = Math.random() * Math.PI * 2;
-    const n = this.night - 1;
-    // Endless runs go past night 20, so growth slows after that.
-    const hpScale = 1 + 0.14 * Math.min(n, 20) + 0.05 * Math.max(0, n - 20);
-    this.maxHp = Math.round(def.stats.hp * hpScale * (opts.hpMult || 1));
+    // AI hunters grow with the night and your built upgrades, up to safe caps.
+    // Player-controlled monsters keep their own base stats.
+    const hs = this.isPlayer ? { hp: 1, speed: 1, damage: 1, doorDamage: 1 }
+      : (opts.scale || hunterScale(this.night, opts.power || 0));
+    this.hunterScale = hs;
+    this.maxHp = Math.round(def.stats.hp * hs.hp * (opts.hpMult || 1));
     this.hp = this.maxHp;
-    this.speedBase = def.stats.speed * (1 + 0.03 * Math.min(n, 15)) * (opts.speedMult || 1);
+    this.speedBase = def.stats.speed * hs.speed * (opts.speedMult || 1);
     this.damageMult = opts.damageMult || 1;
+    this.damageScale = hs.damage;
+    this.doorScale = hs.doorDamage;
     this.attackCdMult = 1;
     this.feast = false;
     this.speed = 0;
@@ -177,7 +181,7 @@ export class Monster {
       const off = offsets[i % offsets.length];
       const p = game.world.moveWithCollision(this.x, this.z, off[0], off[1], this.radius, true);
       const clone = new Monster(game, this.modelDef || this.def, { x: p.x, z: p.z }, {
-        night: this.night, clone: true, owner: this, doorRoom: room || null,
+        night: this.night, clone: true, owner: this, doorRoom: room || null, scale: this.hunterScale,
         damageMult: (this.damageMult || 1) * 0.8, hpMult: 0.3, speedMult: 1.05, life: this.cloneLife || 24
       });
       clone.spawn = { ...this.spawn };
@@ -630,8 +634,7 @@ export class Monster {
       this.rig.anim = 'attack';
       if (this.attackCd > 0) return;
       this.attackCd = 1.15;
-      const n = this.night - 1;
-      const dmg = this.def.stats.doorDamage * 0.55 * (1 + 0.03 * Math.min(n, 20)) * (this.damageMult || 1);
+      const dmg = this.def.stats.doorDamage * 0.55 * (this.doorScale || 1) * (this.damageMult || 1);
       s.damage(dmg, 'monster', this);
       this.game.audio.play('doorHit', { volume: 0.8 });
       this.game.effects.spawnBurst(sx, 0.95, sz, '#c8a06a', 8, 2);
@@ -810,8 +813,7 @@ export class Monster {
       const e = this._intelFor(room);
       e.attempts = (e.attempts || 0) + 1;
     }
-    const n = this.night - 1;
-    const dmg = this.def.stats.doorDamage * (1 + 0.03 * Math.min(n, 20)) * (this.damageMult || 1) * (this.chargeT > 0 ? 1.8 : 1) * (this.isClone ? 0.5 : 1);
+    const dmg = this.def.stats.doorDamage * (this.doorScale || 1) * (this.damageMult || 1) * (this.chargeT > 0 ? 1.8 : 1) * (this.isClone ? 0.5 : 1);
     const broke = this.game.world.attackDoor(room, dmg);
     this.game.audio.play('doorHit', { volume: 1 });
     this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, '#8a6a42', 9, 2);
@@ -839,8 +841,7 @@ export class Monster {
     this.rig.anim = 'attack';
     if (this.attackCd > 0) return;
     this.attackCd = 1.05 * (this.attackCdMult || 1);
-    const n = this.night - 1;
-    const dmg = this.def.stats.damage * (1 + 0.06 * Math.min(n, 20) + 0.03 * Math.max(0, n - 20)) * (this.damageMult || 1);
+    const dmg = this.def.stats.damage * (this.damageScale || 1) * (this.damageMult || 1);
     target.takeDamage(dmg, 'monster');
     this.damageDealt += dmg;
     this.game.audio.play('hit');

@@ -1,26 +1,58 @@
 /**
- * RoomLayout.js — pure slot math for Expansion Gear (5× build spots).
- * The room walls stay the same; the floor grid becomes 10 columns × rows.
+ * RoomLayout.js — pure slot math for bedrooms and Expansion Gear.
+ * Expansion Gear doubles the room depth outward and doubles the number of
+ * build spots. The original half keeps the same clean grid; the new half
+ * mirrors it, so structures stay where they stand and new slots are roomy.
  */
-export function expansionSlotPositions(room, base = room?.slots?.length || 0) {
-  const total = base * 5;
-  if (!room || !total) return [];
-  const cols = 10;
-  const rows = Math.ceil(total / cols) + 1;
+const SLOT_X = {
+  4: [0.14, 0.38, 0.62, 0.86],
+  5: [0.11, 0.305, 0.5, 0.695, 0.89],
+  6: [0.09, 0.254, 0.418, 0.582, 0.746, 0.91],
+  7: [0.075, 0.217, 0.358, 0.5, 0.642, 0.783, 0.925]
+};
+const SLOT_Z = {
+  2: [0.3, 0.7],
+  3: [0.21, 0.5, 0.79],
+  4: [0.16, 0.387, 0.613, 0.84]
+};
+
+/** Grid for a rectangle of one room half. */
+function gridIn(x0, z0, w, d, cols, rows) {
+  const xs = SLOT_X[cols] || SLOT_X[5];
+  const zs = SLOT_Z[rows] || SLOT_Z[2];
+  const out = [];
+  for (const fz of zs) {
+    for (const fx of xs) out.push({ x: x0 + w * fx, z: z0 + d * fz });
+  }
+  return out;
+}
+
+/** Base build spots for a room, matching MapBuilder's layout. */
+export function slotGridPositions(room) {
+  if (!room) return [];
   const w = room.maxX - room.minX;
   const d = room.maxZ - room.minZ;
-  const mx = Math.min(0.85, w * 0.09);
-  const mz = Math.min(0.85, d * 0.09);
-  const door = room.door || { x: (room.minX + room.maxX) / 2, z: room.minZ };
-  const slots = [];
-  for (let j = 0; j < rows && slots.length < total; j++) {
-    for (let i = 0; i < cols && slots.length < total; i++) {
-      const x = room.minX + mx + (w - mx * 2) * ((i + 0.5) / cols);
-      const z = room.minZ + mz + (d - mz * 2) * ((j + 0.5) / rows);
-      // Keep the doorway approach clear.
-      if (Math.abs(x - door.x) < 1.25 && Math.abs(z - door.z) < 1.6) continue;
-      slots.push({ x, z });
-    }
-  }
-  return slots;
+  return gridIn(room.minX, room.minZ, w, d, room.cols || 5, room.rows || 2);
+}
+
+/**
+ * Expansion slots for an enlarged room (depth already doubled).
+ * Returns exactly 2× the base spots. The half next to the door comes first,
+ * so its spots match the original room. The outer half comes second.
+ */
+export function expansionSlotPositions(room) {
+  if (!room) return [];
+  const cols = room.cols || 5;
+  const rows = room.rows || 2;
+  const w = room.maxX - room.minX;
+  const halfD = (room.maxZ - room.minZ) / 2;
+  if (w <= 0 || halfD <= 0) return [];
+  const doorNearMax = room.door?.side === 'south'
+    || (room.door && Math.abs(room.door.z - room.maxZ) < Math.abs(room.door.z - room.minZ));
+  const halves = doorNearMax
+    ? [{ z0: room.minZ + halfD }, { z0: room.minZ }]
+    : [{ z0: room.minZ }, { z0: room.minZ + halfD }];
+  const out = [];
+  for (const h of halves) out.push(...gridIn(room.minX, h.z0, w, halfD, cols, rows));
+  return out;
 }

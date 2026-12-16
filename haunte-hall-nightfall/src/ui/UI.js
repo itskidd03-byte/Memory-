@@ -607,7 +607,7 @@ export class UI {
       return;
     }
     const traitName = room.trait && room.trait !== 'normal' ? ` · ${ROOM_TRAITS[room.trait]?.name || room.trait}` : '';
-    const expandTag = room.expanded ? ' (5× EXPANDED)' : '';
+    const expandTag = room.expanded ? ' (2× EXPANDED)' : '';
     $('build-room-name').textContent = `${room.name}${traitName} · ${room.slots.length} spots${expandTag} · Door ${doorTierName(room.door.level)} (LV ${room.door.level})`;
     this._buildRateNow = this._roomRates(room);
     const resEl = $('build-res');
@@ -628,7 +628,7 @@ export class UI {
       if ((def.cost.gold || 0) > (res.gold || 0)) miss.push(`${Math.ceil(def.cost.gold - (res.gold || 0))} more gold`);
       if ((def.cost.power || 0) > res.power) miss.push(`${Math.ceil(def.cost.power - res.power)} more electric`);
       const notes = [];
-      if (blocked) notes.push('Room is already expanded (5× spots)');
+      if (blocked) notes.push('Room is already expanded (2× spots)');
       if (def.cost.power) {
         const rate = this._buildRateNow.power;
         notes.push(rate > 0
@@ -1282,11 +1282,11 @@ export class UI {
       <h4>RESOURCES</h4>
       <p>Cash buys structures, turret upgrades and door upgrades up to level 6. Beds pay cash when you sleep. Ores pay cash every second, but they cost electric. Gold Ore also pays 1 gold/s. Generators give scrap and electric only. Each upgrade doubles both outputs. Scrap is only for repairing equipment and Repair Station upgrades. The Repair Station heals your door while monsters hit it, and it repairs damaged structures. Each upgrade heals more and repairs faster. Electric runs turrets, missile batteries and traps. Door upgrades past level 6 cost gold and electric. The Missile Battery costs more than a turret but fires rockets with splash damage. Research unlocks technologies at a research station. Gold Ore upgrades double its cash and gold output each level. Resources cap at 999t.</p>
       <h4>ROOMS</h4>
-      <p>Bedrooms come in different sizes. The smallest room has 10 build spots. The biggest room has 16 build spots. Expansion Gear costs 10000 cash and makes your room 5× bigger with 5× build spots (for example 12 becomes 60); one per room. Each door upgrade adds health; levels 1–6 cost cash, then gold and electric. Upgrades have no cap, and each level costs twice as much as the last. Turrets and missile batteries fire through walls. Each upgrade adds range as well as damage and fire rate. Tap a turret or choose one in BUILD to see its range circle. Press PAUSE, then REARRANGE ROOM, to move your built structures to other free slots while the game stays paused.</p>
+      <p>Bedrooms come in different sizes. The smallest room has 10 build spots. The biggest room has 16 build spots. Expansion Gear costs 10000 cash and makes your room physically twice as deep with 2× build spots (for example 12 becomes 24); one per room. The walls move outward, so the new slots have the same clean spacing as the old ones. Each door upgrade adds health; levels 1–6 cost cash, then gold and electric. Upgrades have no cap, and each level costs twice as much as the last. Turrets and missile batteries fire through walls. Each upgrade adds range as well as damage and fire rate. Tap a turret or choose one in BUILD to see its range circle. Press PAUSE, then REARRANGE ROOM, to move your built structures to other free slots while the game stays paused.</p>
       <h4>MONSTER MODE</h4>
       <p>You are the creature. Survivors barricade themselves in bedrooms. Break doors, smash equipment and kill survivors to earn blood. A broken door or smashed structure gives good blood; a dead survivor gives a lot more. Press EVOLVE (M) to spend blood on mutations. Chains: Thick Hide → Tank (+strength and health), Shade → Shadow (cameras and alarms cannot see you, turrets still target you), Soft Step → Mimic (DISGUISE as a survivor; ATK drops the disguise and you can only attack as a monster), Frenzy → Infiltrator (CLONES: fake clones attack a door with you), Whet → Reaver (+damage and faster attacks). Each finished chain can be upgraded again and again while you have blood. Turrets hurt you. Retreat to heal.</p>
       <h4>DIFFICULTY AND HAUNT LIST</h4>
-      <p>Choose Story, Standard or Hard on the dorm screen. The Haunt List on the main menu holds fixed challenges that change the rules. A new monster player gets a short first-hunt guide.</p>
+      <p>Choose Story, Standard or Hard on the dorm screen. The Haunt List on the main menu holds fixed challenges that change the rules. A new monster player gets a short first-hunt guide. AI hunters grow stronger each night and get a small boost from your built upgrades, but their health, speed and damage all have caps so they stay beatable.</p>
       <h4>SOUND IS DANGER</h4>
       <p>Running, building, turrets and doors make noise. A monster that hears you will walk to the exact spot it heard. It remembers where it last saw you. Monsters also learn your defenses: they prefer weak doors and weak rooms, back off from defended doors that hurt them, and smash structures after they get inside.</p>`);
   }

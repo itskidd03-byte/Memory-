@@ -398,6 +398,53 @@ function dressOutside(world) {
   return z;
 }
 
+/** Add one built room/corridor zone to the world and register its culling box. */
+function mountZone(world, zone) {
+  const built = zone.build();
+  const groups = [];
+  for (const { group, tier } of built) {
+    world.group.add(group);
+    world.dressingGroups.push(group);
+    world.dressingZones.push({
+      name: `${zone.name}:${tier}`, group, tier,
+      x: zone.box.x, z: zone.box.z, hx: zone.box.hx, hz: zone.box.hz,
+      range: tier === 'lean' ? zone.leanRange : zone.detailPad,
+    });
+    if (tier === 'detail') group.visible = false;
+    groups.push(group);
+  }
+  return built;
+}
+
+/** Rebuild one bedroom's imported dressing after its walls move outward. */
+export function redressRoom(world, room) {
+  if (!world || !room || world.disposed) return false;
+  const prefix = `room${room.index}:`;
+  const keep = [];
+  for (const d of world.dressingZones || []) {
+    if ((d.name || '').startsWith(prefix)) {
+      d.group.removeFromParent?.();
+      d.group.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); });
+    } else {
+      keep.push(d);
+    }
+  }
+  world.dressingZones = keep;
+  world.dressingGroups = (world.dressingGroups || []).filter((g) => g.parent);
+  // Interiors are still loading: buildAll will use the new room bounds.
+  if (!world.dressing) return false;
+  try {
+    const zone = dressRoom(world, room);
+    if (mountZone(world, zone).length) {
+      updateInteriorDressing(world, world.start);
+      return true;
+    }
+  } catch (err) {
+    console.warn('[dressing] could not rebuild expanded room', err?.message || err);
+  }
+  return false;
+}
+
 function buildAll(world) {
   if (world.disposed || !world.group.parent) return;
   const zones = [];
@@ -414,17 +461,9 @@ function buildAll(world) {
   }
   const stats = { rooms: 0, pieces: 0, tris: 0, calls: 0, zones: [], leanTris: 0, detailTris: 0 };
   for (const zone of zones) {
-    const built = zone.build();
+    const built = mountZone(world, zone);
     if (!built.length) continue;
     for (const { group, tier } of built) {
-      world.group.add(group);
-      world.dressingGroups.push(group);
-      world.dressingZones.push({
-        group, tier, x: zone.box.x, z: zone.box.z, hx: zone.box.hx, hz: zone.box.hz,
-        range: tier === 'lean' ? zone.leanRange : zone.detailPad,
-      });
-      // detail groups start hidden until the culling pass runs
-      if (tier === 'detail') group.visible = false;
       stats.calls += group.children.length;
       const tris = Math.round(tier === 'lean' ? zone.tris.lean : zone.tris.detail);
       if (tier === 'lean') stats.leanTris += tris; else stats.detailTris += tris;

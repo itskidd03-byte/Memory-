@@ -116,9 +116,10 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   battery, electric trap, slow trap, generator, four ore buildings, security
   camera, repair station, medical station, research station, alarm system and
   **Expansion Gear**, plus door upgrades. Expansion Gear costs 10000 cash, one
-  per room, and makes your room 5× bigger: the build spots become 5× (for
-  example 12 → 60) on a dense 10-column grid in the same room shell, keeping
-  built structures. Upgrades have no cap, with build times, health, repair
+  per room, and doubles the room: the walls move outward to make the room twice
+  as deep, and the build spots become 2× (for example 12 → 24). The old half
+  keeps its spots, so built structures stay in place, and the new half repeats
+  the same clean grid. Upgrades have no cap, with build times, health, repair
   and salvage costs, and working effects. Each upgrade level costs twice as
   much as the last. Beds add +5 cash/s per level. Turrets and missile batteries
   fire through walls (walls do not block their shots). Each upgrade adds damage,
@@ -191,7 +192,9 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
 
 1. **Preparation** — claim a bedroom, build a bed, sleep to earn, buy defenses.
 2. **Nightfall** — monsters spawn and hunt by sight and sound.
-3. **Escalation** — each night adds tougher monsters and more of them.
+3. **Escalation** — each night adds tougher monsters and more of them. AI
+   hunters also scale up with your built upgrades, up to safe caps on health,
+   speed, damage and door damage so they stay beatable.
 4. **Final night** — The Nightmare joins the assault.
 5. **Results** — XP, echoes, achievements and unlocks are saved.
 
@@ -224,8 +227,8 @@ Bed, Barricade, Gun Turret, Missile Battery, Electric Trap, Slow Trap,
 Generator, Copper Ore, Silver Ore, Gold Ore, Crystal Ore, Security Camera,
 Repair Station, Medical Station, Research Station, Alarm System, Expansion Gear.
 Rooms come in different sizes and hold 10–16 build spots (smallest 10, biggest
-16). Expansion Gear (10000 cash, one per room) makes the room 5× bigger: 5×
-build spots, so 10–16 spots become 50–80. The door has unlimited upgrade
+16). Expansion Gear (10000 cash, one per room) doubles the room depth and
+makes 2× build spots, so 10–16 spots become 20–32 with the same clean spacing. The door has unlimited upgrade
 levels from wood to automated security (then Fortified Door Mk 2, and so on).
 Each upgrade changes the door model and colour, and adds 150 health. Levels
 1–6 cost cash only; level 7 and up cost gold and electric. Upgrade costs double
@@ -252,7 +255,7 @@ src/entities/Player.js   controllable survivor
 src/entities/SurvivorAI.js independent survivor bots
 src/entities/Monster.js  AI + player-controlled monster, brain, disguise, clones
 src/core/MonsterBrain.js defense-learning room scoring for AI monsters
-src/core/RoomLayout.js   Expansion Gear slot grid math
+src/core/RoomLayout.js   bedroom and Expansion Gear slot grid math
 src/systems/Construction.js structures, upgrades, turrets, traps, stations
 src/systems/Effects.js   pooled particles and tracers
 src/systems/Audio.js     procedural Web Audio sound and score

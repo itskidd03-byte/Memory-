@@ -11,22 +11,10 @@ import { MaterialLibrary } from '../core/MaterialLibrary.js';
 import { findPath, lineOfSight, solidTile } from './Nav.js';
 import { makeRng, seedFromString, clamp, pick, damp, lerp } from '../core/utils.js';
 import { ROOM_TRAITS, ROOM_SIZES } from '../data/content.js';
-import { scheduleInteriorDressing, updateInteriorDressing } from './Dressing.js';
+import { scheduleInteriorDressing, updateInteriorDressing, redressRoom } from './Dressing.js';
+import { slotGridPositions } from '../core/RoomLayout.js';
 
 export const DOOR_BASE_HP = 240;
-
-// Slot positions as fractions of room width and depth.
-const SLOT_X = {
-  4: [0.14, 0.38, 0.62, 0.86],
-  5: [0.11, 0.305, 0.5, 0.695, 0.89],
-  6: [0.09, 0.254, 0.418, 0.582, 0.746, 0.91],
-  7: [0.075, 0.217, 0.358, 0.5, 0.642, 0.783, 0.925]
-};
-const SLOT_Z = {
-  2: [0.3, 0.7],
-  3: [0.21, 0.5, 0.79],
-  4: [0.16, 0.387, 0.613, 0.84]
-};
 
 // Every door level changes the door model and its colors. Levels past the
 // fifth cycle the five styles with a new hue and add rank studs.
@@ -373,10 +361,16 @@ export class World {
     const utilX = cursor;
     const maxTopD = Math.max(...topSizes.map((s) => s.d));
     const maxBottomD = Math.max(...bottomSizes.map((s) => s.d));
-    // Ring maps add a 3-tile back hall behind the rooms on each side, with a wall row.
-    const ringPad = ring ? 4 : 0;
-    this.corridorZ = ringPad + maxTopD + 2;
-    this.H = this.corridorZ + maxBottomD + 5 + ringPad;
+    // Every room keeps a hidden outer bay of its own depth. Expansion Gear
+    // opens that bay, doubling the room depth and the build spots.
+    // Top rooms extend north; bottom rooms extend south.
+    const northBase = ring ? 5 : 1;
+    const topWallZ = northBase + maxTopD * 2;
+    this.corridorZ = topWallZ + 1;
+    const bottomWallZ = this.corridorZ + 3;
+    const bayMaxZ = bottomWallZ + maxBottomD * 2;
+    // Ring maps add a 3-tile back hall behind the rooms on each side.
+    this.H = bayMaxZ + (ring ? 7 : 2);
     this.W = utilX + 8;
     this.utilX = utilX;
     this.grid = { w: this.W, h: this.H, solid: new Uint8Array(this.W * this.H).fill(1) };
@@ -492,6 +486,7 @@ export class World {
             name: `Room ${roomNumberBase[side] + roomIdx}`,
           index: this.rooms.length,
           size: size.id, cols: size.cols, rows: size.rows, spots: size.cols * size.rows,
+          depthTiles: size.d, geometryExpanded: false,
           x0, x1, z0, z1,
           minX: x0 * TILE, maxX: (x1 + 1) * TILE,
           minZ: z0 * TILE, maxZ: (z1 + 1) * TILE,
@@ -554,14 +549,8 @@ export class World {
   }
 
   _makeSlots(room) {
-    const w = room.maxX - room.minX;
-    const d = room.maxZ - room.minZ;
-    const xs = SLOT_X[room.cols] || SLOT_X[5];
-    const zs = SLOT_Z[room.rows] || SLOT_Z[2];
-    for (const z of zs) {
-      for (const x of xs) {
-        room.slots.push({ x: room.minX + w * x, z: room.minZ + d * z, structure: null });
-      }
+    for (const p of slotGridPositions(room)) {
+      room.slots.push({ x: p.x, z: p.z, structure: null });
     }
   }
 
@@ -596,7 +585,22 @@ export class World {
     floor.position.set(W * TILE / 2, 0, H * TILE / 2);
     this.group.add(floor);
 
-    // walls: only solid tiles that touch a walkable tile get meshes
+    this._envCfg = envCfg;
+    this._buildWallMeshes();
+  }
+
+  /** Build or rebuild wall, cap and skirting meshes from the live solid grid. */
+  _buildWallMeshes() {
+    const palette = this.def.palette;
+    const envCfg = this._envCfg || { wall: 'plaster', wallLift: 0.64 };
+    const W = this.W, H = this.H;
+    if (this._wallObjects) {
+      for (const o of this._wallObjects) {
+        this.group.remove(o);
+        o.geometry?.dispose?.();
+      }
+    }
+    // Only solid tiles that touch a walkable tile get meshes.
     const positions = [];
     for (let z = 0; z < H; z++) {
       for (let x = 0; x < W; x++) {
@@ -635,9 +639,8 @@ export class World {
     walls.instanceMatrix.needsUpdate = true;
     caps.instanceMatrix.needsUpdate = true;
     if (walls.instanceColor) walls.instanceColor.needsUpdate = true;
-    this.group.add(walls, caps);
 
-    // skirting along walls for depth
+    // Skirting along walls for depth.
     const trimGeo = new THREE.BoxGeometry(TILE, 0.22, TILE + 0.04);
     const trimMat = new THREE.MeshLambertMaterial({ color: new THREE.Color('#151514'), flatShading: true });
     const trims = new THREE.InstancedMesh(trimGeo, trimMat, positions.length);
@@ -647,8 +650,37 @@ export class World {
       trims.setMatrixAt(i, dummy.matrix);
     });
     trims.instanceMatrix.needsUpdate = true;
-    this.group.add(trims);
+    this._wallObjects = [walls, caps, trims];
+    this.group.add(walls, caps, trims);
   }
+
+  /** Open a room's reserved outer bay: double its depth and refresh walls and dressing. */
+  expandRoomGeometry(room) {
+    if (!room || room.geometryExpanded) return false;
+    const ext = room.depthTiles || (room.z1 - room.z0 + 1);
+    const topRoom = room.door.side === 'south';
+    if (topRoom) {
+      room.z0 -= ext;
+      room.minZ = room.z0 * TILE;
+    } else {
+      room.z1 += ext;
+      room.maxZ = (room.z1 + 1) * TILE;
+    }
+    room.center.z = (room.z0 + room.z1 + 1) * TILE / 2;
+    this._carve(room.x0, room.z0, room.x1, room.z1);
+    room.geometryExpanded = true;
+    this._buildWallMeshes();
+    // Move the fallback props that are used before imported dressing loads.
+    if (room.window) {
+      room.window.position.set(room.center.x, 0, topRoom ? room.minZ + 0.03 : room.maxZ - 0.03);
+      room.window.rotation.y = topRoom ? 0 : Math.PI;
+    }
+    if (room.poster) room.poster.position.z = room.center.z + (room.index % 2 === 0 ? -1.1 : 1.1);
+    if (room.blood) room.blood.position.set(room.center.x + 0.6, 0, room.center.z - 0.4);
+    redressRoom(this, room);
+    return true;
+  }
+
 
   _buildDoors() {
     const frameMat = mat('#2e2118');
