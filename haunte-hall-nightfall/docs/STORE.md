@@ -295,20 +295,22 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 
 ## 9. What remains
 
-- Emulator test: the signed release APK was installed on an Android 15 x86_64
-  emulator (Pixel 5, software graphics). It booted online and in airplane mode,
-  showed the menu and the offline line, opened the survivor select screen by
-  touch, hosted an online room, and logcat showed no crash. The 1.3.0 build is
+- Emulator test: the signed 1.3.0 release APK was installed on an Android 15
+  x86_64 emulator (Pixel 5, software graphics). It booted online and in
+  airplane mode, showed the menu and no crash appeared in logcat
+  (`shots/emu130-online-boot.png`, `shots/emu130-offline-boot.png`). Earlier
+  1.2.0 emulator checks opened the survivor select screen by touch and hosted
+  an online room. The 1.3.0 build is
   `builds/android/HaunteHall-1.3.0-release.aab` and
   `builds/android/HaunteHall-1.3.0-release.apk` (signed with the same key and
   the `INTERNET` permission).
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.
-- The gameplay clip in `store/` comes from the browser build (1920×1080
-  emulator/browser captures). Record a real-phone clip before the store upload.
-- The screenshots in `store/screenshots/` come from the browser build at
-  1920×1080. Use them as placeholders and swap in phone captures when ready.
+- No gameplay clip is recorded yet. The store assets (icon, feature graphic,
+  splash and eight 1920×1080 browser screenshots in `store/screenshots/`) are
+  ready as placeholders. Record a real-phone clip and phone captures before the
+  store upload.
 - Offline play: the browser build caches the app shell, models and all eight
   music tracks on the first visit (`dist/sw.js`); the menu line shows when it is
   ready. The Android app bundles every file and asks only for internet access,

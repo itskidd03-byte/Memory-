@@ -342,10 +342,10 @@ npm run release:aab              # release check + signed AAB
 `.github/workflows/ci.yml` runs the web checks and a debug Android build on
 every push and pull request. That workflow has not run yet: test it on GitHub.
 
-The release APK was installed on an Android 15 x86_64 emulator (Pixel 5,
-software graphics). It booted online and in airplane mode, showed the menu and
-the offline line, opened the survivor select screen by touch, hosted an online
-room, and had no crash in logcat. Real-phone checks remain.
+The 1.3.0 release APK was installed on an Android 15 x86_64 emulator (Pixel 5,
+software graphics). It booted online and in airplane mode and showed the menu
+with no crash in logcat (online co-op was also tested on an emulator with
+1.2.0). Real-phone checks remain.
 
 The release build reads its signing values from `android/keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). The properties file
