@@ -90,6 +90,10 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   turrets, traps and barricades rebuilt against you.
 - **Daily Run:** one fixed map per day for all players, with a local best and a
   copyable result. The layout seed comes from the map, so everyone sees the same dorm.
+- **Weekly Haunt:** each UTC week picks one fixed solo Haunt List challenge for
+  all players. The menu button WEEKLY HAUNT starts it. Your best nights for that
+  week show on the results screen and can be shared. It does not change Haunt
+  List unlocks.
 - **Night director and mutators:** the game reads door damage, health and surviving
   bots, then adjusts the next wave. Every fifth Endless night adds a modifier:
   blackout, thick fog, blood rush or horde.
@@ -166,14 +170,20 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   Larger buttons. Profile shows the app version, exports and imports the save
   file, and has COPY ERROR REPORT: it copies the app version, device type, game
   state and the last on-device errors to the clipboard. Nothing is sent.
+  Profile also has an optional **SEND FEEDBACK** form (bug, idea or other) and
+  Settings has **Share anonymous usage data**, which is off by default. Error
+  logs and game details go with feedback only when you press SEND FEEDBACK and
+  leave the include-details box checked.
 - **Progression:** account levels 1–100, XP, 13 achievements, survivor and
   monster unlocks, statistics, local save with validation, a backup copy,
   corrupt-save recovery and a storage-full warning.
   Permanent progression unlocks variety, not raw power.
-- **Presentation:** imported GLB art with procedural fallbacks — ten distinct
-  skinned survivor figures (Grab3D, CC0) plus low-poly rigs for Wayne, Shawn, Tiff and Jess, each role with its own build, height,
-  hair, clothing, scars and tattoos; articulated monsters, the skinned
-  flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
+- **Presentation:** imported GLB art with procedural fallbacks — all 14
+  survivors use skinned Grab3D survivor figures (CC0) with skeletal clips.
+  Shawn, Tiff, Jess and Wayne reuse the Ivo, Juno, Sable and Kestrel rigs with
+  an HSL tint and scale, and keep their low-poly rigs as fallback, until custom
+  models exist; each role still has its own colours, height, build and
+  accessories. Articulated monsters, the skinned flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
   sculpt, with vertex-colour mottling), a real gothic bed, a user-supplied
   sci-fi turret and missile battery, portable generator, real ores, library
   stations and door leaves that change at every upgrade (nine more library
@@ -277,19 +287,25 @@ src/ui/UI.js             menus, HUD, build shop, structure panel, minimap
 src/save/SaveManager.js  validated local save, XP, unlocks, achievements
 src/net/Online.js        client for the stand-alone online API
 src/net/CoopGuest.js     guest-side co-op view: renders host snapshots, sends input
+src/core/Telemetry.js    opt-in usage event queue and batch sender
 src/core/paths.js        base-path helpers for GitHub Pages and Android
 src/data/content.js      tuning data: survivors, monsters, structures, maps
 supabase/                hauntehall_* migration and hauntehall-api Edge Function
 docs/ASSETS.md           imported asset library, licences, LOD list, swap guide
 docs/ONLINE.md           online API actions, rooms, cloud save, leaderboards
+scripts/online-smoke.mjs self-cleaning live API smoke test
+scripts/deploy-api.mjs   deploy hauntehall-api and force verify_jwt false
+scripts/live-check.mjs   live API health, smoke test and live site version check
+.github/workflows/       CI, web deploy, API deploy and weekly live check
 ```
 
 ## Online (stand-alone API)
 
 `PLAY ONLINE` opens the online screen. It calls its own public API:
 `https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api`
-(Supabase Edge Function in the "Memory api" project). Data lives in five
-separate `hauntehall_*` tables; existing tables and functions are not touched.
+(Supabase Edge Function in the "Memory api" project). Data lives in eight
+separate `hauntehall_*` tables (rooms, players, events, saves, runs, run tokens,
+feedback and usage reports); existing tables and functions are not touched.
 
 - **Real co-op rooms:** host a room (6-letter code, up to 4 players: host and
 up to 3 guests) and friends join on other devices with the code or a shared
@@ -299,18 +315,33 @@ AI fills open spots: with 2 real players there are 7 AI survivors and the
 hunter. Monster Mode (player as hunter) has 8 AI survivors. All share one room,
 door, cash, scrap, electric, monsters and build slots. Guests move, attack, hide, claim
 the room, repair doors and build, upgrade, repair or salvage structures with
-the shared cash. The host owns the simulation and sends a compact snapshot
-about every 0.3 s; each guest sends move input and action commands. A downed
-guest gets back up next to the host after 4 s. Each guest earns their own XP,
-echoes, stats, achievements and Endless / Daily board rows. A guest who drops
-or switches app rejoins the same room automatically; CHEER and HELP pings are
-still there in the lobby.
+the shared cash. A friend can also drop in with the room code while a match is
+playing and arrives as their own survivor. The host owns the simulation and
+sends a compact snapshot about every 0.3 s; each guest sends move input and
+action commands. A downed guest gets back up next to the host after 4 s. Each
+guest earns their own XP, echoes, stats, achievements and Endless / Daily board
+rows from their own device. If a guest leaves the match, their survivor leaves
+the dorm. If the host leaves the lobby, the oldest guest becomes host. If the
+host leaves during a match, the match ends, so the pause screen warns the host
+first. A guest who drops or switches app rejoins the same room automatically;
+CHEER and HELP pings are still there in the lobby.
 - **Cloud save:** upload or download this profile JSON under a random backup
 code stored in the browser (max 200 KB). Show or copy the backup code, then
 **RESTORE WITH BACKUP CODE** on another device to load that save there.
 - **Leaderboards:** Endless (all-time) and Daily Run (today, UTC) top 10;
 Endless and Daily Run results post automatically when a run ends, including
-for co-op guests on their own device.
+for co-op guests on their own device. The survivor group selector defaults to
+**Standard** (the ten original survivors) so Shawn, Tiff, Jess and Wayne do not
+push them off the board; there are also filters for those four survivors and
+**All**. A one-time run token from `run.start` and a minimum time per night
+block instant fake scores. A modified client that waits can still cheat, so
+the boards are not fully cheat-proof.
+- **Feedback and usage reports:** **SEND FEEDBACK** in Profile sends a bug,
+  idea or other message with an optional display name, version, platform and
+  the error report/game details if the box is left checked. Anonymous usage
+  reports are off by default; Settings can turn them on. They send only app
+  open, run start, run end and error events with a hashed player id, never the
+  display name or raw backup key.
 
 Full API actions, tables and limits: [docs/ONLINE.md](docs/ONLINE.md).
 Health check: `curl -s "https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api?action=health"`.
@@ -329,7 +360,8 @@ texture sets) during install, then caches the 23 music tracks (about 61 MB)
 in the background. The menu shows "Saving files for offline play… N%" and then
 "Offline ready · play without internet". After that the game starts and plays
 with no network. The Android app skips the worker: all files are inside the app
-and it asks for no Android permissions, not even internet access.
+and it asks for only the INTERNET permission (used by optional online play,
+feedback and usage reports).
 
 **Capacitor wrapper (App Bundle / APK):**
 
@@ -356,12 +388,17 @@ Release helpers:
 
 ```bash
 npm run release:check            # tests, production build and dist check
-npm run version:bump -- 1.3.0    # updates package.json, package-lock, build.gradle (versionCode +1) and STORE.md
+npm run version:bump -- 1.4.0    # updates package.json, package-lock, build.gradle (versionCode +1) and STORE.md
 npm run release:aab              # release check + signed AAB
+npm run api:deploy               # deploy hauntehall-api and force verify_jwt false (needs SUPABASE_ACCESS_TOKEN)
+npm run live:check               # live API v4 health, self-cleaning smoke test and live site version
 ```
 
 `.github/workflows/ci.yml` runs the web checks and a debug Android build on
 every push and pull request. That workflow has not run yet: test it on GitHub.
+`.github/workflows/live-check.yml` runs the live check on demand and weekly;
+`.github/workflows/deploy-api.yml` deploys the API on demand when the repository
+secret `SUPABASE_ACCESS_TOKEN` is saved in GitHub.
 
 The 1.3.0 release APK was installed on an Android 15 x86_64 emulator (Pixel 5,
 software graphics). It booted online and in airplane mode and showed the menu
@@ -382,17 +419,27 @@ allows.
 
 ## Known limitations
 
-- The Android APK/AAB was tested on an Android 15 emulator only (boot online
-  and offline). No real-phone test has been done: check touch size, frame rate,
-  heat, audio start, saves after a full restart and the back button on a phone.
+- The 1.3.0 release was tested on an Android 15 emulator only (boot online
+  and offline). The 1.4.0 APK/AAB was built and signature-checked here, but it
+  has not been installed on a phone or emulator. Real-phone and Play Console
+  closed-test checks remain: touch size, frame rate, heat, audio start, saves
+  after a full restart and the back button on a phone.
+- Google Play Games sign-in and Google Play Billing are not implemented. They
+  need the owner's Play Console account, app signing and product IDs. Cloud
+  save uses the backup code instead.
 - Online co-op is host-authoritative: the guest controls a real second
-survivor in the host's dorm with shared room, door, cash, scrap, electric,
-monsters and building. Building, combat and rewards run on the host, so they
-are not server-validated; the host must stay in the match and guests need a
-working connection. Guest play does not add XP or leaderboard rows to the
-guest's save. Offline play is unaffected.
-- Ten survivors are skinned meshes with skeletal clips (idle, walk, run,
-  grasp); Wayne, Shawn, Tiff and Jess use the low-poly character rig (Wayne has a hood and gem). Most monsters are articulated figures driven by node-transform clips
+  survivor in the host's dorm with shared room, door, cash, scrap, electric,
+  monsters and building. Building, combat and shared state run on the host, so
+  they are not server-validated; the host must stay in the match and guests
+  need a working connection. A guest can drop in while a match is playing. A
+  host who leaves a lobby promotes the oldest guest; a host who leaves during a
+  match ends it. Guest XP, echoes, stats, achievements and Endless/Daily board
+  rows are worked out and saved on the guest's own device, so they are not
+  server-verified. Offline play is unaffected.
+- All 14 survivors are skinned meshes with skeletal clips (idle, walk, run,
+  grasp). Wayne, Shawn, Tiff and Jess reuse the Ivo, Juno, Sable and Kestrel
+  rigs with an HSL tint and scale, so they do not yet have unique silhouettes.
+  Most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked
   clips. Survivor figures are 8k–11.5k triangles reduced from ~300k source
   meshes (Grab3D, AI-assisted), so fine facial detail is limited. The 68

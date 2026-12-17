@@ -284,6 +284,20 @@ are painted into the colour atlas.
 | Guitarist (rigged) | `survivor_ivo.glb` | `char:ivo` | [Grab3D guitarist](https://grab3d.com/models/characters/guitarist/) | CC0 1.0 Universal, AI-assisted | 8000 | 367 KB | Wired: survivor Ivo (long dark hair, leather jacket, guitar on back, neck bars, forearm marks) |
 | Mechanic (rigged) | `survivor_theo.glb` | `char:theo` | [Grab3D mechanic](https://grab3d.com/models/characters/mechanic/) | CC0 1.0 Universal, AI-assisted | 8000 | 357 KB | Wired: survivor Theo (overalls, grey moustache, sleeve + cheek scar) |
 
+**Newer survivors (1.4.0) reuse these same CC0 rigs.** No new GLB files were
+added. Shawn, Tiff, Jess and Wayne are built from the existing core figures
+listed below with an HSL tint and body scale in `SURVIVOR_MODEL` in
+`src/core/Assets.js`. This gives them the same skeletal idle/walk/run clips as
+the original ten until custom source models exist. Their procedural low-poly
+`Character` rigs remain as the offline/missing-model fallback.
+
+| Survivor | Reuses key / file | Tint | Size (w, h, d) |
+| --- | --- | --- | --- |
+| Shawn | `char:ivo` / `survivor_ivo.glb` | warm gold (hue 0.09, sat 0.55) | 0.96, 1.0, 0.96 |
+| Tiff | `char:juno` / `survivor_juno.glb` | crimson (hue -0.02, sat 0.55) | 1.03, 1.0, 1.03 |
+| Jess | `char:sable` / `survivor_sable.glb` | cool teal (hue 0.47, sat 0.45) | 1.0, 1.0, 1.0 |
+| Wayne | `char:kestrel` / `survivor_kestrel.glb` | pale cyan-blue (hue 0.53, sat 0.42) | 0.97, 1.01, 0.97 |
+
 **Earlier 3DAssets figures (step 1, now library-only):**
 
 | Asset | File | Key | Source | Licence | Tris (LOD1) | Size | Use in game |

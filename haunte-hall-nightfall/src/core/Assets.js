@@ -1425,7 +1425,14 @@ const SURVIVOR_MODEL = {
   vera: { key: 'char:vera', size: [0.95, 1.0, 0.95] },        // flight jacket, lean 1.72 m
   bram: { key: 'char:bram', size: [1.09, 1.01, 1.09] },       // white beard, rain jacket, stocky 1.78 m
   nia: { key: 'char:nia', size: [0.94, 0.95, 0.94] },         // athlete, light 1.63 m
-  kestrel: { key: 'char:kestrel', size: [0.96, 1.01, 0.96] }  // shaved head, techwear, tall lean 1.84 m
+  kestrel: { key: 'char:kestrel', size: [0.96, 1.01, 0.96] }, // shaved head, techwear, tall lean 1.84 m
+  // Newer survivors reuse the core skinned CC0 figures with a code-side HSL
+  // tint and body size, so they keep full skeletal walk/run/idle clips until
+  // custom source models exist. The procedural Character rig stays as fallback.
+  shawn: { key: 'char:ivo', size: [0.96, 1.0, 0.96], tint: { hue: 0.09, sat: 0.55, light: 0.0 } },      // leather jacket, warm gold
+  tiff: { key: 'char:juno', size: [1.03, 1.0, 1.03], tint: { hue: -0.02, sat: 0.55, light: 0.0 } },    // fit mechanic, crimson
+  jess: { key: 'char:sable', size: [1.0, 1.0, 1.0], tint: { hue: 0.47, sat: 0.45, light: 0.02 } },     // combat medic, cool teal
+  wayne: { key: 'char:kestrel', size: [0.97, 1.01, 0.97], tint: { hue: 0.53, sat: 0.42, light: 0.03 } } // techwear, pale cyan-blue
 };
 
 const MONSTER_MODEL = {
@@ -1438,10 +1445,22 @@ const MONSTER_MODEL = {
 };
 
 function applyColorShift(root, tint) {
+  const hue = ((Number(tint?.hue) || 0) % 1 + 1) % 1;
+  const sat = Math.min(0.5, Math.abs(Number(tint?.sat) || 0) * 0.7);
+  const light = Math.max(0.6, Math.min(0.85, 0.75 + (Number(tint?.light) || 0)));
   ModelLibrary.tint(root, (m) => {
     const n = (m.name || '').toLowerCase();
     if (/lamp|warn|ember|glow|eye/.test(n)) return;
-    if (m.color) m.color.offsetHSL(tint.hue || 0, tint.sat || 0, tint.light || 0);
+    if (!m.color) return;
+    if (m.map) {
+      // Textured GLB figures have a white base colour. Multiply it with a
+      // restrained HSL tint so the shared atlas takes the survivor's hue
+      // without washing out the painted detail.
+      m.color.multiply(new THREE.Color().setHSL(hue, sat, light));
+    } else {
+      m.color.offsetHSL(tint.hue || 0, tint.sat || 0, tint.light || 0);
+    }
+    m.needsUpdate = true;
   });
 }
 

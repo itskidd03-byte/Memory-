@@ -39,5 +39,4 @@
         </provider>
     </application>
 
-    <!-- No permissions: the game runs fully offline from the bundled files. -->
 </manifest>

@@ -28,6 +28,8 @@ export class UI {
     this.minimapWorld = null;
     this.abilityEls = new Map();
     this.currentScreen = 'menu';
+    this.board = 'endless';
+    this.boardFilter = 'standard';
     this.buildEls = new Map();
     this.struct = null;
     this.toastTimers = [];
@@ -76,6 +78,10 @@ export class UI {
     $('btn-haunt')?.addEventListener('click', () => {
       this.game.audio.play('click');
       this.openScenarios();
+    });
+    $('btn-weekly')?.addEventListener('click', () => {
+      this.game.audio.play('click');
+      this.game.startWeekly?.();
     });
     // Browser install button: shown only when the browser says the app can be installed.
     $('btn-install')?.addEventListener('click', async () => {
@@ -824,6 +830,7 @@ export class UI {
     const canArrange = g.mode === 'solo' && !g.coopGuest && Boolean(g.playerRoom) && Boolean(g.player?.alive);
     $('btn-arrange')?.classList.toggle('hidden', !canArrange);
     $('pause-tip')?.classList.toggle('hidden', !(g.mode === 'solo' && g.playerRoom));
+    $('pause-host-warn')?.classList.toggle('hidden', !(g.coop && g.online?.isHost));
     $('pause').classList.toggle('hidden', !on);
     if (on) $('pause-info').textContent = g.matchInfo();
   }
@@ -963,17 +970,17 @@ export class UI {
           <div class="online-card">
             <h4>ROOM CODE</h4>
             <p class="online-code" id="online-code">${esc(room.code)}</p>
-            <p class="muted small">Share this code or invite link. A friend opens PLAY ONLINE → JOIN ROOM. Dorm: ${esc(mapName)}.</p>
+            <p class="muted small">Share this code or invite link. A friend opens PLAY ONLINE → JOIN ROOM. Friends can also join late while the match is running. Dorm: ${esc(mapName)}.</p>
             ${online.isHost ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-invite" class="primary">SHARE INVITE</button><button id="btn-coop-copy">COPY CODE</button></div><p class="muted small online-invite-link" id="online-invite-link">${esc(online.inviteLink())}</p>` : ''}
             <h4>PLAYERS (${online.players.length}/4)</h4>
             <ul class="online-list">${playersHtml}</ul>
             ${online.isHost
               ? `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-start" class="primary">${online.guestCount > 0 ? 'START CO-OP MATCH' : 'START MATCH + LIVE LINK'}</button><button id="btn-room-leave" class="danger">CLOSE ROOM</button></div>`
-              : `<p class="muted">Waiting for the host to start the match. You will enter the dorm as your own survivor. If you drop, open PLAY ONLINE again to rejoin.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
-            <p class="muted small">${online.guestCount > 0 ? `${online.guestCount} guest${online.guestCount === 1 ? '' : 's'} ready. START CO-OP MATCH puts each guest's own survivor in your dorm. AI fills open spots to 9 survivors.` : 'No guest yet. Start solo with a live link, or wait for up to 3 friends to join for real co-op. AI fills open spots to 9 survivors.'}</p>
+              : `<p class="muted">Waiting for the host to start the match. You will enter the dorm as your own survivor. If you drop, open PLAY ONLINE again to rejoin. You can also join a room that is already running as a drop-in guest.</p><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div>`}
+            <p class="muted small">${online.guestCount > 0 ? `${online.guestCount} guest${online.guestCount === 1 ? '' : 's'} ready. START CO-OP MATCH puts each guest's own survivor in your dorm. AI fills open spots to 9 survivors. Friends can still join late while the match is running.` : 'No guest yet. Start solo with a live link, or wait for up to 3 friends to join for real co-op. Friends can join late while the match is running. AI fills open spots to 9 survivors.'}</p>
             ${online.notice ? `<p class="online-note">${esc(online.notice)}</p>` : ''}
           </div>
-          ${online.isHost ? `<div class="online-card"><h4>HOW REAL CO-OP WORKS</h4><ul class="online-list"><li>You host the dorm. Up to 3 friends join, each with their own survivor.</li><li>You share one room, one door, cash, scrap and electric.</li><li>Monsters see and attack every survivor.</li><li>Any of you can claim the room, build, upgrade, repair and salvage with the shared cash.</li><li>Guests use the same stick, keys and buttons. USE collects scrap, claims rooms, repairs doors and sleeps. BUILD places structures.</li><li>A downed guest gets back up next to you after 4 s. If you fall, the match ends.</li><li>Guests earn their own XP, achievements and Endless / Daily board rows.</li><li>Guests reconnect to the same room after a short drop or app switch.</li><li>You need internet for co-op. Solo modes stay offline.</li></ul></div>` : ''}`;
+                      ${online.isHost ? `<div class="online-card"><h4>HOW REAL CO-OP WORKS</h4><ul class="online-list"><li>You host the dorm. Up to 3 friends join, each with their own survivor.</li><li>Friends can join late while the match is running as drop-in guests.</li><li>If you leave before the match starts, the next guest becomes host.</li><li>You share one room, one door, cash, scrap and electric.</li><li>Monsters see and attack every survivor.</li><li>Any of you can claim the room, build, upgrade, repair and salvage with the shared cash.</li><li>Guests use the same stick, keys and buttons. USE collects scrap, claims rooms, repairs doors and sleeps. BUILD places structures.</li><li>A downed guest gets back up next to you after 4 s. If you fall, the match ends.</li><li>Guests earn their own XP, achievements and Endless / Daily board rows.</li><li>Guests reconnect to the same room after a short drop or app switch.</li><li>You need internet for co-op. Solo modes stay offline.</li></ul></div>` : ''}`;
         $('btn-room-leave')?.addEventListener('click', async () => { await online.leaveRoom(); this.renderOnline(true); });
         $('btn-coop-invite')?.addEventListener('click', () => this.shareCoopInvite());
         $('btn-coop-copy')?.addEventListener('click', () => this.copyText(room.code, 'Room code copied.'));
@@ -1010,7 +1017,7 @@ export class UI {
       if (!online.isHost) {
         const ended = online.status === 'ended';
         const joining = !ended && room.state?.v >= 2;
-        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : joining ? `JOINING CO-OP · ${esc(room.code)}` : `WAITING FOR HOST · ${esc(room.code)}`}</h4><p class="muted small">${ended ? 'The host finished the match.' : joining ? 'Entering the host\'s dorm as your own survivor…' : `${esc(room.hostName)} is in the lobby. The match starts when the host presses START CO-OP MATCH.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended || joining ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
+        body.innerHTML = `<div class="online-card"><h4>${ended ? 'SESSION ENDED' : joining ? `JOINING CO-OP · ${esc(room.code)}` : `WAITING FOR HOST · ${esc(room.code)}`}</h4>          <p class="muted small">${ended ? 'The host finished the match.' : joining ? 'Entering the host\'s dorm as your own survivor…' : `${esc(room.hostName)} is in the lobby. The match starts when the host presses START CO-OP MATCH. You can join a running room with the code as a drop-in guest.`}</p><div id="online-live">${this._liveSummaryHtml(room)}</div>${ended || joining ? '' : `<div class="panel-actions" style="justify-content:flex-start"><button id="btn-coop-cheer" class="primary">CHEER</button><button id="btn-coop-help" class="danger">SEND HELP PING</button></div>`}<p class="online-note" id="online-msg"></p><div id="online-feed">${this._feedHtml(online)}</div><div class="panel-actions" style="justify-content:flex-start"><button id="btn-room-leave" class="ghost">LEAVE ROOM</button></div></div>`;
         $('btn-coop-cheer')?.addEventListener('click', async () => {
           try { await online.sendEvent('ping', { text: 'Cheer! You can do it!' }); } catch (err) { this._onlineMsg('online-msg', err.message); }
         });
@@ -1035,6 +1042,7 @@ export class UI {
           <label class="online-label" for="online-code-input">JOIN WITH ROOM CODE</label>
           <div class="online-join"><input id="online-code-input" class="online-input online-code-input" maxlength="6" value="${esc(online.inviteCode || '')}" placeholder="ABC123" autocomplete="off" autocapitalize="characters" /><button id="btn-online-join">JOIN ROOM</button></div>
           ${online.inviteCode ? '<p class="muted small">Invite code loaded. Check your name, then press JOIN ROOM.</p>' : ''}
+          <p class="muted small">You can join a room that is still running with the code as a drop-in guest.</p>
           <p class="online-note" id="online-msg">${esc(online.notice || '')}</p>
         </div>
         <div class="online-card">
@@ -1051,6 +1059,16 @@ export class UI {
           <div class="online-join"><input id="cloud-restore-input" class="online-input" placeholder="hh-…" autocomplete="off" autocapitalize="none" spellcheck="false" /><button id="btn-cloud-restore">RESTORE</button></div>
           <p class="online-note" id="cloud-msg"></p>
           <h4>LEADERBOARDS</h4>
+          <label class="online-label" for="online-board-filter">SURVIVOR GROUP</label>
+          <select id="online-board-filter" class="online-input">
+            <option value="standard" ${this.boardFilter === 'standard' ? 'selected' : ''}>Standard survivors</option>
+            <option value="shawn" ${this.boardFilter === 'shawn' ? 'selected' : ''}>Shawn</option>
+            <option value="tiff" ${this.boardFilter === 'tiff' ? 'selected' : ''}>Tiff</option>
+            <option value="jess" ${this.boardFilter === 'jess' ? 'selected' : ''}>Jess</option>
+            <option value="wayne" ${this.boardFilter === 'wayne' ? 'selected' : ''}>Wayne</option>
+            <option value="all" ${this.boardFilter === 'all' ? 'selected' : ''}>All survivors</option>
+          </select>
+          <p class="muted small">Each survivor group has its own top 10, so strong survivors do not fill the standard board.</p>
           <div class="panel-actions" style="justify-content:flex-start"><button id="btn-board-endless" class="primary">ENDLESS</button><button id="btn-board-daily">DAILY RUN</button></div>
           <div id="online-board" class="online-board"><p class="muted small">Pick a board to load the top 10 runs.</p></div>
         </div>
@@ -1129,8 +1147,12 @@ export class UI {
         this._onlineMsg('cloud-msg', `Save restored (saved ${new Date(res.save.updatedAt).toLocaleString()}). This device now uses that backup code.`, false);
       } catch (err) { this._onlineMsg('cloud-msg', err.message || 'Restore failed.'); }
     });
-    $('btn-board-endless')?.addEventListener('click', () => this.loadOnlineBoard('endless'));
-    $('btn-board-daily')?.addEventListener('click', () => this.loadOnlineBoard('daily'));
+    $('btn-board-endless')?.addEventListener('click', () => this.loadOnlineBoard('endless', this.boardFilter));
+    $('btn-board-daily')?.addEventListener('click', () => this.loadOnlineBoard('daily', this.boardFilter));
+    $('online-board-filter')?.addEventListener('change', (e) => {
+      this.boardFilter = e.target.value || 'standard';
+      this.loadOnlineBoard(this.board, this.boardFilter);
+    });
   }
 
   /** Copy text with a fallback that also works in older Android WebViews. */
@@ -1178,17 +1200,25 @@ export class UI {
     await this.copyText(text, 'Invite copied. Send it to a friend.');
   }
 
-  async loadOnlineBoard(board) {
+  async loadOnlineBoard(board = 'endless', filter = 'standard') {
     const box = $('online-board');
-    $('btn-board-endless')?.classList.toggle('primary', board === 'endless');
-    $('btn-board-daily')?.classList.toggle('primary', board === 'daily');
+    this.board = board === 'daily' ? 'daily' : 'endless';
+    this.boardFilter = filter || 'standard';
+    const filterEl = $('online-board-filter');
+    if (filterEl) filterEl.value = this.boardFilter;
+    $('btn-board-endless')?.classList.toggle('primary', this.board === 'endless');
+    $('btn-board-daily')?.classList.toggle('primary', this.board === 'daily');
     if (box) box.innerHTML = '<p class="muted small">Loading board…</p>';
     try {
-      const runs = await this.game.online.fetchBoard(board);
+      const runs = await this.game.online.fetchBoard(this.board, this.boardFilter);
       if (!box) return;
       box.innerHTML = runs.length
-        ? `<ol>${runs.map((r) => `<li><b>${esc(r.name)}</b> · ${r.score} night${r.score === 1 ? '' : 's'} <small>${esc(MAPS.find((m) => m.id === r.mapId)?.name || r.mapId || '')}</small></li>`).join('')}</ol>`
-        : '<p class="muted small">No runs on this board yet. Finish an Endless or Daily Run to post one.</p>';
+        ? `<ol>${runs.map((r) => {
+          const mapName = MAPS.find((m) => m.id === r.mapId)?.name || r.mapId || '';
+          const survivorName = SURVIVORS.find((s) => s.id === r.survivorId)?.name || r.survivorId || '';
+          return `<li><b>${esc(r.name)}</b> · ${r.score} night${r.score === 1 ? '' : 's'} <small>${esc(survivorName)}${survivorName && mapName ? ' · ' : ''}${esc(mapName)}</small></li>`;
+        }).join('')}</ol>`
+        : '<p class="muted small">No runs in this group yet. Finish an Endless or Daily Run to post one.</p>';
     } catch (err) {
       if (box) box.innerHTML = `<p class="online-note">${esc(err.message || 'Could not load the board.')}</p>`;
     }
@@ -1226,13 +1256,26 @@ export class UI {
         <input type="file" id="import-save-file" accept="application/json" hidden>
       </div>
       <h4>ERROR LOG</h4>
-      <p class="small">${this.game.errorCount ? `${this.game.errorCount} error${this.game.errorCount === 1 ? '' : 's'} saved on this device. The log is never sent anywhere.` : 'No errors saved. The game keeps a short log on this device only.'}</p>
+      <p class="small">${this.game.errorCount ? `${this.game.errorCount} error${this.game.errorCount === 1 ? '' : 's'} saved on this device. It is only sent if you choose to include it in feedback.` : 'No errors saved. The game keeps a short log on this device only.'}</p>
       <div class="panel-actions" style="justify-content:flex-start">
         <button id="btn-copy-errors">COPY ERROR REPORT</button>
         <button id="btn-clear-errors" ${this.game.errorCount ? '' : 'disabled'}>CLEAR LOG</button>
         <a class="small" href="${appUrl('privacy.html')}" target="_blank" rel="noopener" style="align-self:center;color:#c9b586">Privacy policy</a>
       </div>
       <p class="small">The error report holds the app version, your device type, game state and the last errors. It is copied to your clipboard so you can paste it in a bug report. Nothing is sent automatically.</p>
+      <h4>SEND FEEDBACK</h4>
+      <div class="feedback-box">
+        <select id="feedback-kind" class="online-input">
+          <option value="bug">Bug report</option>
+          <option value="idea">Idea</option>
+          <option value="other">Other</option>
+        </select>
+        <textarea id="feedback-text" class="online-input feedback-text" maxlength="1500" placeholder="Tell me what happened or what would make the game better."></textarea>
+        <label class="muted"><input type="checkbox" id="feedback-details" checked> Include error log and game details</label>
+        <div class="panel-actions" style="justify-content:flex-start;margin-top:4px"><button id="btn-send-feedback">SEND FEEDBACK</button></div>
+        <p class="small">Feedback is only sent when you press the button. The checkbox controls extra details. Uncheck it to send just your message.</p>
+        <p class="online-note" id="feedback-msg"></p>
+      </div>
       <h4>UNLOCKS</h4>
       <p>Levels unlock survivors and monsters. Each new survivor has a small perk; each monster changes how the hunt works. Permanent upgrades never grant raw power over new players.</p>`);
     $('btn-export-save')?.addEventListener('click', () => {
@@ -1248,6 +1291,50 @@ export class UI {
     $('btn-clear-errors')?.addEventListener('click', () => {
       this.game.clearErrors();
       this.openProfile();
+    });
+    $('btn-send-feedback')?.addEventListener('click', async () => {
+      const btn = $('btn-send-feedback');
+      const text = String($('feedback-text')?.value || '').trim();
+      const kind = $('feedback-kind')?.value || 'other';
+      const includeDetails = Boolean($('feedback-details')?.checked);
+      if (text.length < 3) {
+        this._onlineMsg('feedback-msg', 'Write a few words first.', true);
+        return;
+      }
+      if (!this.game.online?.sendFeedback) {
+        this._onlineMsg('feedback-msg', 'Feedback needs the online API. Try again when you are online.', true);
+        return;
+      }
+      if (btn) btn.disabled = true;
+      this._onlineMsg('feedback-msg', 'Sending…', false);
+      const native = Boolean(window.Capacitor?.isNativePlatform?.());
+      const details = includeDetails ? {
+        errorReport: this.errorReportText(),
+        screen: this.currentScreen,
+        quality: s.settings.quality,
+        level: s.level,
+        stats: {
+          matches: s.stats.matches || 0,
+          wins: s.stats.wins || 0,
+          losses: s.stats.losses || 0
+        }
+      } : {};
+      try {
+        await this.game.online.sendFeedback({
+          kind,
+          text,
+          name: s.data.profile?.name || 'Survivor',
+          details,
+          appVersion: APP_VERSION,
+          platform: native ? 'android' : 'web'
+        });
+        if ($('feedback-text')) $('feedback-text').value = '';
+        this._onlineMsg('feedback-msg', 'Feedback sent. Thank you.', false);
+      } catch (err) {
+        this._onlineMsg('feedback-msg', err.message || 'Could not send feedback. Try again later.', true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
     $('import-save-file')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
@@ -1401,6 +1488,9 @@ export class UI {
       <label class="muted"><input type="checkbox" id="set-left" ${s.leftHanded ? 'checked' : ''}> Left-handed controls</label>
       <label class="muted"><input type="checkbox" id="set-big" ${s.bigHud ? 'checked' : ''}> Larger buttons</label>
       <label class="muted"><input type="checkbox" id="set-motion" ${s.reduceMotion ? 'checked' : ''}> Reduce motion and camera shake</label>
+      <h4>PRIVACY</h4>
+      <label class="muted"><input type="checkbox" id="set-usage" ${s.usageStats ? 'checked' : ''}> Share anonymous usage data (app opens, runs, wins, losses, nights and app version)</label>
+      <p class="small">Off by default. No name, email or location. Only sent when you turn this on.</p>
       <h4>SAVE</h4>
       <p class="small">Local save: active, checked on load, and kept with a backup copy. Cloud save: optional, in PLAY ONLINE → CLOUD SAVE. You can restore it on another device with your backup code. Bad saves are backed up and rebuilt.${this.game.save.saveFailed ? ' Storage is full. Export your save from Profile.' : ''}</p>
       ${this.game.save.restoredFromBackup ? '<p class="small" style="color:#e8a743">The main save was bad. The backup copy was restored.</p>' : ''}`);
@@ -1430,6 +1520,11 @@ export class UI {
         this.game.applySettings();
       });
     }
+    $('set-usage')?.addEventListener('change', (e) => {
+      this.game.save.setSetting('usageStats', e.target.checked);
+      this.game.save.save();
+      if (e.target.checked) this.game.telemetry?.flush?.();
+    });
     document.querySelectorAll('[data-bind]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const action = btn.dataset.bind;

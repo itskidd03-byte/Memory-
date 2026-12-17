@@ -8,9 +8,12 @@ import {
 import {
   STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, SHAWN, TIFF, JESS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
   CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost,
-  hunterScale, HUNTER_SCALE, survivorAllowedInMode, aiSurvivorTeam
+  hunterScale, HUNTER_SCALE, survivorAllowedInMode, aiSurvivorTeam,
+  STANDARD_SURVIVOR_IDS, SCENARIOS
 } from '../src/data/content.js';
 import { Game } from '../src/core/Game.js';
+import { SaveManager } from '../src/save/SaveManager.js';
+import { Telemetry } from '../src/core/Telemetry.js';
 import { Player } from '../src/entities/Player.js';
 import { Monster } from '../src/entities/Monster.js';
 import { World } from '../src/world/MapBuilder.js';
@@ -565,4 +568,143 @@ test('players can change the song forward and backward through the playlist', ()
   assert.equal(audio.changeTrack(1), 'menu');
   audio.currentTrack = null;
   assert.equal(audio.changeTrack(-1), lastKey);
+});
+
+test('standard leaderboard group lists only the ten original survivors', () => {
+  assert.equal(STANDARD_SURVIVOR_IDS.length, 10);
+  assert.equal(new Set(STANDARD_SURVIVOR_IDS).size, 10);
+  for (const id of STANDARD_SURVIVOR_IDS) assert.ok(SURVIVORS.some((s) => s.id === id), id);
+  for (const id of ['shawn', 'tiff', 'jess', 'wayne']) assert.ok(!STANDARD_SURVIVOR_IDS.includes(id), id);
+});
+
+test('weekly Haunt is stable within an ISO week and rotates each week', () => {
+  const thisWeek = Game.prototype.weeklyInfo.call({}, new Date('2026-12-17T12:00:00Z'));
+  const sameWeek = Game.prototype.weeklyInfo.call({}, new Date('2026-12-20T23:59:00Z'));
+  const nextWeek = Game.prototype.weeklyInfo.call({}, new Date('2026-12-24T12:00:00Z'));
+  assert.equal(thisWeek.week, '2026-W51');
+  assert.deepEqual(thisWeek, sameWeek);
+  assert.equal(thisWeek.scenarioId, 'blackout');
+  assert.equal(nextWeek.week, '2026-W52');
+  assert.equal(nextWeek.scenarioId, 'fog');
+  assert.notEqual(nextWeek.scenarioId, thisWeek.scenarioId);
+  const solo = SCENARIOS.filter((sc) => sc.mode === 'solo');
+  assert.equal(solo.length, 7);
+  for (const w of [thisWeek, nextWeek]) {
+    const def = SCENARIOS.find((sc) => sc.id === w.scenarioId);
+    assert.ok(def);
+    assert.equal(def.mode, 'solo');
+    assert.equal(w.name, def.name);
+    assert.equal(w.mapId, def.mapId);
+    assert.equal(w.survivorId, def.survivorId);
+    assert.equal(w.nights, def.nights);
+  }
+  const fake = { weeklyInfo: Game.prototype.weeklyInfo, startMatch(opts) { this.opts = opts; } };
+  Game.prototype.startWeekly.call(fake);
+  assert.equal(fake.opts.mode, 'solo');
+  assert.equal(fake.opts.weekly, true);
+  assert.ok(SCENARIOS.some((sc) => sc.id === fake.opts.scenarioId && sc.mode === 'solo'));
+});
+
+test('save defaults keep usage reports off and store weekly best', () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  };
+  try {
+    const save = new SaveManager();
+    assert.equal(save.settings.usageStats, false);
+    assert.deepEqual(save.data.weekly, { week: '', best: 0, scenarioId: '' });
+    save.importJSON(JSON.stringify({
+      settings: { usageStats: true },
+      weekly: { week: '2026-W51', best: 4, scenarioId: 'horde' }
+    }));
+    assert.equal(save.settings.usageStats, true);
+    assert.deepEqual(save.data.weekly, { week: '2026-W51', best: 4, scenarioId: 'horde' });
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test('telemetry sends nothing until opted in, then batches only clean events', async () => {
+  const sent = [];
+  const game = {
+    save: { settings: { usageStats: false } },
+    online: { sendStats: async (events, meta) => { sent.push({ events, meta }); return { ok: true }; } }
+  };
+  const telemetry = new Telemetry(game);
+  telemetry.track('run_start', { mode: 'solo' });
+  await telemetry.flush();
+  assert.equal(telemetry.queue.length, 0);
+  assert.equal(sent.length, 0);
+
+  game.save.settings.usageStats = true;
+  telemetry.track('not_an_event', { mode: 'solo' });
+  telemetry.track('run_start', { mode: 'solo', nested: { bad: true }, list: [1, 2] });
+  telemetry.track('run_end', { mode: 'endless', nights: 7, win: false });
+  assert.equal(telemetry.queue.length, 2);
+  assert.deepEqual(telemetry.queue[0], { name: 'run_start', detail: { mode: 'solo' } });
+  await telemetry.flush();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].events.length, 2);
+  assert.equal(sent[0].events[1].name, 'run_end');
+  assert.equal(sent[0].events[1].detail.nights, 7);
+  assert.equal(sent[0].meta.appVersion, 'dev');
+  assert.ok(['web', 'android'].includes(sent[0].meta.platform));
+  assert.equal(telemetry.queue.length, 0);
+
+  game.save.settings.usageStats = false;
+  telemetry.track('open', {});
+  assert.equal(telemetry.queue.length, 0);
+  if (telemetry._timer) clearTimeout(telemetry._timer);
+});
+
+test('co-op guest saves own rewards and posts own Endless board row', () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  };
+  const save = new SaveManager();
+  const submitted = [];
+  let shown = null;
+  let finished = 0;
+  const fake = {
+    state: 'playing',
+    save,
+    runToken: 'tok-guest-1',
+    audio: { play() {}, setTension() {} },
+    guestView: { finish() { finished++; }, _guestDef: { id: 'ellis' } },
+    online: {
+      you: { id: 'pguest' }, room: { status: 'ended' },
+      submitRun(run) { submitted.push(run); return Promise.resolve({ ok: true }); }
+    },
+    ui: { showResults(data) { shown = data; } }
+  };
+  Game.prototype.endCoopGuest.call(fake, {
+    v: 3, mapId: 'blackwood', night: 3, maxNights: 5, kills: 2, win: true, ended: true,
+    endless: true, daily: null, elapsed: 60, cash: 420, door: { hp: 120 }, xp: 420, echoes: 100,
+    host: { name: 'Host' }, guests: [{ id: 'pguest', name: 'Guest', survivorId: 'ellis' }]
+  });
+  assert.equal(fake.state, 'ending');
+  assert.equal(finished, 1);
+  assert.equal(save.data.stats.matches, 1);
+  assert.equal(save.data.stats.wins, 1);
+  assert.equal(save.data.stats.nights, 2);
+  assert.ok(save.data.profile.xp >= 420);
+  assert.ok(save.data.currency.echoes >= 100);
+  assert.ok(save.data.achievements.first_night);
+  assert.ok(save.data.achievements.killer);
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].board, 'endless');
+  assert.equal(submitted[0].nights, 2);
+  assert.equal(submitted[0].score, 2);
+  assert.equal(submitted[0].survivorId, 'ellis');
+  assert.equal(submitted[0].runToken, 'tok-guest-1');
+  assert.equal(fake.runToken, null);
+  assert.equal(shown.title, 'DAWN BREAKS');
+  assert.ok(shown.rewards.some((r) => r.includes('Co-op rewards saved on your device')));
+  delete globalThis.localStorage;
 });

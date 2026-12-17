@@ -290,6 +290,7 @@ test('online cloud save and leaderboards call the right actions', async () => {
   assert.deepEqual(actions, ['save.put', 'save.get', 'run.submit', 'run.board']);
   assert.equal(calls[2].body.playerKey, c.playerKey);
   assert.equal(calls[3].body.limit, 10);
+  assert.equal(calls[3].body.filter, 'all');
   assert.match(c.backupCode(), /^hh-/);
   const restored = await c.restoreSaveWithCode('hh-other_key_12345');
   assert.equal(restored.playerKey, 'hh-other_key_12345');
@@ -329,4 +330,66 @@ test('saved guest room can resume after a reload', async () => {
     if (prev === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prev;
   }
+});
+
+test('run tokens, filtered boards, feedback and usage reports call the right actions', async () => {
+  const { fetch, calls } = mockFetch((action, body) => {
+    if (action === 'run.start') return { ok: true, token: 'run-tok-1', minSecondsPerNight: 20, issuedAt: '2026-12-17T12:00:00.000Z' };
+    if (action === 'run.board') return { ok: true, board: body.board, filter: body.filter, runs: [{ id: 9, name: 'A', nights: 6, score: 6, survivorId: 'shawn' }] };
+    if (action === 'feedback.submit') return { ok: true, id: 12 };
+    if (action === 'stats.submit') return { ok: true, stored: body.events.length };
+    return { ok: true };
+  });
+  const c = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  const started = await c.startRun({ board: 'endless', mode: 'endless', mapId: 'blackwood', survivorId: 'shawn' });
+  assert.equal(started.token, 'run-tok-1');
+  assert.equal(calls[0].action, 'run.start');
+  assert.equal(calls[0].body.playerKey, c.playerKey);
+  assert.equal(calls[0].body.survivorId, 'shawn');
+
+  const board = await c.fetchBoard('endless', 'standard');
+  assert.equal(board.length, 1);
+  assert.equal(calls[1].action, 'run.board');
+  assert.equal(calls[1].body.board, 'endless');
+  assert.equal(calls[1].body.filter, 'standard');
+  assert.equal(calls[1].body.limit, 10);
+
+  const fb = await c.sendFeedback({ kind: 'idea', text: 'More maps', name: 'A', appVersion: '1.4.0', platform: 'web' });
+  assert.equal(fb.id, 12);
+  assert.equal(calls[2].action, 'feedback.submit');
+  assert.equal(calls[2].body.kind, 'idea');
+  assert.equal(calls[2].body.playerKey, c.playerKey);
+
+  const events = [{ name: 'run_start', detail: { mode: 'solo' } }];
+  const st = await c.sendStats(events, { appVersion: '1.4.0', platform: 'android' });
+  assert.equal(st.stored, 1);
+  assert.equal(calls[3].action, 'stats.submit');
+  assert.equal(calls[3].body.appVersion, '1.4.0');
+  assert.equal(calls[3].body.platform, 'android');
+  assert.deepEqual(calls[3].body.events, events);
+});
+
+test('joining a playing room emits live state for drop-in guests', async () => {
+  const room = {
+    code: 'ABC234', hostName: 'Host', mode: 'solo', mapId: 'chapel', status: 'playing', seq: 5,
+    state: { v: 3, night: 2, at: 5, guests: [{ id: 'pguest', name: 'Guest', survivorId: 'ellis' }] }
+  };
+  const { fetch } = mockFetch((action) => {
+    if (action === 'room.join') return {
+      you: { id: 'pguest', name: 'Guest', role: 'guest' }, room,
+      players: [{ id: 'phost', name: 'Host', role: 'host', online: true }]
+    };
+    if (action === 'room.leave') return { ok: true };
+    return { ok: true };
+  });
+  const c = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  let got = null;
+  c.onState = (state, status) => { got = { state, status }; };
+  await c.joinRoom('ABC234');
+  assert.equal(c.status, 'live');
+  assert.equal(c.you.id, 'pguest');
+  assert.ok(got);
+  assert.equal(got.status, 'live');
+  assert.equal(got.state.v, 3);
+  assert.equal(got.state.guests[0].id, 'pguest');
 });

@@ -45,6 +45,7 @@ function defaultSettings() {
     captions: true,
     controller: true,
     showFps: false,
+    usageStats: false,
     difficulty: 'standard',
     keys: { interact: 'KeyE', attack: 'Space', build: 'KeyB', hide: 'KeyH', pause: 'Escape' }
   };
@@ -65,6 +66,7 @@ function defaults() {
     settings: defaultSettings(),
     reports: [],
     daily: { date: '', best: 0 },
+    weekly: { week: '', best: 0, scenarioId: '' },
     raidLayout: null,
     tutorialDone: false,
     monsterGuideDone: false,
@@ -90,9 +92,11 @@ function sanitize(raw) {
   out.achievements = raw.achievements && typeof raw.achievements === 'object' ? raw.achievements : {};
   out.settings = { ...base.settings, ...(raw.settings || {}) };
   out.settings.keys = { ...base.settings.keys, ...(raw.settings?.keys || {}) };
+  out.settings.usageStats = Boolean(raw.settings?.usageStats);
   if (!DIFFICULTIES[out.settings.difficulty]) out.settings.difficulty = 'standard';
   out.reports = Array.isArray(raw.reports) ? raw.reports.slice(-20) : [];
   out.daily = { ...base.daily, ...(raw.daily || {}) };
+  out.weekly = { ...base.weekly, ...(raw.weekly || {}) };
   out.tutorialDone = Boolean(raw.tutorialDone);
   out.monsterGuideDone = Boolean(raw.monsterGuideDone);
   out.challenges = raw.challenges && typeof raw.challenges === 'object' && !Array.isArray(raw.challenges) ? raw.challenges : {};

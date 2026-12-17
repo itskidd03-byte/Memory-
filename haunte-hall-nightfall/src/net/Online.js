@@ -389,6 +389,7 @@ export class OnlineClient {
     this._syncRoom(res.room);
     this._seq = Number(res.room?.seq || 0);
     this._saveRoom(clean, 'guest');
+    if (this.status === 'live') this._emitState();
     this._changed();
     return res;
   }
@@ -645,12 +646,29 @@ export class OnlineClient {
     return { save: res.save, playerKey: key };
   }
 
+  async startRun(run) {
+    return this.call('run.start', { playerKey: this.playerKey, ...run });
+  }
+
   async submitRun(run) {
     return this.call('run.submit', { playerKey: this.playerKey, ...run });
   }
 
-  async fetchBoard(board = 'endless') {
-    const res = await this.call('run.board', { board, limit: 10 });
+  async fetchBoard(board = 'endless', filter = 'all') {
+    const res = await this.call('run.board', { board, filter, limit: 10 });
     return res.runs || [];
+  }
+
+  async sendFeedback(feedback = {}) {
+    return this.call('feedback.submit', { playerKey: this.playerKey, ...feedback });
+  }
+
+  async sendStats(events = [], meta = {}) {
+    return this.call('stats.submit', {
+      playerKey: this.playerKey,
+      appVersion: meta.appVersion || '',
+      platform: meta.platform || '',
+      events
+    });
   }
 }

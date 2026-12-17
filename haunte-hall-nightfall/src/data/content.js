@@ -21,6 +21,9 @@ export const SURVIVORS = [
   { id: 'jess', name: 'Jess', role: 'Guardian', desc: 'Raises a shield over her door. Monsters must break it before the door takes damage.', skin: '#c28f6d', hair: '#1f1a18', shirt: '#324b45', pants: '#26302e', accent: '#6fd6e8', unlock: 1, perk: 'Door shield: 300 health before the door' }
 ];
 
+/** The ten original survivors. They share the default leaderboard class. */
+export const STANDARD_SURVIVOR_IDS = ['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'bram', 'nia', 'kestrel'];
+
 /** Wayne's hidden stats. His card shows only his curses, never these bonuses. */
 export const WAYNE = { hp: 1, speedMult: 2, noiseMult: 2 };
 /** Shawn doubles every resource gain. */

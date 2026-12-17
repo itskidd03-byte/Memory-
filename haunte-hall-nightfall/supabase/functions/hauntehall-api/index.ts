@@ -25,7 +25,11 @@ const MAP_IDS = new Set(['blackwood', 'hollowcreek', 'ashwood', 'chapel']);
 const MODES = new Set(['solo', 'endless', 'monster', 'daily']);
 const WAYNE_MODES = new Set(['solo', 'endless']);
 const SURVIVOR_IDS = new Set(['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'bram', 'nia', 'kestrel', 'wayne', 'shawn', 'tiff', 'jess']);
+const STANDARD_SURVIVOR_IDS = ['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'bram', 'nia', 'kestrel'];
 const MONSTER_IDS = new Set(['stalker', 'brute', 'phantom', 'screamer', 'butcher', 'nightmare', 'warden']);
+const FEEDBACK_KINDS = new Set(['bug', 'idea', 'other']);
+const USAGE_EVENTS = new Set(['open', 'run_start', 'run_end', 'error']);
+const MIN_SECONDS_PER_NIGHT = 20;
 const STATE_MAX = 16000;
 const REQUEST_MAX = 220000;
 const LIMITS = {
@@ -35,8 +39,18 @@ const LIMITS = {
   savesPerHour: 30,
   runsPerHour: 12,
   runsPerDay: 40,
+  runStartsPerHour: 60,
+  feedbackPerHour: 10,
+  statsPerHour: 240,
   saveBytes: 200000,
 };
+const BLOCKED_WORDS = [
+  'fuck', 'fucker', 'fucking', 'fucked', 'fuckface',
+  'shit', 'shitty', 'bitch', 'bitching', 'cunt',
+  'nigger', 'nigga', 'niggas', 'faggot', 'asshole', 'retard', 'retarded',
+  'whore', 'slut', 'sluts', 'rape', 'rapist', 'kys', 'porn',
+];
+const LEET_MAP: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's' };
 const rateHits = new Map<string, number[]>();
 
 /** Simple per-isolate sliding-window limiter for hot paths. */
@@ -103,7 +117,36 @@ const clampInt = (v: unknown, lo: number, hi: number) => {
 };
 const makeCode = () =>
   Array.from({ length: 6 }, () => CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('');
-const safeName = (v: unknown, fallback: string) => txt(v, 24).replace(/[^\w .\-!?]/g, '') || fallback;
+const cleanDisplay = (v: unknown, max = 24) => (typeof v === 'string'
+  ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+  : '');
+const safeName = (v: unknown, fallback: string) => cleanDisplay(v, 24).replace(/[^\w .\-!?]/g, '') || fallback;
+function nameBlocked(v: unknown) {
+  const raw = cleanDisplay(v, 80).toLowerCase();
+  if (!raw) return false;
+  const normalized = raw
+    .replace(/[013457@$]/g, (c) => LEET_MAP[c] || c)
+    .replace(/[^a-z]+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+  const words = normalized.split(/\s+/);
+  return BLOCKED_WORDS.some((bad) => words.some((word) => word === bad || (bad.length >= 5 && word.includes(bad))));
+}
+const plainObject = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+function parseRunFields(body: any): any {
+  const board = txt(body.board, 12);
+  if (!BOARDS.has(board)) return { error: 'Unknown board.' };
+  const mode = txt(body.mode, 16) || 'solo';
+  const mapId = txt(body.mapId, 32) || 'blackwood';
+  const survivorId = txt(body.survivorId, 24) || null;
+  const monsterId = txt(body.monsterId, 24) || null;
+  if (!MODES.has(mode)) return { error: 'Bad game mode.' };
+  if (!MAP_IDS.has(mapId)) return { error: 'Bad map.' };
+  if (survivorId && !SURVIVOR_IDS.has(survivorId)) return { error: 'Bad survivor.' };
+  if (survivorId === 'wayne' && !WAYNE_MODES.has(mode)) return { error: 'Wayne only plays solo or endless.' };
+  if (monsterId && !MONSTER_IDS.has(monsterId)) return { error: 'Bad monster.' };
+  return { board, mode, mapId, survivorId, monsterId };
+}
 
 function roomOut(r: any) {
   return {
@@ -156,7 +199,7 @@ async function membership(room: any, key: string) {
 
 async function handle(action: string, body: any): Promise<Response> {
   if (action === 'health') {
-    return json({ ok: true, service: 'hauntehall-api', version: 3, time: nowIso() });
+    return json({ ok: true, service: 'hauntehall-api', version: 4, time: nowIso() });
   }
 
   if (action === 'usage') {
@@ -191,6 +234,7 @@ async function handle(action: string, body: any): Promise<Response> {
     if ((await countSince('hauntehall_rooms', 'host_key', key, hourAgo)) >= LIMITS.roomsPerHour) {
       return json({ error: 'Too many rooms. Wait a few minutes and try again.' }, 429);
     }
+    if (nameBlocked(body.name)) return json({ error: 'Pick a different name.' }, 400);
     const name = safeName(body.name, 'Host');
     const mapId = txt(body.mapId, 32) || 'blackwood';
     const mode = txt(body.mode, 16) || 'solo';
@@ -226,8 +270,10 @@ async function handle(action: string, body: any): Promise<Response> {
     if (!room) return json({ error: 'Room not found.' }, 404);
     const players = await listPlayers(code);
     const already = players.some((p: any) => p.role === 'guest') ? await membership(room, key) : null;
-    if (room.status !== 'lobby' && !already) return json({ error: 'This room already started.' }, 409);
+    // New guests can drop in while a match is running. Ended rooms are closed.
+    if (room.status === 'ended' && !already) return json({ error: 'This room already ended.' }, 409);
     if (!already && players.length >= MAX_PLAYERS) return json({ error: 'Room is full.' }, 409);
+    if (nameBlocked(body.name)) return json({ error: 'Pick a different name.' }, 400);
     const name = safeName(body.name, 'Guest');
     const { error } = await db.from('hauntehall_players').upsert(
       { room_code: code, player_key: key, name, role: 'guest', last_seen: nowIso() },
@@ -350,6 +396,30 @@ async function handle(action: string, body: any): Promise<Response> {
     const room = await findRoom(code);
     if (!room) return json({ ok: true, closed: true });
     if (room.host_key === key) {
+      // In the lobby the oldest guest becomes host so the room stays open.
+      if (room.status === 'lobby') {
+        const { data: guests, error: guestErr } = await db
+          .from('hauntehall_players')
+          .select('player_key, name')
+          .eq('room_code', code)
+          .neq('player_key', key)
+          .eq('role', 'guest')
+          .order('joined_at', { ascending: true })
+          .limit(1);
+        if (guestErr) throw guestErr;
+        const nextHost = guests?.[0];
+        if (nextHost) {
+          const { error: promoteErr } = await db
+            .from('hauntehall_rooms')
+            .update({ host_key: nextHost.player_key, host_name: nextHost.name, updated_at: nowIso() })
+            .eq('code', code)
+            .eq('host_key', key);
+          if (promoteErr) throw promoteErr;
+          await db.from('hauntehall_players').update({ role: 'host' }).eq('room_code', code).eq('player_key', nextHost.player_key);
+          await db.from('hauntehall_players').delete().eq('room_code', code).eq('player_key', key);
+          return json({ ok: true, closed: false, newHost: true });
+        }
+      }
       await db.from('hauntehall_rooms').delete().eq('code', code).eq('host_key', key);
       return json({ ok: true, closed: true });
     }
@@ -390,6 +460,46 @@ async function handle(action: string, body: any): Promise<Response> {
     return json({ ok: true, save: { profile: data.profile, updatedAt: data.updated_at } });
   }
 
+  if (action === 'save.delete') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    const { data, error } = await db.from('hauntehall_saves').delete().eq('player_key', key).select('player_key');
+    if (error) throw error;
+    return json({ ok: true, deleted: (data ?? []).length > 0 });
+  }
+
+  if (action === 'run.start') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    if (rateLimited('run.start', key, LIMITS.runStartsPerHour, 3600 * 1000)) {
+      return json({ error: 'Too many runs. Wait a few minutes and try again.' }, 429);
+    }
+    const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+    if ((await countSince('hauntehall_run_tokens', 'player_key', key, hourAgo)) >= LIMITS.runStartsPerHour) {
+      return json({ error: 'Too many runs. Wait a few minutes and try again.' }, 429);
+    }
+    const fields = parseRunFields(body);
+    if (fields.error) return json({ error: fields.error }, 400);
+    // Drop old unused tokens so the table stays small.
+    await db.from('hauntehall_run_tokens').delete().lt('expires_at', nowIso());
+    const token = crypto.randomUUID();
+    const issuedAt = nowIso();
+    const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+    const { error } = await db.from('hauntehall_run_tokens').insert({
+      token,
+      player_key: key,
+      board: fields.board,
+      mode: fields.mode,
+      map_id: fields.mapId,
+      survivor_id: fields.survivorId,
+      monster_id: fields.monsterId,
+      issued_at: issuedAt,
+      expires_at: expiresAt,
+    });
+    if (error) throw error;
+    return json({ ok: true, token, minSecondsPerNight: MIN_SECONDS_PER_NIGHT, issuedAt });
+  }
+
   if (action === 'run.submit') {
     const key = playerKey(body.playerKey);
     if (!key) return json({ error: 'Missing player key.' }, 400);
@@ -402,23 +512,45 @@ async function handle(action: string, body: any): Promise<Response> {
         (await countSince('hauntehall_runs', 'player_key', key, dayAgo)) >= LIMITS.runsPerDay) {
       return json({ error: 'Too many runs. Wait a few minutes and try again.' }, 429);
     }
-    const board = txt(body.board, 12);
-    if (!BOARDS.has(board)) return json({ error: 'Unknown board.' }, 400);
+    const fields = parseRunFields(body);
+    if (fields.error) return json({ error: fields.error }, 400);
+    const { board, mode, mapId, survivorId, monsterId } = fields;
     const nights = Number(body.nights);
     const score = Number(body.score);
     if (!Number.isInteger(nights) || nights < 1 || nights > 999) return json({ error: 'Nights must be a whole number from 1 to 999.' }, 400);
     if (!Number.isInteger(score) || score !== nights) return json({ error: 'Score must equal nights.' }, 400);
-    const mode = txt(body.mode, 16) || 'solo';
-    const mapId = txt(body.mapId, 32) || 'blackwood';
-    const survivorId = txt(body.survivorId, 24) || null;
-    const monsterId = txt(body.monsterId, 24) || null;
-    if (!MODES.has(mode)) return json({ error: 'Bad game mode.' }, 400);
-    if (!MAP_IDS.has(mapId)) return json({ error: 'Bad map.' }, 400);
-    if (survivorId && !SURVIVOR_IDS.has(survivorId)) return json({ error: 'Bad survivor.' }, 400);
-    if (survivorId === 'wayne' && !WAYNE_MODES.has(mode)) return json({ error: 'Wayne only plays solo or endless.' }, 400);
-    if (monsterId && !MONSTER_IDS.has(monsterId)) return json({ error: 'Bad monster.' }, 400);
+    if (nameBlocked(body.name)) return json({ error: 'Pick a different name.' }, 400);
     const meta = body.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? body.meta : {};
     if (JSON.stringify(meta).length > 1500) return json({ error: 'Run data is too large.' }, 413);
+    const runToken = txt(body.runToken, 64);
+    if (!runToken || !/^[0-9a-f-]{36}$/i.test(runToken)) return json({ error: 'Missing run token. Start a run first.' }, 400);
+    const { data: tokenRow, error: tokenErr } = await db
+      .from('hauntehall_run_tokens')
+      .select('token, player_key, board, mode, map_id, survivor_id, monster_id, issued_at, expires_at, used_at')
+      .eq('token', runToken)
+      .eq('player_key', key)
+      .maybeSingle();
+    if (tokenErr) throw tokenErr;
+    if (!tokenRow) return json({ error: 'Missing run token. Start a run first.' }, 400);
+    if (tokenRow.used_at) return json({ error: 'That run was already posted.' }, 409);
+    if (Date.parse(tokenRow.expires_at) <= Date.now()) return json({ error: 'This run token has expired. Start a new run.' }, 400);
+    const same = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+    if (!same(tokenRow.board, board) || !same(tokenRow.mode, mode) || !same(tokenRow.map_id, mapId) ||
+        !same(tokenRow.survivor_id, survivorId) || !same(tokenRow.monster_id, monsterId)) {
+      return json({ error: 'Run data does not match the run start.' }, 400);
+    }
+    const elapsedSec = Math.max(0, (Date.now() - Date.parse(tokenRow.issued_at)) / 1000);
+    const maxNights = Math.min(999, 1 + Math.floor(elapsedSec / MIN_SECONDS_PER_NIGHT));
+    if (nights > maxNights) return json({ error: 'Run ended too fast for that many nights.' }, 400);
+    const { data: claimed, error: claimErr } = await db
+      .from('hauntehall_run_tokens')
+      .update({ used_at: nowIso() })
+      .eq('token', runToken)
+      .is('used_at', null)
+      .select('token')
+      .maybeSingle();
+    if (claimErr) throw claimErr;
+    if (!claimed) return json({ error: 'That run was already posted.' }, 409);
     const row = {
       player_key: key,
       name: safeName(body.name, 'Survivor'),
@@ -436,14 +568,99 @@ async function handle(action: string, body: any): Promise<Response> {
     return json({ ok: true, id: data.id });
   }
 
+  if (action === 'run.delete') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    const id = clampInt(body.id, 0, 1e15);
+    if (!id) return json({ error: 'Missing run id.' }, 400);
+    const { data, error } = await db.from('hauntehall_runs').delete().eq('id', id).eq('player_key', key).select('id');
+    if (error) throw error;
+    return json({ ok: true, deleted: (data ?? []).length > 0 });
+  }
+
+  if (action === 'feedback.submit') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    if (rateLimited('feedback.submit', key, LIMITS.feedbackPerHour, 3600 * 1000)) {
+      return json({ error: 'Too many feedback messages. Wait a few minutes and try again.' }, 429);
+    }
+    const kind = txt(body.kind, 12) || 'other';
+    if (!FEEDBACK_KINDS.has(kind)) return json({ error: 'Bad feedback kind.' }, 400);
+    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+    if (rawText.length < 3) return json({ error: 'Write a short message first.' }, 400);
+    if (rawText.length > 2000) return json({ error: 'Feedback is too long.' }, 413);
+    if (body.name !== undefined && nameBlocked(body.name)) return json({ error: 'Pick a different name.' }, 400);
+    const name = safeName(body.name, '');
+    let details: Record<string, unknown> = {};
+    if (body.details !== undefined) {
+      const obj = plainObject(body.details);
+      if (!obj) return json({ error: 'Bad details.' }, 400);
+      details = obj;
+    }
+    if (JSON.stringify(details).length > 6000) return json({ error: 'Details are too large.' }, 413);
+    const appVersion = txt(body.appVersion, 32) || null;
+    const platform = txt(body.platform, 100) || null;
+    const { data, error } = await db.from('hauntehall_feedback').insert({
+      player_id: publicId(key),
+      name,
+      kind,
+      message: rawText.slice(0, 2000),
+      details,
+      app_version: appVersion,
+      platform,
+    }).select('id').single();
+    if (error) throw error;
+    return json({ ok: true, id: data.id });
+  }
+
+  if (action === 'stats.submit') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    if (!Array.isArray(body.events) || body.events.length < 1) return json({ error: 'No usage events.' }, 400);
+    if (body.events.length > 20) return json({ error: 'Too many usage events.' }, 413);
+    const appVersion = txt(body.appVersion, 32) || null;
+    const platform = txt(body.platform, 100) || null;
+    const playerId = publicId(key);
+    const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+    if ((await countSince('hauntehall_usage', 'player_id', playerId, hourAgo)) + body.events.length > LIMITS.statsPerHour) {
+      return json({ error: 'Too many usage events. Slow down.' }, 429);
+    }
+    const rows: Array<Record<string, unknown>> = [];
+    for (const raw of body.events) {
+      const ev = plainObject(raw);
+      if (!ev) return json({ error: 'Bad usage event.' }, 400);
+      const name = txt(ev.name, 24);
+      if (!USAGE_EVENTS.has(name)) return json({ error: 'Bad usage event.' }, 400);
+      const detail = ev.detail === undefined ? {} : plainObject(ev.detail);
+      if (!detail) return json({ error: 'Bad usage detail.' }, 400);
+      if (JSON.stringify(detail).length > 600) return json({ error: 'Usage detail is too large.' }, 413);
+      rows.push({
+        player_id: playerId,
+        app_version: appVersion,
+        platform,
+        event: name,
+        detail,
+      });
+    }
+    const { data, error } = await db.from('hauntehall_usage').insert(rows).select('id');
+    if (error) throw error;
+    return json({ ok: true, stored: data?.length ?? rows.length });
+  }
+
   if (action === 'run.board') {
     const board = txt(body.board, 12) || 'endless';
     if (!BOARDS.has(board)) return json({ error: 'Unknown board.' }, 400);
+    const filter = txt(body.filter, 24) || 'all';
+    if (filter !== 'all' && filter !== 'standard' && !SURVIVOR_IDS.has(filter)) {
+      return json({ error: 'Bad board filter.' }, 400);
+    }
     const limit = clampInt(body.limit, 1, 25);
     let query = db
       .from('hauntehall_runs')
       .select('id, name, board, mode, map_id, survivor_id, monster_id, nights, score, created_at')
       .eq('board', board);
+    if (filter === 'standard') query = query.in('survivor_id', STANDARD_SURVIVOR_IDS);
+    else if (filter !== 'all') query = query.eq('survivor_id', filter);
     if (board === 'daily') {
       const day = new Date();
       day.setUTCHours(0, 0, 0, 0);
@@ -454,6 +671,7 @@ async function handle(action: string, body: any): Promise<Response> {
     return json({
       ok: true,
       board,
+      filter,
       runs: (data ?? []).map((r: any) => ({
         id: r.id,
         name: r.name,

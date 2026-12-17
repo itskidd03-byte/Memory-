@@ -9,7 +9,7 @@ has been done yet.
 The web build is live at https://itskidd03-byte.github.io/Memory-/ and the
 privacy policy is public at
 https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.3.8**.
+`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.4.0**.
 
 ## 1. What is already set up
 
@@ -88,16 +88,16 @@ Edit `android/app/build.gradle`:
 ```gradle
 defaultConfig {
     applicationId "com.hauntehall.nightfall"
-    versionCode 21
-    versionName "1.3.8"
+    versionCode 22
+    versionName "1.4.0"
     minSdkVersion 26
     targetSdkVersion 37
 }
 ```
 
 Increase `versionCode` by 1 for every upload. Never reuse a code. `versionName`
-is the public version string. The workspace is already at `versionCode 21` and
-`versionName "1.3.8"`, which matches `package.json`.
+is the public version string. The workspace is already at `versionCode 22` and
+`versionName "1.4.0"`, which matches `package.json`.
 
 ## 5. Create a signing keystore (once)
 
@@ -224,7 +224,7 @@ keystore for every future update; losing it blocks updates.
       touch size, audio start after the first tap, pause/resume, the Android
       back button, saves after closing the app, and audio after a phone call
       or app switch.
-- [ ] Check the version in the AAB: `versionCode 21`, `versionName 1.3.8`.
+- [ ] Check the version in the AAB: `versionCode 22`, `versionName 1.4.0`.
 
 ## 8. Listing text
 
@@ -300,11 +300,11 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   airplane mode, showed the menu and no crash appeared in logcat
   (`shots/emu130-online-boot.png`, `shots/emu130-offline-boot.png`). Earlier
   1.2.0 emulator checks opened the survivor select screen by touch and hosted
-  an online room. The 1.3.8 build is
-  `builds/android/HaunteHall-1.3.8-release.aab` and
-  `builds/android/HaunteHall-1.3.8-release.apk` (signed with the same key and
-  the `INTERNET` permission). It was not installed on an emulator after the
-  AI-fill change; the live web build was checked with host + guest.
+  an online room. The 1.4.0 build is
+  `builds/android/HaunteHall-1.4.0-release.aab` and
+  `builds/android/HaunteHall-1.4.0-release.apk` (signed with the same key and
+  the `INTERNET` permission). It was built and signature-checked here, but it
+  has not been installed on a phone or emulator in this environment.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.
@@ -315,23 +315,29 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 - Offline play: the browser build caches the app shell, models and all 23
   music tracks on the first visit (`dist/sw.js`); the menu line shows when it is
   ready. The Android app bundles every file and asks only for internet access,
-  used by PLAY ONLINE. Test both on a real phone with airplane mode on before
-  release.
+  used by PLAY ONLINE, feedback and usage reports. Test both on a real phone
+  with airplane mode on before release.
 - Google Play upload, listing, Data safety and content rating are not submitted:
   they need the owner's Play Console account and the signing key backup.
-  Google Play Games sign-in also needs Play Console credentials, so cloud save
-  recovery uses a backup code instead.
+  Google Play Games sign-in and Google Play Billing also need Play Console
+  credentials and product setup, so cloud save recovery uses a backup code
+  instead and no paid supporter pack is sold.
 - Online features are built on the separate `hauntehall-api` (Supabase
-  "Memory api" project, API v3): real co-op rooms for up to 3 guests with their
-  own survivors and own rewards, invite links, guest reconnect, backup-code
-  cloud save restore, Endless / Daily leaderboards and API rate limits. The
-  privacy policy is updated for the online data. The signed 1.3.8 APK and AAB
-  use the internet permission and still bundle every file for offline play.
+  "Memory api" project, API v4): real co-op rooms for up to 3 guests with their
+  own survivors and own rewards, drop-in while a match is playing, lobby host
+  handoff to the oldest guest, invite links, guest reconnect, backup-code cloud
+  save restore, Endless / Daily leaderboards with survivor-group filters and
+  one-time run tokens, profile feedback, opt-in anonymous usage reports,
+  blocked names, blocked fast-run scores and API rate limits. The privacy policy
+  is updated for the new data. Weekly Haunt adds one fixed solo challenge each
+  UTC week. Shawn, Tiff, Jess and Wayne now use skinned GLB figures by reusing
+  the Ivo, Juno, Sable and Kestrel rigs with a tint and scale. The signed 1.4.0
+  APK and AAB use the internet permission and still bundle every file for
+  offline play.
 - The live web build is deployed on GitHub Pages at
   https://itskidd03-byte.github.io/Memory-/ by the `haunte-hall-pages.yml`
   workflow. The game folder also syncs from this repo through
   `haunte-hall-sync.yml`.
-- Paid features are on hold until there is real repeat-player data and Play
-  Billing is set up.
 - The owner-only items still need the owner: real-phone test, Play Console
-  closed test, store upload, and a paid option.
+  closed test, store upload, Google Play Games sign-in cloud save, and Google
+  Play Billing for a cosmetic or supporter pack.

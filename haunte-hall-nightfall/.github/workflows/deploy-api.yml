@@ -1,0 +1,22 @@
+name: Deploy API
+
+# Before running this workflow, add SUPABASE_ACCESS_TOKEN as a GitHub Actions
+# repository secret (Settings -> Secrets and variables -> Actions). Never commit
+# the token or print it in logs.
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run api:deploy
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      - run: npm run live:check

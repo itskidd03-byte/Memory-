@@ -21,6 +21,7 @@ import { expansionSlotPositions } from '../core/RoomLayout.js';
 import { clamp, damp, dist, lerp, CURRENCY_CAP } from '../core/utils.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
 import { CoopGuest } from '../net/CoopGuest.js';
+import { Telemetry } from '../core/Telemetry.js';
 
 const MATCH_PREP = [70, 45, 45, 40, 40];
 const NIGHT_LEN = 78;
@@ -29,6 +30,17 @@ const MAX_SURVIVORS = 9;
 // When a player takes the hunter in Monster Mode, 8 AI survivors fill the dorm.
 const HUNTER_MODE_AI_SURVIVORS = 8;
 const newMatchStats = () => ({ nights: 0, kills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false });
+
+/** ISO 8601 UTC week label and a stable slot that changes every week. */
+function utcWeekInfo(now = new Date()) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const year = d.getUTCFullYear();
+  const start = Date.UTC(year, 0, 1);
+  const week = Math.ceil((((d.getTime() - start) / 86400000) + 1) / 7);
+  return { year, week, label: `${year}-W${String(week).padStart(2, '0')}`, slot: year * 53 + week };
+}
 
 export class Game {
   constructor(canvas) {
@@ -98,6 +110,10 @@ export class Game {
     this.lastCoopReward = null;
     this.coopGuest = false;
     this.guestView = null;
+    this.runToken = null;
+    this._matchGen = 0;
+    this.telemetry = new Telemetry(this);
+    this.telemetry.track('open', {});
     this.tutorial = new Tutorial(this);
     this.input.attach();
     document.addEventListener('visibilitychange', () => {
@@ -210,6 +226,22 @@ export class Game {
     return { date, mapId: MAPS[day % MAPS.length].id, survivorId: 'mara' };
   }
 
+  /** One fixed Haunt List challenge each ISO week (UTC), the same for every player. */
+  weeklyInfo(now = new Date()) {
+    const { label, slot } = utcWeekInfo(now);
+    const list = SCENARIOS.filter((sc) => sc.mode === 'solo');
+    const sc = list[((slot % list.length) + list.length) % list.length] || list[0];
+    return {
+      week: label, scenarioId: sc.id, name: sc.name, mapId: sc.mapId, survivorId: sc.survivorId,
+      nights: sc.nights, mutator: sc.mutator || null, desc: sc.desc
+    };
+  }
+
+  startWeekly() {
+    const w = this.weeklyInfo();
+    this.startMatch({ mode: 'solo', scenarioId: w.scenarioId, weekly: true });
+  }
+
   matchInfo() {
     const diff = this.difficulty && this.difficulty.id !== 'standard' ? ` · ${this.difficulty.name}` : '';
     if (this.mode === 'monster') return `${this.scenario ? this.scenario.name : 'Hunt'} · ${this.aiSurvivors.filter((s) => s.alive).length} survivors left · ${Math.ceil(this.timer)}s`;
@@ -249,10 +281,12 @@ export class Game {
     this.raid = Boolean(opts.raid) && Boolean(this.save.data.raidLayout);
     if (this.raid) { this.mode = 'monster'; this.endless = false; }
     this.daily = opts.daily && !this.raid ? this.dailyInfo() : null;
+    this.weekly = opts.weekly && !this.raid ? this.weeklyInfo() : null;
+    if (this.weekly && !this.scenario) this.scenario = SCENARIOS.find((sc) => sc.id === this.weekly.scenarioId) || null;
     const diffId = opts.difficulty || this.save.settings.difficulty || 'standard';
     this.difficulty = DIFFICULTIES[diffId] || DIFFICULTIES.standard;
-    // Daily runs, Haunt List scenarios and monster hunts keep fixed balance.
-    if (this.mode === 'monster' || this.daily || this.scenario) this.difficulty = DIFFICULTIES.standard;
+    // Daily runs, Weekly Haunt, Haunt List scenarios and monster hunts keep fixed balance.
+    if (this.mode === 'monster' || this.daily || this.weekly || this.scenario) this.difficulty = DIFFICULTIES.standard;
     const mapId = this.raid ? this.save.data.raidLayout.mapId : this.daily ? this.daily.mapId : (this.scenario?.mapId || opts.mapId);
     // Wayne is solo/endless only. Other modes and co-op fall back to Mara.
     const requestedMode = this.raid ? 'monster' : (opts.mode === 'endless' ? 'endless' : (opts.mode || 'solo'));
@@ -326,7 +360,8 @@ export class Game {
 
     if (this.mode === 'solo' && !this.save.data.tutorialDone) this.tutorial.start('survivor');
     else if (this.mode === 'monster' && !this.save.data.monsterGuideDone) this.tutorial.start('monster');
-    if (this.daily) this.ui.toast(`Daily Run ${this.daily.date}. Same map for everyone today.`, 'good');
+    if (this.weekly) this.ui.toast(`Weekly Haunt ${this.weekly.week}: ${this.scenario.name}. New challenge every Monday (UTC).`, 'good');
+    else if (this.daily) this.ui.toast(`Daily Run ${this.daily.date}. Same map for everyone today.`, 'good');
     this.ui.setMode(this.mode);
     this.ui.setAbilities(this.mode === 'monster' ? this.monsterAbilities() : null);
     this.ui.initMinimap(this.world);
@@ -343,10 +378,30 @@ export class Game {
           : 'Find an empty bedroom and press USE to claim it.', this.mode === 'monster' ? 'bad' : 'good');
     this.audio.setTension(this.mode === 'monster' ? 0.8 : 0.1);
     this.matchOpts = opts;
+    const matchGen = this._matchGen;
+    const board = this.daily ? 'daily' : (this.mode === 'solo' && this.endless ? 'endless' : null);
+    if (board && !this.coopGuest) {
+      this._startRunToken({
+        board, mode: this.mode, mapId: this.mapDef.id,
+        survivorId: this.survivorDef.id, monsterId: this.monsterDef?.id || null
+      }, matchGen);
+    }
+    this.telemetry?.track('run_start', {
+      mode: this.daily ? 'daily' : this.endless ? 'endless' : this.mode,
+      mapId: this.mapDef.id, survivorId: this.survivorDef.id
+    });
     if (this.coop) this.online.publishState(buildCoopSnapshot(this)).catch(() => {});
     else if (opts.coop && this.online.isHost) this.ui.toast(`Live link on · room ${this.online.room.code}. Guests can watch and send pings.`, 'good');
     this.save.addStat('matches');
     this.save.save();
+  }
+
+  /** Ask the API for a one-time run token that binds this run's details. */
+  _startRunToken(run, matchGen) {
+    if (!this.online?.startRun) return;
+    this.online.startRun(run).then((res) => {
+      if (res?.token && matchGen === this._matchGen) this.runToken = res.token;
+    }).catch(() => { /* offline: the run stays local */ });
   }
 
   /* ============================== real co-op ============================== */
@@ -376,6 +431,60 @@ export class Game {
     const fill = Math.max(0, MAX_SURVIVORS - 1 - this.coopPlayers.length);
     const aiNote = fill > 0 ? ` AI fills ${fill} survivor spot${fill === 1 ? '' : 's'} for a total of ${MAX_SURVIVORS}.` : '';
     this.ui.toast(`Co-op on: ${names}.${aiNote} A hunter comes at night. You share cash, room, doors, monsters and building.`, 'good');
+  }
+
+  /** Host side: add guests who join while the match is already running, and remove guests who leave. */
+  syncCoopDropIns() {
+    if (!this.coop || this.coopGuest || !this.online?.inRoom || this.mode !== 'solo') return;
+    const guests = (this.online.players || []).filter((p) => p.role === 'guest' && p.id);
+    let changed = false;
+    const guestIds = new Set(guests.map((g) => g.id));
+    for (const p of [...this.coopPlayers]) {
+      if (guestIds.has(p.coopId)) continue;
+      p.alive = false;
+      p.mesh?.removeFromParent?.();
+      this.tempObjects = this.tempObjects.filter((o) => o !== p.mesh);
+      this.coopPlayers = this.coopPlayers.filter((x) => x !== p);
+      this.ui.toast(`${p.name} left the match.`, '');
+      changed = true;
+    }
+    for (const guest of guests) {
+      if (this.coopPlayers.some((p) => p.coopId === guest.id)) continue;
+      if (this.coopPlayers.length >= 3) break;
+      const used = new Set([
+        this.survivorDef?.id,
+        ...this.coopPlayers.map((p) => p.def?.id),
+        ...this.aiSurvivors.filter((b) => b.alive).map((b) => b.def?.id)
+      ].filter(Boolean));
+      const team = aiSurvivorTeam();
+      const def = team.find((s) => !used.has(s.id) && s.unlock <= 1)
+        || team.find((s) => !used.has(s.id))
+        || team.find((s) => s.id !== this.survivorDef?.id)
+        || team[0];
+      const aliveBots = this.aiSurvivors.filter((b) => b.alive);
+      if (1 + this.coopPlayers.length + aliveBots.length >= MAX_SURVIVORS) {
+        const bot = aliveBots[0];
+        if (bot) {
+          bot.alive = false;
+          bot.mesh?.removeFromParent?.();
+          this.tempObjects = this.tempObjects.filter((o) => o !== bot.mesh);
+          this.aiSurvivors = this.aiSurvivors.filter((b) => b !== bot);
+        }
+      }
+      const base = this.player?.alive ? this.player : this.world.start;
+      const spawn = this.world.nearestOpen(base.x + 1.3, base.z + 0.5);
+      const p = new Player(this, def, spawn);
+      p.coopPartner = true;
+      p.coopId = guest.id;
+      p.name = guest.name || 'Guest';
+      p.coopInput = { x: 0, z: 0, sprint: false, at: this.time };
+      p.downIn = 0;
+      this.tempObjects.push(p.mesh);
+      this.coopPlayers.push(p);
+      this.ui.toast(`${p.name} joined the match as ${def.name}.`, 'good');
+      changed = true;
+    }
+    if (changed) this.online.publishState(buildCoopSnapshot(this)).catch(() => {});
   }
 
   /** Route a guest event to that guest's own survivor by public id, then name. */
@@ -591,6 +700,14 @@ export class Game {
     try {
       this.guestView.start(state);
       this.state = 'playing';
+      const isEndless = Boolean(state.endless);
+      const board = state.daily ? 'daily' : isEndless ? 'endless' : null;
+      if (board) {
+        this._startRunToken({
+          board, mode: isEndless ? 'endless' : 'solo', mapId: state.mapId || 'blackwood',
+          survivorId: this.guestView?._guestDef?.id || null, monsterId: null
+        }, this._matchGen);
+      }
     } catch (err) {
       console.error('Co-op join failed', err);
       logError('coop', err);
@@ -625,7 +742,13 @@ export class Game {
       }
       return;
     }
-    if (status === 'live' && state && state.v >= 2 && this.state === 'menu') this.startCoopGuest(state);
+    if (status === 'live' && state && state.v >= 2 && this.state === 'menu') {
+      // Wait for a drop-in guest's own row in a v3 snapshot so they pick the right survivor.
+      const guests = Array.isArray(state.guests) ? state.guests : state.guest ? [state.guest] : [];
+      const myId = this.online.you?.id || '';
+      if (state.v >= 3 && myId && !guests.some((g) => g.id === myId)) return;
+      this.startCoopGuest(state);
+    }
   }
 
   /** Guest side: award local progress, then show the shared result screen. */
@@ -693,13 +816,20 @@ export class Game {
       for (const u of unlocks) rewards.push(`Unlocked: ${u}`);
       const board = state.daily ? 'daily' : isEndless ? 'endless' : null;
       if (board) {
+        const runToken = this.runToken;
+        this.runToken = null;
         this.online?.submitRun({
           name: s.data.profile?.name || 'Survivor', board,
           mode: isEndless ? 'endless' : 'solo', mapId: state.mapId || 'blackwood',
-          survivorId: myDef?.id || null, nights, score: nights,
+          survivorId: myDef?.id || this.guestView?._guestDef?.id || null, nights, score: nights,
+          runToken,
           meta: { coop: true, host: state.host?.name || 'Host', win, survivor: survivorName }
         }).catch(() => { /* offline: the local rewards stay */ });
       }
+      this.telemetry?.track('run_end', {
+        mode: state.daily ? 'daily' : isEndless ? 'endless' : 'solo',
+        mapId: state.mapId || 'blackwood', survivorId: myDef?.id || this.guestView?._guestDef?.id || '', nights, win
+      });
     } else {
       rewards.push('Co-op match ended');
     }
@@ -797,6 +927,9 @@ export class Game {
     this.endless = false;
     this.raid = false;
     this.daily = null;
+    this.weekly = null;
+    this.runToken = null;
+    this._matchGen = (this._matchGen || 0) + 1;
     this.scenario = null;
     this.bannedBuilds = new Set();
     this.pendingMutation = false;
@@ -1867,6 +2000,7 @@ export class Game {
 
   update(dt) {
     this.time += dt;
+    if (this.coop && this.mode === 'solo' && this.state === 'playing') this.syncCoopDropIns();
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 1.6);
     // First-run grace: the prep timer waits while a new survivor reads the guide.
     if (!this.tutorial?.holdPrep?.()) this.timer = Math.max(0, this.timer - dt);
@@ -2588,6 +2722,16 @@ export class Game {
       s.data.daily = d;
       dailyBest = d.best;
     }
+    let weeklyBest = 0;
+    if (this.weekly) {
+      const w = s.data.weekly && s.data.weekly.week === this.weekly.week
+        ? s.data.weekly
+        : { week: this.weekly.week, best: 0, scenarioId: this.weekly.scenarioId };
+      w.best = Math.max(w.best || 0, this.matchStats.nights);
+      w.scenarioId = this.weekly.scenarioId;
+      s.data.weekly = w;
+      weeklyBest = w.best;
+    }
 
     const newAch = [];
     const award = (id, cond) => {
@@ -2601,7 +2745,7 @@ export class Game {
     award('scrapper', (s.stats.scraps || 0) >= 25);
     award('killer', (s.stats.kills || 0) >= 1);
     award('repair', (s.stats.repairs || 0) >= 10);
-    if (this.scenario) {
+    if (this.scenario && !this.weekly) {
       const ch = s.data.challenges || (s.data.challenges = {});
       const prev = ch[this.scenario.id] || { done: false, best: 0 };
       ch[this.scenario.id] = { done: Boolean(prev.done || win), best: Math.max(prev.best || 0, this.matchStats.nights) };
@@ -2637,6 +2781,7 @@ export class Game {
     if (this.scenario) rewards.push(`Challenge: ${this.scenario.name}`);
     if (isEndless) rewards.push(`Endless best: ${bestEndless} nights`);
     if (this.daily) rewards.push(`Daily best: ${dailyBest} nights`);
+    if (this.weekly) rewards.push(`Weekly best: ${weeklyBest} nights`);
     if (win) rewards.push(isMonster ? 'Monster victory' : 'Dawn survived');
     for (const a of newAch) rewards.push(`Achievement: ${a}`);
     if (this.monsterDef && isMonster && win) rewards.push('Monster XP: hunt mastery');
@@ -2668,9 +2813,11 @@ export class Game {
         }));
       if (rooms.length) this.save.data.raidLayout = { mapId: this.mapDef.id, savedAt: Date.now(), rooms };
     }
-    const share = this.daily
-      ? `HAUNTE HALL Daily ${this.daily.date}: ${this.matchStats.nights} nights in ${this.mapDef.name}.`
-      : null;
+    const share = this.weekly
+      ? `HAUNTE HALL Weekly ${this.weekly.week}: ${this.matchStats.nights} nights in ${this.mapDef.name} (${this.scenario?.name || this.weekly.name}).`
+      : this.daily
+        ? `HAUNTE HALL Daily ${this.daily.date}: ${this.matchStats.nights} nights in ${this.mapDef.name}.`
+        : null;
     const recap = this.buildRecap({ win, isMonster });
     this.ui.showResults({ win, title, sub: subText, stats, rewards, share, recap: recap?.text || '' });
     s.addReport({
@@ -2694,14 +2841,20 @@ export class Game {
       if (board) {
         const runName = s.data.profile?.name || 'Survivor';
         const nights = this.matchStats.nights;
+        const runToken = this.runToken;
+        this.runToken = null;
         this.online?.submitRun({
           name: runName, board, mode: this.mode, mapId: this.mapDef?.id || 'blackwood',
           survivorId: this.survivorDef?.id || null, monsterId: this.monsterDef?.id || null,
-          nights, score: nights,
+          nights, score: nights, runToken,
           meta: { kills: this.matchStats.kills || 0, win: Boolean(win), daily: this.daily?.date || null }
         }).catch(() => { /* offline: the run stays local */ });
       }
     }
+    this.telemetry?.track('run_end', {
+      mode: isMonster ? 'monster' : this.daily ? 'daily' : isEndless ? 'endless' : 'solo',
+      mapId: this.mapDef?.id || '', survivorId: this.survivorDef?.id || '', nights: this.matchStats.nights, win: Boolean(win)
+    });
     this.audio.stopAmbient();
   }
 
