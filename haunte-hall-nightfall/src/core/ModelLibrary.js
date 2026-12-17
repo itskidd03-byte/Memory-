@@ -30,6 +30,11 @@ const CORE = [
   ['char:nia', 'characters/survivor_nia.glb'],
   ['char:kestrel', 'characters/survivor_kestrel.glb'],
   ['char:ellis', 'characters/survivor_ellis.glb'],
+  // original survivor models (1.4.x): unique mesh, rig and clips each
+  ['char:shawn', 'characters/survivor_shawn.glb'],
+  ['char:tiff', 'characters/survivor_tiff.glb'],
+  ['char:jess', 'characters/survivor_jess.glb'],
+  ['char:wayne', 'characters/survivor_wayne.glb'],
   // creatures (playable monsters)
   ['mon:stalker', 'creatures/forest_stalker.glb'],
   ['mon:brute', 'creatures/bloated_infected.glb'],

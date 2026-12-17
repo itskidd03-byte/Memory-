@@ -9,7 +9,7 @@ has been done yet.
 The web build is live at https://itskidd03-byte.github.io/Memory-/ and the
 privacy policy is public at
 https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.4.0**.
+`public/privacy.html` and `docs/PRIVACY.md`). The current version is **1.4.1**.
 
 ## 1. What is already set up
 
@@ -88,16 +88,16 @@ Edit `android/app/build.gradle`:
 ```gradle
 defaultConfig {
     applicationId "com.hauntehall.nightfall"
-    versionCode 22
-    versionName "1.4.0"
+    versionCode 23
+    versionName "1.4.1"
     minSdkVersion 26
     targetSdkVersion 37
 }
 ```
 
 Increase `versionCode` by 1 for every upload. Never reuse a code. `versionName`
-is the public version string. The workspace is already at `versionCode 22` and
-`versionName "1.4.0"`, which matches `package.json`.
+is the public version string. The workspace is already at `versionCode 23` and
+`versionName "1.4.1"`, which matches `package.json`.
 
 ## 5. Create a signing keystore (once)
 
@@ -224,7 +224,7 @@ keystore for every future update; losing it blocks updates.
       touch size, audio start after the first tap, pause/resume, the Android
       back button, saves after closing the app, and audio after a phone call
       or app switch.
-- [ ] Check the version in the AAB: `versionCode 22`, `versionName 1.4.0`.
+- [ ] Check the version in the AAB: `versionCode 23`, `versionName 1.4.1`.
 
 ## 8. Listing text
 
@@ -300,9 +300,9 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   airplane mode, showed the menu and no crash appeared in logcat
   (`shots/emu130-online-boot.png`, `shots/emu130-offline-boot.png`). Earlier
   1.2.0 emulator checks opened the survivor select screen by touch and hosted
-  an online room. The 1.4.0 build is
-  `builds/android/HaunteHall-1.4.0-release.aab` and
-  `builds/android/HaunteHall-1.4.0-release.apk` (signed with the same key and
+  an online room. The 1.4.1 build is
+  `builds/android/HaunteHall-1.4.1-release.aab` and
+  `builds/android/HaunteHall-1.4.1-release.apk` (signed with the same key and
   the `INTERNET` permission). It was built and signature-checked here, but it
   has not been installed on a phone or emulator in this environment.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
@@ -330,8 +330,10 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   one-time run tokens, profile feedback, opt-in anonymous usage reports,
   blocked names, blocked fast-run scores and API rate limits. The privacy policy
   is updated for the new data. Weekly Haunt adds one fixed solo challenge each
-  UTC week. Shawn, Tiff, Jess and Wayne now use skinned GLB figures by reusing
-  the Ivo, Juno, Sable and Kestrel rigs with a tint and scale. The signed 1.4.0
+  UTC week. Shawn, Tiff, Jess and Wayne now use original skinned GLB figures
+  with their own rigs, meshes and clips (1,514–1,954 triangles, CC0); the
+  earlier tinted/scaled reuse of the Ivo, Juno, Sable and Kestrel rigs stays as
+  fallback. The signed 1.4.1
   APK and AAB use the internet permission and still bundle every file for
   offline play.
 - The live web build is deployed on GitHub Pages at

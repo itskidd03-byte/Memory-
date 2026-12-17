@@ -1,7 +1,7 @@
 {
   "name": "haunte-hall",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "type": "module",
   "description": "HAUNTE HALL - Nightfall. Enhanced low-poly 3D horror survival and tower defense.",
   "scripts": {

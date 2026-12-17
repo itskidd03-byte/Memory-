@@ -179,11 +179,12 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   corrupt-save recovery and a storage-full warning.
   Permanent progression unlocks variety, not raw power.
 - **Presentation:** imported GLB art with procedural fallbacks — all 14
-  survivors use skinned Grab3D survivor figures (CC0) with skeletal clips.
-  Shawn, Tiff, Jess and Wayne reuse the Ivo, Juno, Sable and Kestrel rigs with
-  an HSL tint and scale, and keep their low-poly rigs as fallback, until custom
-  models exist; each role still has its own colours, height, build and
-  accessories. Articulated monsters, the skinned flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
+  survivors use skinned figures with skeletal clips. The ten original survivors
+  use Grab3D figures (CC0). Shawn, Tiff, Jess and Wayne use original skinned
+  low-poly models built for Haunte Hall (CC0): each has its own mesh, rig,
+  clips and silhouette (hat and coat tails, wraps and ponytail, shield and
+  pauldrons, hood and ragged cloak). The earlier tinted/scaled Grab3D rigs and
+  the procedural low-poly rigs remain as fallbacks. Articulated monsters, the skinned flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
   sculpt, with vertex-colour mottling), a real gothic bed, a user-supplied
   sci-fi turret and missile battery, portable generator, real ores, library
   stations and door leaves that change at every upgrade (nine more library
@@ -420,7 +421,7 @@ allows.
 ## Known limitations
 
 - The 1.3.0 release was tested on an Android 15 emulator only (boot online
-  and offline). The 1.4.0 APK/AAB was built and signature-checked here, but it
+  and offline). The 1.4.1 APK/AAB was built and signature-checked here, but it
   has not been installed on a phone or emulator. Real-phone and Play Console
   closed-test checks remain: touch size, frame rate, heat, audio start, saves
   after a full restart and the back button on a phone.
@@ -437,13 +438,15 @@ allows.
   rows are worked out and saved on the guest's own device, so they are not
   server-verified. Offline play is unaffected.
 - All 14 survivors are skinned meshes with skeletal clips (idle, walk, run,
-  grasp). Wayne, Shawn, Tiff and Jess reuse the Ivo, Juno, Sable and Kestrel
-  rigs with an HSL tint and scale, so they do not yet have unique silhouettes.
+  grasp). The ten original survivors are 8k–11.5k triangle Grab3D figures
+  (AI-assisted) reduced from ~300k source meshes, so fine facial detail is
+  limited. Shawn, Tiff, Jess and Wayne are original 1.5k–2k triangle low-poly
+  figures with their own 24–26 bone rigs and silhouettes; they use vertex
+  colours and flat low-poly shapes instead of painted textures. Their earlier
+  tinted/scaled Grab3D rigs stay as fallback when a new GLB is missing.
   Most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked
-  clips. Survivor figures are 8k–11.5k triangles reduced from ~300k source
-  meshes (Grab3D, AI-assisted), so fine facial detail is limited. The 68
-  library-only models (older survivor figures, extra weapons, doors, buildings,
+  clips. The 68 library-only models (older survivor figures, extra weapons, doors, buildings,
   weather effects, resources, the jukebox, the earlier Butcher and Nightmare
   figures) load on demand; many are wired into doors, ores, stations, room
   dressing and wildlife.

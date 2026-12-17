@@ -7,13 +7,15 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
 (`doors/`, `interiors/`, `furniture/`, `props/`), `environment/` (`trees/`,
 `plants/`, `rocks/`), `weather/`, `resources/` and `materials/`.
 
-- **120 GLB models + 17 `.lod1.glb` files** (model folder 43 MB), plus **12 PBR
+- **124 GLB models + 17 `.lod1.glb` files** (model folder 45 MB), plus **12 PBR
   material sets = 1.4 MB** (512 px JPG).
 - **Sources:** [3DAssets.dev](https://3dassets.dev/) (direct GLB downloads,
   CC0 1.0 Universal), [Poly Haven](https://polyhaven.com/) (CC0, 1k glTF
   converted to GLB), [ambientCG](https://ambientcg.com/) (CC0, 1K-JPG zips
   resized to 512 px), [Grab3D](https://grab3d.com/) (CC0 1.0 Universal,
-  ten rigged human figures; licence: https://grab3d.com/license/) and five
+  ten rigged human figures; licence: https://grab3d.com/license/), four
+  original skinned survivor models built for Haunte Hall (CC0 1.0 Universal,
+  see the Characters section) and five
   user-supplied models from Samsung Quick Share files supplied by the project
   owner: the earlier [Quick Share pack](https://quickshare.samsungcloud.com/7S8PKYx9NhgN),
   `evil.zip` (Nightmare) and a missile turret FBX (Missile Battery).
@@ -27,11 +29,11 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
 
 ### How the library stays light
 
-- `src/core/ModelLibrary.js` holds **120 keys**: **52 core models preload at
-  boot (17.4 MiB)** and **68 library-only keys (18.1 MiB) load on demand**
+- `src/core/ModelLibrary.js` holds **124 keys**: **56 core models preload at
+  boot (18.8 MiB)** and **68 library-only keys (18.1 MiB) load on demand**
   with `window.__models.load(key)`, so they cost nothing until a feature uses
-  them. The ten survivor GLBs total 3.9 MB; the eight older survivor figures
-  moved to library-only keys. Five user-supplied models come from Quick Share
+  them. The fourteen survivor GLBs total 5.2 MiB (the four new original models
+  add 1.37 MiB); the eight older survivor figures moved to library-only keys. Five user-supplied models come from Quick Share
   files: the Butcher (`flayed_butcher.glb`, core, 1.17 MB), the turret
   (`turret_turel.glb`, core, 173 KB), the jukebox (`jukebox.glb`, library only,
   617 KB, loaded by `Dressing.js` in the cafeteria), the Nightmare
@@ -67,7 +69,7 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
 
 ### What is wired into play
 
-- **Survivors:** every one of the ten survivor roles has its own real, skinned
+- **Survivors:** the ten original survivor roles each have a real, skinned
   human figure from [Grab3D](https://grab3d.com/) (CC0 1.0 Universal,
   AI-assisted; see the Characters table). Each role has its own look, hair,
   clothing colour, height and build — builds run from slim (Nia 0.94 × 0.95)
@@ -76,8 +78,20 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
   texture, smooth normals and **8,000–11,538 triangles** (the old 3DAssets
   figures were 13k–16k). Scars and tattoo marks are painted into the colour
   atlas where the UV layout allows it (cheek, brow or jaw scars, forearm
-  sleeves, neck bars). AI bots also use these figures. The eight older 3DAssets
-  figures are now library-only keys (`lib:char_*`).
+  sleeves, neck bars).
+  Shawn, Tiff, Jess and Wayne have their own original low-poly skinned models
+  (CC0 1.0 Universal, built for this game; one skinned mesh with vertex
+  colours, no texture files, 24–26 bones, `idle` / `walk` / `run` / `grasp`
+  clips, **1,514–1,954 triangles**). Each has a distinct silhouette: Shawn's
+  wide-brim hat, split coat tails, satchel and ledger; Tiff's broad bare arms,
+  bandage wraps, knuckle guards and two-bone ponytail; Jess's layered
+  pauldrons, half helm, tassets, greaves and strapped tower shield; Wayne's
+  gaunt hooded shape, three-bone ragged cloak and glowing cyan shards.
+  If one of these GLBs is missing, `SURVIVOR_MODEL_FALLBACK` in
+  `src/core/Assets.js` uses the earlier tinted/scaled reused Grab3D rig (Ivo,
+  Juno, Sable, Kestrel); if that is missing too, the procedural `Character` rig
+  is used. AI bots also use these figures. The eight older 3DAssets figures are
+  now library-only keys (`lib:char_*`).
 - **Monsters:** stalker, brute, screamer, phantom (translucent violet tint) and
   Nightmare use animated creature GLBs. The Nightmare (`nightmare.glb`,
   user-supplied from `evil.zip`) is a horned executioner with a sword and a
@@ -284,14 +298,32 @@ are painted into the colour atlas.
 | Guitarist (rigged) | `survivor_ivo.glb` | `char:ivo` | [Grab3D guitarist](https://grab3d.com/models/characters/guitarist/) | CC0 1.0 Universal, AI-assisted | 8000 | 367 KB | Wired: survivor Ivo (long dark hair, leather jacket, guitar on back, neck bars, forearm marks) |
 | Mechanic (rigged) | `survivor_theo.glb` | `char:theo` | [Grab3D mechanic](https://grab3d.com/models/characters/mechanic/) | CC0 1.0 Universal, AI-assisted | 8000 | 357 KB | Wired: survivor Theo (overalls, grey moustache, sleeve + cheek scar) |
 
-**Newer survivors (1.4.0) reuse these same CC0 rigs.** No new GLB files were
-added. Shawn, Tiff, Jess and Wayne are built from the existing core figures
-listed below with an HSL tint and body scale in `SURVIVOR_MODEL` in
-`src/core/Assets.js`. This gives them the same skeletal idle/walk/run clips as
-the original ten until custom source models exist. Their procedural low-poly
-`Character` rigs remain as the offline/missing-model fallback.
+**Original survivor figures (built for Haunte Hall, CC0 1.0 Universal).**
+Shawn, Tiff, Jess and Wayne each have an original skinned GLB under
+`characters/`. These are new assets made for this project, not third-party
+files: generated by `scripts/build-survivor-models.mjs` with
+`@gltf-transform/core` (no image textures, no morph targets). Each figure has
+one vertex-coloured skinned body mesh, an optional emissive accent primitive
+(Jess's emblem, Wayne's shards and eyes, Shawn's buckle and clasp), its own
+joint chain with character-prefixed bone names, and baked `idle` (2.4 s),
+`walk` (1.05 s), `run` (0.68 s) and `grasp` (1.2 s) clips. All four files pass
+`gltf-validator` with 0 errors and 0 warnings. `SURVIVOR_MODEL` in
+`src/core/Assets.js` sets the group scale shown below.
 
-| Survivor | Reuses key / file | Tint | Size (w, h, d) |
+| Asset | File | Key | Source | Licence | Tris | Size | Use in game |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Shawn, Broker (original) | `survivor_shawn.glb` | `char:shawn` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1514 | 313 KB | Primary Shawn figure: slate coat with gold trim, wide-brim hat, split coat tails, satchel and ledger. 24 joints, 2.02 m (scaled 0.92 = 1.86 m) |
+| Tiff, Bruiser (original) | `survivor_tiff.glb` | `char:tiff` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1540 | 321 KB | Primary Tiff figure: broad shoulders, crimson wrap top, bandage wraps, knuckle guards, two-bone ponytail. 25 joints, 1.77 m (scaled 0.96 = 1.70 m) |
+| Jess, Guardian (original) | `survivor_jess.glb` | `char:jess` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1954 | 394 KB | Primary Jess figure: layered pauldrons, half helm, tassets, greaves, strapped tower shield with teal emblem. 24 joints, 1.82 m (scaled 0.95 = 1.73 m) |
+| Wayne, Cursed (original) | `survivor_wayne.glb` | `char:wayne` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1814 | 371 KB | Primary Wayne figure: gaunt hooded shape, three-bone ragged cloak, glowing cyan eyes and chest/brow shards. 26 joints, 2.05 m (scaled 0.94 = 1.93 m) |
+
+**Fallback for the four newer survivors:** if a new GLB is missing or does not
+load, `SURVIVOR_MODEL_FALLBACK` in `src/core/Assets.js` uses the earlier
+reused Grab3D rigs with an HSL tint and body scale. These are the same CC0
+figures as the original ten. If those are missing too, the procedural
+`Character` rig is the last fallback.
+
+| Survivor | Fallback key / file | Tint | Size (w, h, d) |
 | --- | --- | --- | --- |
 | Shawn | `char:ivo` / `survivor_ivo.glb` | warm gold (hue 0.09, sat 0.55) | 0.96, 1.0, 0.96 |
 | Tiff | `char:juno` / `survivor_juno.glb` | crimson (hue -0.02, sat 0.55) | 1.03, 1.0, 1.03 |
@@ -430,6 +462,17 @@ the original ten until custom source models exist. Their procedural low-poly
 Material sets total: 1.37 MB.
 ## How files were built
 
+- **Original survivor models (Shawn, Tiff, Jess, Wayne):** built with
+  `@gltf-transform/core` by `node scripts/build-survivor-models.mjs`. Each
+  figure is assembled from low-poly boxes, cylinders, spheres, cones and
+  octahedra with vertex colours (linear `COLOR_0`); every part is weighted to
+  one joint of a bespoke 24–26 bone skeleton with inverse bind matrices. The
+  script writes four loopable clips (`idle`, `walk`, `run`, `grasp`) as
+  rotation channels on the bones plus a `Hips` translation channel, and adds
+  an emissive accent primitive where needed. Files are self-contained GLBs
+  with no images, no Draco and no Meshopt. Regenerate them any time with
+  `node scripts/build-survivor-models.mjs`; the output paths are
+  `public/assets/models/characters/survivor_{shawn,tiff,jess,wayne}.glb`.
 - **User-supplied models (Samsung Quick Share files):** converted with three.js
   `FBXLoader` / `GLTFExporter`, `gltf-transform` and `meshoptimizer`.
   `Monster_4` (Unity package): the low-poly skinned meshes are kept (30,016
@@ -506,8 +549,9 @@ alarms, roars, UI clicks) are synthesised at runtime in `src/systems/Audio.js`.
 
 All models and texture sets listed above are CC0 (3DAssets.dev CC0 1.0
 Universal, Poly Haven CC0, ambientCG CC0, Grab3D CC0 1.0 Universal — Grab3D
-characters are AI-assisted, see the Characters section), apart from the five
-user-supplied Quick Share models (The Butcher, the Turel turret, the jukebox,
-the Nightmare and the Missile Battery). Attribution is not required for CC0
-assets; the source links are kept so each artist can be credited. Music:
-crazykidd (see `docs/CREDITS.md`).
+characters are AI-assisted, see the Characters section — and the four original
+survivor models made for Haunte Hall, released under CC0 1.0 Universal),
+apart from the five user-supplied Quick Share models (The Butcher, the Turel
+turret, the jukebox, the Nightmare and the Missile Battery). Attribution is not
+required for CC0 assets; the source links are kept so each artist can be
+credited. Music: crazykidd (see `docs/CREDITS.md`).

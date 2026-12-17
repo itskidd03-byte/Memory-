@@ -518,16 +518,17 @@ export class Character {
  * Survivor and monster factories
  * ========================================================================= */
 export function buildSurvivor(def, opts = {}) {
-  const spec = SURVIVOR_MODEL[def.id];
-  if (spec) {
+  for (const table of [SURVIVOR_MODEL, SURVIVOR_MODEL_FALLBACK]) {
+    const spec = table[def.id];
+    if (!spec) continue;
     const model = ModelLibrary.get(spec.key, { lod: true });
-    if (model) {
-      if (spec.tint) applyColorShift(model, spec.tint);
-      const ch = new GLBCharacter(def, model, spec.key, opts);
-      if (spec.size) ch.group.scale.set(spec.size[0], spec.size[1], spec.size[2]);
-      ch.group.userData.kind = 'survivor';
-      return ch;
-    }
+    if (!model) continue;
+    if (spec.tint) applyColorShift(model, spec.tint);
+    const ch = new GLBCharacter(def, model, spec.key, opts);
+    if (spec.size) ch.group.scale.set(spec.size[0], spec.size[1], spec.size[2]);
+    ch.group.userData.kind = 'survivor';
+    ch.modelKey = spec.key;
+    return ch;
   }
   const ch = new Character({
     skin: def.skin, hair: def.hair, shirt: def.shirt, pants: def.pants,
@@ -1426,13 +1427,21 @@ const SURVIVOR_MODEL = {
   bram: { key: 'char:bram', size: [1.09, 1.01, 1.09] },       // white beard, rain jacket, stocky 1.78 m
   nia: { key: 'char:nia', size: [0.94, 0.95, 0.94] },         // athlete, light 1.63 m
   kestrel: { key: 'char:kestrel', size: [0.96, 1.01, 0.96] }, // shaved head, techwear, tall lean 1.84 m
-  // Newer survivors reuse the core skinned CC0 figures with a code-side HSL
-  // tint and body size, so they keep full skeletal walk/run/idle clips until
-  // custom source models exist. The procedural Character rig stays as fallback.
-  shawn: { key: 'char:ivo', size: [0.96, 1.0, 0.96], tint: { hue: 0.09, sat: 0.55, light: 0.0 } },      // leather jacket, warm gold
-  tiff: { key: 'char:juno', size: [1.03, 1.0, 1.03], tint: { hue: -0.02, sat: 0.55, light: 0.0 } },    // fit mechanic, crimson
-  jess: { key: 'char:sable', size: [1.0, 1.0, 1.0], tint: { hue: 0.47, sat: 0.45, light: 0.02 } },     // combat medic, cool teal
-  wayne: { key: 'char:kestrel', size: [0.97, 1.01, 0.97], tint: { hue: 0.53, sat: 0.42, light: 0.03 } } // techwear, pale cyan-blue
+  // Original skinned models built for Haunte Hall (CC0): unique mesh, rig and
+  // idle/walk/run/grasp clips per survivor, authored by scripts/build-survivor-models.mjs.
+  shawn: { key: 'char:shawn', size: [0.92, 0.92, 0.92] },   // broker: slate coat, gold trim, wide-brim hat
+  tiff: { key: 'char:tiff', size: [0.96, 0.96, 0.96] },     // bruiser: broad shoulders, wraps, ponytail
+  jess: { key: 'char:jess', size: [0.95, 0.95, 0.95] },     // guardian: pauldrons, helm, tower shield
+  wayne: { key: 'char:wayne', size: [0.94, 0.94, 0.94] }    // cursed: gaunt hooded cloak, cyan shards
+};
+
+// Fallback for the four newer survivors: the earlier tinted/scaled reuse of
+// core CC0 figures, used only if the new GLB is missing or fails to load.
+const SURVIVOR_MODEL_FALLBACK = {
+  shawn: { key: 'char:ivo', size: [0.96, 1.0, 0.96], tint: { hue: 0.09, sat: 0.55, light: 0.0 } },
+  tiff: { key: 'char:juno', size: [1.03, 1.0, 1.03], tint: { hue: -0.02, sat: 0.55, light: 0.0 } },
+  jess: { key: 'char:sable', size: [1.0, 1.0, 1.0], tint: { hue: 0.47, sat: 0.45, light: 0.02 } },
+  wayne: { key: 'char:kestrel', size: [0.97, 1.01, 0.97], tint: { hue: 0.53, sat: 0.42, light: 0.03 } }
 };
 
 const MONSTER_MODEL = {
