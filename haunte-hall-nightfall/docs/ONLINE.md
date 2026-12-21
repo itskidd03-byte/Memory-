@@ -117,6 +117,10 @@ player key; the raw key never leaves the server.
   co-op guest run end, quitting a run and prestige; **SYNC SCORE** sends them
   at any time. The server stores the higher of the saved and sent values, so a
   total never goes down.
+- **PROFILE** shows your account and your base stats. When you are logged out,
+  it has the **LOG IN** and **CREATE ACCOUNT** options. When you are logged in,
+  it shows your username, money made, research points and prestige, with
+  **SYNC SCORE** and **LOG OUT**.
 - **PUBLIC SCORE BOARD** is visible to every player without a login. It shows
   the top 10 usernames by **MOST CASH**, **MOST RESEARCH** or **MOST
   PRESTIGE**, with each player's money made, research points and prestige

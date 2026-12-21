@@ -241,7 +241,7 @@ export class UI {
     document.querySelectorAll('[data-skill-tab]').forEach((el) => {
       el.addEventListener('click', () => { this.game.audio.play('click'); this.setSkillTab(el.dataset.skillTab); });
     });
-    $('btn-profile').addEventListener('click', () => this.openProfile());
+    $('btn-profile').addEventListener('click', () => { this.profileAccountNotice = { text: '', bad: false }; this.openProfile(); });
     $('btn-genie')?.addEventListener('click', () => {
       this.game.audio.play('click');
       this.game.useGenieBottle();
@@ -3242,12 +3242,94 @@ export class UI {
     });
   }
 
+  _profileAccountHtml() {
+    const online = this.game.online;
+    const account = online?.account || null;
+    const progress = this.game.accountProgress ? this.game.accountProgress() : { cash: 0, research: 0, prestige: 0 };
+    const notice = this.profileAccountNotice || { text: '', bad: false };
+    const msg = `<p class="online-note" id="profile-account-msg" style="color:${notice.bad ? 'var(--blood)' : 'var(--teal)'}">${esc(notice.text || '')}</p>`;
+    if (account) {
+      return `
+        <h4>ACCOUNT</h4>
+        <p class="muted small">Signed in as <b>${esc(account.username)}</b>.</p>
+        <div class="stats-list">
+          <div class="row"><span>Money made</span><b>${this._accountCash(progress.cash)}</b></div>
+          <div class="row"><span>Research points</span><b>${this._accountCash(progress.research)}</b></div>
+          <div class="row"><span>Prestige</span><b>${Math.max(0, Math.floor(Number(progress.prestige) || 0))}</b></div>
+        </div>
+        <div class="panel-actions" style="justify-content:flex-start"><button id="btn-profile-sync" class="primary">SYNC SCORE</button><button id="btn-profile-logout">LOG OUT</button></div>
+        <p class="muted small">Your totals cover all regular modes. They update on the public board when a run ends and when you prestige.</p>
+        ${msg}`;
+    }
+    return `
+      <h4>ACCOUNT</h4>
+      <p class="muted small">Log in or create an account to put your username on the public score board. Your password is stored as a hash on the server, never as plain text.</p>
+      <label class="online-label" for="profile-account-username">USERNAME</label>
+      <input id="profile-account-username" class="online-input" maxlength="20" placeholder="3-20 letters, numbers, _ . -" autocomplete="username" autocapitalize="none" spellcheck="false" />
+      <label class="online-label" for="profile-account-password">PASSWORD</label>
+      <input id="profile-account-password" class="online-input" type="password" maxlength="72" placeholder="At least 6 characters" autocomplete="current-password" />
+      <div class="panel-actions" style="justify-content:flex-start"><button id="btn-profile-login" class="primary">LOG IN</button><button id="btn-profile-register">CREATE ACCOUNT</button></div>
+      ${msg}`;
+  }
+
+  _bindProfileAccount() {
+    const online = this.game.online;
+    if (!online || !$('profile-account-msg')?.isConnected) return;
+    const setMsg = (text, bad = true) => {
+      this.profileAccountNotice = { text: text || '', bad };
+      const el = $('profile-account-msg');
+      if (!el) return;
+      el.textContent = text || '';
+      el.style.color = bad ? 'var(--blood)' : 'var(--teal)';
+    };
+    const submit = async (mode) => {
+      const username = $('profile-account-username')?.value || '';
+      const password = $('profile-account-password')?.value || '';
+      const buttons = [$('btn-profile-login'), $('btn-profile-register')];
+      for (const b of buttons) if (b) b.disabled = true;
+      setMsg(mode === 'register' ? 'Creating your account…' : 'Logging in…', false);
+      try {
+        if (mode === 'register') await online.registerAccount(username, password);
+        else await online.loginAccount(username, password);
+        await this.game.syncAccountProgress?.();
+        this.profileAccountNotice = { text: `Signed in as ${online.account?.username || username}. Your score is on the public board.`, bad: false };
+        this.openProfile();
+      } catch (err) {
+        setMsg(err.message || 'Could not sign in.');
+        for (const b of buttons) if (b) b.disabled = false;
+      }
+    };
+    $('btn-profile-login')?.addEventListener('click', () => submit('login'));
+    $('btn-profile-register')?.addEventListener('click', () => submit('register'));
+    $('profile-account-password')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit('login'); });
+    $('btn-profile-logout')?.addEventListener('click', async () => {
+      await online.logoutAccount();
+      this.profileAccountNotice = { text: 'Logged out. Log in again to update your score.', bad: false };
+      this.openProfile();
+    });
+    $('btn-profile-sync')?.addEventListener('click', async () => {
+      const btn = $('btn-profile-sync');
+      if (btn) btn.disabled = true;
+      setMsg('Saving your score…', false);
+      const acc = await this.game.syncAccountProgress?.();
+      if (acc) {
+        this.profileAccountNotice = { text: `Score saved: ${this._accountCash(acc.cash)} cash · ${this._accountCash(acc.research)} research · Prestige ${acc.prestige}.`, bad: false };
+        this.openProfile();
+      } else {
+        setMsg('Could not save your score. Check your internet connection and try again.');
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
   openProfile() {
     const s = this.game.save;
     const st = s.stats;
     const next = s.xpToNext();
     const achCount = Object.keys(s.achievements).length;
     this.showInfo('PROFILE', `
+      ${this._profileAccountHtml()}
+      <h4>BASE STATS</h4>
       <div class="stats-list">
         <div class="row"><span>Level</span><b>${s.level} / 100</b></div>
         <div class="row"><span>Prestige</span><b>${prestigeLevel(s)}</b></div>
@@ -3313,6 +3395,7 @@ export class UI {
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     });
     $('btn-import-save')?.addEventListener('click', () => $('import-save-file')?.click());
+    this._bindProfileAccount();
     $('btn-copy-errors')?.addEventListener('click', () => this.copyErrorReport());
     $('btn-clear-errors')?.addEventListener('click', () => {
       this.game.clearErrors();

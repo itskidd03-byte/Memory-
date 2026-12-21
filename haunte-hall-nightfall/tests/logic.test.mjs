@@ -1570,18 +1570,43 @@ test('orientation setting saves portrait or landscape and sanitizes bad values',
   }
 });
 
-test('version 1.6.35 is shown at the bottom and matches Android and web builds', () => {
+test('profile tab shows account and base stats, with login or create account when logged out', () => {
+  const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
+  const accountStart = ui.indexOf('_profileAccountHtml() {');
+  const accountEnd = ui.indexOf('_bindProfileAccount() {', accountStart);
+  assert.ok(accountStart > 0 && accountEnd > accountStart);
+  const accountHtml = ui.slice(accountStart, accountEnd);
+  assert.ok(accountHtml.includes('<h4>ACCOUNT</h4>'));
+  assert.ok(accountHtml.includes('Signed in as'));
+  assert.ok(accountHtml.includes('Money made'));
+  assert.ok(accountHtml.includes('Research points'));
+  assert.ok(accountHtml.includes('id="btn-profile-sync"'));
+  assert.ok(accountHtml.includes('id="btn-profile-logout"'));
+  assert.ok(accountHtml.includes('id="profile-account-username"'));
+  assert.ok(accountHtml.includes('id="profile-account-password"'));
+  assert.ok(accountHtml.includes('id="btn-profile-login"'));
+  assert.ok(accountHtml.includes('id="btn-profile-register"'));
+  const openStart = ui.indexOf('openProfile() {');
+  const openEnd = ui.indexOf('\n  openAchievements() {', openStart);
+  assert.ok(openStart > 0 && openEnd > openStart);
+  const openBody = ui.slice(openStart, openEnd);
+  assert.ok(openBody.includes('this._profileAccountHtml()'));
+  assert.ok(openBody.includes('<h4>BASE STATS</h4>'));
+  assert.ok(openBody.includes('this._bindProfileAccount();'));
+});
+
+test('version 1.6.36 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.6.35');
+  assert.equal(pkg.version, '1.6.36');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+64/);
-  assert.match(gradle, /versionName\s+"1\.6\.35"/);
+  assert.match(gradle, /versionCode\s+65/);
+  assert.match(gradle, /versionName\s+"1\.6\.36"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.6.35'));
-  assert.ok(html.includes('HAUNTE HALL v1.6.35'));
+  assert.ok(html.includes('v1.6.36'));
+  assert.ok(html.includes('HAUNTE HALL v1.6.36'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));

@@ -1,17 +1,23 @@
 {
-  "version": "1.6.35",
-  "versionCode": 64,
-  "size": 157169397,
-  "sha256": "ff0e5935f555bbc780a0cf4f58be8221dbcedec88a94e37f121e2327885b667e",
+  "version": "1.6.36",
+  "versionCode": 65,
+  "size": 304989844,
+  "sha256": "aa6a4b32d24873b425df7378443a3085acdf219bb7dc5eaf90fcd011ba12bf67",
   "partSize": 24000000,
   "parts": [
-    "updates/HaunteHall-1.6.35.apk.part00",
-    "updates/HaunteHall-1.6.35.apk.part01",
-    "updates/HaunteHall-1.6.35.apk.part02",
-    "updates/HaunteHall-1.6.35.apk.part03",
-    "updates/HaunteHall-1.6.35.apk.part04",
-    "updates/HaunteHall-1.6.35.apk.part05",
-    "updates/HaunteHall-1.6.35.apk.part06"
+    "updates/HaunteHall-1.6.36.apk.part00",
+    "updates/HaunteHall-1.6.36.apk.part01",
+    "updates/HaunteHall-1.6.36.apk.part02",
+    "updates/HaunteHall-1.6.36.apk.part03",
+    "updates/HaunteHall-1.6.36.apk.part04",
+    "updates/HaunteHall-1.6.36.apk.part05",
+    "updates/HaunteHall-1.6.36.apk.part06",
+    "updates/HaunteHall-1.6.36.apk.part07",
+    "updates/HaunteHall-1.6.36.apk.part08",
+    "updates/HaunteHall-1.6.36.apk.part09",
+    "updates/HaunteHall-1.6.36.apk.part10",
+    "updates/HaunteHall-1.6.36.apk.part11",
+    "updates/HaunteHall-1.6.36.apk.part12"
   ],
   "page": "https://itskidd03-byte.github.io/Memory-/"
 }
