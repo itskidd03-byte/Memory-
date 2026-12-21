@@ -556,6 +556,99 @@ test('co-op sync falls back to the separate calls on an older API', async () => 
   assert.equal(inputCall.body.payload.mx, 1);
 });
 
+test('accounts: register, login, stored session, score sync and public board', async () => {
+  const local = new Map();
+  const fake = {
+    getItem: (k) => (local.has(k) ? local.get(k) : null),
+    setItem: (k, v) => local.set(k, String(v)),
+    removeItem: (k) => local.delete(k)
+  };
+  const prevLS = globalThis.localStorage;
+  globalThis.localStorage = fake;
+  try {
+    let meToken = 'b'.repeat(64);
+    const { fetch, calls } = mockFetch((action, body) => {
+      if (action === 'account.register') {
+        if (body.username !== 'NewPlayer') return { status: 400, data: { error: 'Username must be 3-20 letters, numbers, _ . or -.' } };
+        return { ok: true, token: 'a'.repeat(64), account: { username: body.username, cash: 0, prestige: 0 } };
+      }
+      if (action === 'account.login') {
+        if (body.password !== 'secret1') return { status: 401, data: { error: 'Wrong username or password.' } };
+        return { ok: true, token: meToken, account: { username: 'Mara', cash: 1200, prestige: 2 } };
+      }
+      if (action === 'account.me') {
+        if (body.token !== meToken) return { status: 401, data: { error: 'Login expired. Log in again.' } };
+        return { ok: true, account: { username: 'Mara', cash: 1500, prestige: 3 } };
+      }
+      if (action === 'account.sync') {
+        return { ok: true, account: { username: 'Mara', cash: Math.max(1500, body.cash), prestige: Math.max(3, body.prestige) } };
+      }
+      if (action === 'account.board') {
+        return {
+          ok: true, sort: body.sort,
+          accounts: [
+            { rank: 1, username: 'Mara', cash: 5000, prestige: 4 },
+            { rank: 2, username: 'NewPlayer', cash: 1200, prestige: 0 }
+          ]
+        };
+      }
+      if (action === 'account.logout') return { ok: true };
+      return { ok: true };
+    });
+
+    const c = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    assert.equal(c.account, null);
+    assert.equal(c.loggedIn, false);
+    await assert.rejects(() => c.registerAccount('bad name!', 'secret1'), /Username must be/);
+    const reg = await c.registerAccount('NewPlayer', 'secret1');
+    assert.equal(reg.token, 'a'.repeat(64));
+    assert.equal(c.account.username, 'NewPlayer');
+    assert.equal(c.loggedIn, true);
+    assert.equal(JSON.parse(local.get('hauntehall.account.v1')).token, 'a'.repeat(64));
+
+    const out = await c.logoutAccount();
+    assert.equal(out.ok, true);
+    assert.equal(c.account, null);
+    assert.equal(local.has('hauntehall.account.v1'), false);
+
+    await assert.rejects(() => c.loginAccount('Mara', 'wrong'), /Wrong username or password/);
+    const login = await c.loginAccount('Mara', 'secret1');
+    assert.equal(login.account.cash, 1200);
+    assert.equal(c.account.token, meToken);
+
+    // A reload keeps the session and resumes it.
+    const c2 = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    assert.equal(c2.account.username, 'Mara');
+    const resumed = await c2.resumeAccount();
+    assert.equal(resumed.cash, 1500);
+    assert.equal(c2.account.prestige, 3);
+
+    const synced = await c2.syncAccount({ cash: 5000, prestige: 4 });
+    assert.equal(synced.cash, 5000);
+    assert.equal(synced.prestige, 4);
+    assert.ok(calls.some((call) => call.action === 'account.sync' && call.body.cash === 5000 && call.body.prestige === 4));
+
+    const board = await c2.fetchAccountBoard('prestige', 10);
+    assert.equal(board[0].username, 'Mara');
+    assert.equal(board[0].prestige, 4);
+    assert.ok(calls.some((call) => call.action === 'account.board' && call.body.sort === 'prestige' && call.body.limit === 10));
+
+    // A rejected session clears the stored login.
+    meToken = 'c'.repeat(64);
+    assert.equal(await c2.resumeAccount(), null);
+    assert.equal(c2.account, null);
+    assert.equal(local.has('hauntehall.account.v1'), false);
+
+    // Logged-out sync does not call the API.
+    const count = calls.length;
+    assert.equal(await c2.syncAccount({ cash: 10, prestige: 1 }), null);
+    assert.equal(calls.length, count);
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+  }
+});
+
 test('a second tab in the host browser joins with its own guest key', async () => {
   const local = new Map();
   const session = new Map();

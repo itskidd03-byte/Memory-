@@ -42,6 +42,9 @@ const LIMITS = {
   runStartsPerHour: 60,
   feedbackPerHour: 10,
   statsPerHour: 240,
+  accountsPerHour: 6,
+  loginsPerMinute: 12,
+  syncsPerMinute: 60,
   saveBytes: 200000,
 };
 const BLOCKED_WORDS = [
@@ -133,6 +136,79 @@ function nameBlocked(v: unknown) {
   return BLOCKED_WORDS.some((bad) => words.some((word) => word === bad || (bad.length >= 5 && word.includes(bad))));
 }
 const plainObject = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+
+// ---- Player accounts (username + password) and public cash/prestige board ----
+const MAX_CASH_POINTS = 9_000_000_000_000_000;
+const MAX_PRESTIGE_POINTS = 100_000;
+const ACCOUNT_SESSION_DAYS = 30;
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
+const PASSWORD_MIN = 6;
+const PASSWORD_MAX = 72;
+const PBKDF2_ITERATIONS = 120000;
+
+const toHex = (buf: ArrayBuffer) =>
+  Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+const randomHex = (bytes = 24) => {
+  const arr = crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+const sha256Hex = async (value: string) =>
+  toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+async function passwordHash(password: string, saltHex: string) {
+  const salt = new Uint8Array(saltHex.match(/../g)?.map((h) => parseInt(h, 16)) ?? []);
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' }, key, 256,
+  );
+  return toHex(bits);
+}
+function sameHash(a: string, b: string) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+const accountToken = (v: unknown) => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return /^[0-9a-f]{64}$/i.test(s) ? s : '';
+};
+const accountOut = (row: any) => ({
+  username: row.username,
+  cash: Math.max(0, Number(row.cash_total) || 0),
+  prestige: Math.max(0, Number(row.prestige) || 0),
+});
+const scorePoints = (v: unknown, max: number) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : 0;
+};
+async function accountFromToken(token: string) {
+  if (!token) return null;
+  const hash = await sha256Hex(token);
+  const { data, error } = await db
+    .from('hauntehall_accounts')
+    .select('*')
+    .eq('session_hash', hash)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  if (!data.session_expires_at || Date.parse(data.session_expires_at) <= Date.now()) return null;
+  return data;
+}
+async function startAccountSession(accountId: number) {
+  const token = randomHex(32);
+  const hash = await sha256Hex(token);
+  const expires = new Date(Date.now() + ACCOUNT_SESSION_DAYS * 24 * 3600 * 1000).toISOString();
+  const { data, error } = await db
+    .from('hauntehall_accounts')
+    .update({ session_hash: hash, session_expires_at: expires, updated_at: nowIso() })
+    .eq('id', accountId)
+    .select('*')
+    .single();
+  if (error) throw error;
+  return { token, row: data };
+}
 function parseRunFields(body: any): any {
   const board = txt(body.board, 12);
   if (!BOARDS.has(board)) return { error: 'Unknown board.' };
@@ -209,7 +285,7 @@ function cleanInputPayload(raw: any) {
 
 async function handle(action: string, body: any): Promise<Response> {
   if (action === 'health') {
-    return json({ ok: true, service: 'hauntehall-api', version: 4, time: nowIso() });
+    return json({ ok: true, service: 'hauntehall-api', version: 5, time: nowIso() });
   }
 
   if (action === 'usage') {
@@ -580,6 +656,163 @@ async function handle(action: string, body: any): Promise<Response> {
     const { data, error } = await db.from('hauntehall_saves').delete().eq('player_key', key).select('player_key');
     if (error) throw error;
     return json({ ok: true, deleted: (data ?? []).length > 0 });
+  }
+
+  if (action === 'account.register') {
+    const username = cleanDisplay(body.username, 32);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!USERNAME_RE.test(username)) {
+      return json({ error: 'Username must be 3-20 letters, numbers, _ . or -.' }, 400);
+    }
+    if (nameBlocked(username)) return json({ error: 'Pick a different username.' }, 400);
+    if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
+      return json({ error: `Password must be ${PASSWORD_MIN}-${PASSWORD_MAX} characters.` }, 400);
+    }
+    const usernameKey = username.toLowerCase();
+    if (rateLimited('account.register', usernameKey, LIMITS.accountsPerHour, 3600 * 1000)) {
+      return json({ error: 'Too many sign-up tries. Wait a few minutes and try again.' }, 429);
+    }
+    const { data: existing, error: existingErr } = await db
+      .from('hauntehall_accounts')
+      .select('id')
+      .eq('username_key', usernameKey)
+      .maybeSingle();
+    if (existingErr) throw existingErr;
+    if (existing) return json({ error: 'That username is taken.' }, 409);
+    const salt = randomHex(16);
+    const hash = await passwordHash(password, salt);
+    const { data: row, error } = await db
+      .from('hauntehall_accounts')
+      .insert({
+        username,
+        username_key: usernameKey,
+        password_hash: hash,
+        password_salt: salt,
+        cash_total: scorePoints(body.cash, MAX_CASH_POINTS),
+        prestige: scorePoints(body.prestige, MAX_PRESTIGE_POINTS),
+      })
+      .select('*')
+      .single();
+    if (error) {
+      if ((error as any).code === '23505') return json({ error: 'That username is taken.' }, 409);
+      throw error;
+    }
+    const session = await startAccountSession(row.id);
+    return json({
+      ok: true,
+      token: session.token,
+      account: accountOut(session.row),
+      expiresAt: session.row.session_expires_at,
+    });
+  }
+
+  if (action === 'account.login') {
+    const username = cleanDisplay(body.username, 32);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!username || !password) return json({ error: 'Enter your username and password.' }, 400);
+    const usernameKey = username.toLowerCase();
+    if (rateLimited('account.login', usernameKey, LIMITS.loginsPerMinute, 60 * 1000)) {
+      return json({ error: 'Too many login tries. Wait a minute and try again.' }, 429);
+    }
+    const { data: row, error } = await db
+      .from('hauntehall_accounts')
+      .select('*')
+      .eq('username_key', usernameKey)
+      .maybeSingle();
+    if (error) throw error;
+    if (!row) return json({ error: 'Wrong username or password.' }, 401);
+    const hash = await passwordHash(password, row.password_salt);
+    if (!sameHash(hash, row.password_hash)) {
+      return json({ error: 'Wrong username or password.' }, 401);
+    }
+    const session = await startAccountSession(row.id);
+    return json({
+      ok: true,
+      token: session.token,
+      account: accountOut(session.row),
+      expiresAt: session.row.session_expires_at,
+    });
+  }
+
+  if (action === 'account.me') {
+    const token = accountToken(body.token);
+    const row = await accountFromToken(token);
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    return json({ ok: true, account: accountOut(row) });
+  }
+
+  if (action === 'account.sync') {
+    const token = accountToken(body.token);
+    if (!token) return json({ error: 'Log in first.' }, 401);
+    const row = await accountFromToken(token);
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    if (rateLimited('account.sync', String(row.id), LIMITS.syncsPerMinute, 60 * 1000)) {
+      return json({ error: 'Too many score updates. Slow down.' }, 429);
+    }
+    const cash = scorePoints(body.cash, MAX_CASH_POINTS);
+    const prestige = scorePoints(body.prestige, MAX_PRESTIGE_POINTS);
+    const nextCash = Math.max(Number(row.cash_total) || 0, cash);
+    const nextPrestige = Math.max(Number(row.prestige) || 0, prestige);
+    if (nextCash !== Number(row.cash_total) || nextPrestige !== Number(row.prestige)) {
+      const { data, error } = await db
+        .from('hauntehall_accounts')
+        .update({ cash_total: nextCash, prestige: nextPrestige, updated_at: nowIso() })
+        .eq('id', row.id)
+        .select('*')
+        .single();
+      if (error) throw error;
+      return json({ ok: true, account: accountOut(data) });
+    }
+    return json({ ok: true, account: accountOut(row) });
+  }
+
+  if (action === 'account.logout') {
+    const token = accountToken(body.token);
+    if (!token) return json({ ok: true });
+    const hash = await sha256Hex(token);
+    const { error } = await db
+      .from('hauntehall_accounts')
+      .update({ session_hash: null, session_expires_at: null })
+      .eq('session_hash', hash);
+    if (error) throw error;
+    return json({ ok: true });
+  }
+
+  if (action === 'account.delete') {
+    const token = accountToken(body.token);
+    const row = await accountFromToken(token);
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const hash = await passwordHash(password, row.password_salt);
+    if (!sameHash(hash, row.password_hash)) {
+      return json({ error: 'Wrong username or password.' }, 401);
+    }
+    const { error } = await db.from('hauntehall_accounts').delete().eq('id', row.id);
+    if (error) throw error;
+    return json({ ok: true, deleted: true });
+  }
+
+  if (action === 'account.board') {
+    const sort = txt(body.sort, 10) === 'prestige' ? 'prestige' : 'cash';
+    const limit = body.limit === undefined ? 10 : clampInt(body.limit, 1, 25);
+    let query = db
+      .from('hauntehall_accounts')
+      .select('username, cash_total, prestige');
+    query = sort === 'prestige'
+      ? query.order('prestige', { ascending: false }).order('cash_total', { ascending: false })
+      : query.order('cash_total', { ascending: false }).order('prestige', { ascending: false });
+    const { data, error } = await query.order('created_at', { ascending: true }).limit(limit);
+    if (error) throw error;
+    return json({
+      ok: true,
+      sort,
+      accounts: (data ?? []).map((r: any, i: number) => ({
+        rank: i + 1,
+        username: r.username,
+        cash: Math.max(0, Number(r.cash_total) || 0),
+        prestige: Math.max(0, Number(r.prestige) || 0),
+      })),
+    });
   }
 
   if (action === 'run.start') {

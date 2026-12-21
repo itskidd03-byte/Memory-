@@ -14,6 +14,7 @@ const NAME_SLOT = 'hauntehall.playername.v1';
 const ROOM_SLOT = 'hauntehall.room.v1';
 const HOST_SLOT = 'hauntehall.hostroom.v1';
 const TAB_KEY_SLOT = 'hauntehall.tabkey.v1';
+const ACCOUNT_SLOT = 'hauntehall.account.v1';
 const POLL_EVERY = 1.5;
 const COOP_POLL_EVERY = 0.3;
 const PUBLISH_EVERY = 1.25;
@@ -235,6 +236,7 @@ export class OnlineClient {
     this.playerKey = this._basePlayerKey;
     this._store(KEY_SLOT, this.playerKey);
     this.name = this._load(NAME_SLOT) || game?.save?.data?.profile?.name || 'Survivor';
+    this.account = this._readAccount();
     this.room = null;
     this.you = null;
     this.players = [];
@@ -283,6 +285,41 @@ export class OnlineClient {
 
   _load(key) {
     try { return globalThis.localStorage?.getItem(key) || ''; } catch { return ''; }
+  }
+  _readAccount() {
+    try {
+      const raw = this._load(ACCOUNT_SLOT);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      const username = String(data?.username || '');
+      const token = String(data?.token || '');
+      if (!username || !/^[0-9a-f]{32,128}$/i.test(token)) return null;
+      return {
+        username,
+        token,
+        cash: Math.max(0, Number(data?.cash) || 0),
+        prestige: Math.max(0, Number(data?.prestige) || 0)
+      };
+    } catch { return null; }
+  }
+  _setAccount(token, account) {
+    if (!token || !account?.username) {
+      this._clearAccount();
+      return;
+    }
+    this.account = {
+      username: String(account.username),
+      token: String(token),
+      cash: Math.max(0, Number(account.cash) || 0),
+      prestige: Math.max(0, Number(account.prestige) || 0)
+    };
+    this._store(ACCOUNT_SLOT, JSON.stringify(this.account));
+    this._changed();
+  }
+  _clearAccount() {
+    this.account = null;
+    this._remove(ACCOUNT_SLOT);
+    this._changed();
   }
   _store(key, value) {
     try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ }
@@ -809,6 +846,61 @@ export class OnlineClient {
     const body = cleanCommand(payload);
     const res = await this.call('room.event', { code: this.room.code, playerKey: this.playerKey, kind: 'cmd', payload: body });
     return res;
+  }
+
+  get loggedIn() { return Boolean(this.account?.token && this.account?.username); }
+
+  async registerAccount(username, password) {
+    const res = await this.call('account.register', { username, password });
+    this._setAccount(res.token, res.account);
+    return res;
+  }
+
+  async loginAccount(username, password) {
+    const res = await this.call('account.login', { username, password });
+    this._setAccount(res.token, res.account);
+    return res;
+  }
+
+  /** Check the saved session on the server and refresh the stored scores. */
+  async resumeAccount() {
+    const cur = this.account;
+    if (!cur?.token) return null;
+    try {
+      const res = await this.call('account.me', { token: cur.token });
+      this._setAccount(cur.token, res.account);
+      return res.account || null;
+    } catch (err) {
+      if (Number(err?.status) === 401) this._clearAccount();
+      return null;
+    }
+  }
+
+  async logoutAccount() {
+    const token = this.account?.token || '';
+    this._clearAccount();
+    if (!token) return { ok: true };
+    try {
+      return await this.call('account.logout', { token });
+    } catch { return { ok: false }; }
+  }
+
+  /** Send lifetime cash and prestige. The server keeps the highest totals. */
+  async syncAccount(progress = {}) {
+    const cur = this.account;
+    if (!cur?.token) return null;
+    const cash = Math.max(0, Math.floor(Number(progress.cash) || 0));
+    const prestige = Math.max(0, Math.floor(Number(progress.prestige) || 0));
+    const res = await this.call('account.sync', { token: cur.token, cash, prestige });
+    this._setAccount(cur.token, res.account);
+    return res.account || null;
+  }
+
+  /** Public board: every player can read it without an account. */
+  async fetchAccountBoard(sort = 'cash', limit = 10) {
+    const s = sort === 'prestige' ? 'prestige' : 'cash';
+    const res = await this.call('account.board', { sort: s, limit });
+    return Array.isArray(res.accounts) ? res.accounts : [];
   }
 
   async uploadSave(profile) {

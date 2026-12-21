@@ -1,6 +1,6 @@
-// Smoke test for the stand-alone Haunte Hall online API (hauntehall-api, v4).
+// Smoke test for the stand-alone Haunte Hall online API (hauntehall-api, v5).
 // Usage: node scripts/online-smoke.mjs
-// Creates random rooms, a test save and test runs, then deletes all of them.
+// Creates random rooms, a test save, test runs and a test account, then deletes all of them.
 const API = process.env.ONLINE_API || 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api';
 
 const post = async (action, body = {}) => {
@@ -32,11 +32,12 @@ const STANDARD_IDS = ['mara', 'ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', '
 
 const runIds = [];
 const roomCleanups = [];
+const accountCleanups = [];
 let tag = '';
 
 try {
   const health = await (await fetch(`${API}?action=health`)).json();
-  check(health.ok === true && health.service === 'hauntehall-api' && health.version === 4, 'public health (no key needed), API v4');
+  check(health.ok === true && health.service === 'hauntehall-api' && health.version === 5, 'public health (no key needed), API v5');
 
   const hostKey = `host_${rnd()}${rnd()}`;
   const guestKey = `guest_${rnd()}${rnd()}`;
@@ -193,6 +194,39 @@ try {
   await mustFail('run.start', { playerKey: rejKey, board: 'endless', mode: 'monster', mapId: 'chapel', survivorId: 'wayne' }, 'Wayne run in monster mode is rejected at run.start', /Wayne only plays solo or endless/);
   await mustFail('run.start', { playerKey: rejKey, board: 'daily', mode: 'daily', mapId: 'blackwood', survivorId: 'wayne' }, 'Wayne run in daily mode is rejected at run.start', /Wayne only plays solo or endless/);
 
+  // Username/password accounts and the public cash/prestige board.
+  const acctName = `Acc${rnd()}${rnd()}`.slice(0, 19);
+  const acctPass = `Pw_${rnd()}${rnd()}`;
+  const acct = await post('account.register', { username: acctName, password: acctPass, cash: 123, prestige: 0 });
+  check(acct.ok && acct.account.username === acctName && acct.account.cash === 123 && /^[0-9a-f]{64}$/.test(acct.token), 'account created with a session token');
+  check(!JSON.stringify(acct).includes(acctPass), 'password is not in the account response');
+  accountCleanups.push({ username: acctName, password: acctPass });
+  await mustFail('account.register', { username: acctName.toLowerCase(), password: acctPass }, 'duplicate username is rejected', /taken/);
+  await mustFail('account.register', { username: 'ab', password: acctPass }, 'short username is rejected', /Username must be/);
+  await mustFail('account.register', { username: `New${rnd().slice(0, 4)}`, password: '123' }, 'short password is rejected', /Password must be/);
+  await mustFail('account.register', { username: 'asshole', password: acctPass }, 'blocked username is rejected', /Pick a different/);
+  await mustFail('account.login', { username: acctName, password: 'wrong-password' }, 'wrong password is rejected', /Wrong username or password/);
+  const acctLogin = await post('account.login', { username: acctName.toLowerCase(), password: acctPass });
+  check(acctLogin.ok && acctLogin.account.cash === 123 && acctLogin.token !== acct.token, 'login works with any username case and gives a fresh token');
+  await mustFail('account.me', { token: acct.token }, 'the older session token is closed after a new login', /Login expired/);
+  const me = await post('account.me', { token: acctLogin.token });
+  check(me.ok && me.account.username === acctName && me.account.cash === 123, 'session token reads the account');
+  const synced = await post('account.sync', { token: acctLogin.token, cash: 500000, prestige: 2 });
+  check(synced.ok && synced.account.cash === 500000 && synced.account.prestige === 2, 'score sync stores cash and prestige');
+  const syncedLower = await post('account.sync', { token: acctLogin.token, cash: 5, prestige: 1 });
+  check(syncedLower.account.cash === 500000 && syncedLower.account.prestige === 2, 'score sync never lowers the stored score');
+  const cashBoard = await post('account.board', { sort: 'cash', limit: 25 });
+  const cashRow = cashBoard.accounts.find((r) => r.username === acctName);
+  check(cashRow && cashRow.cash === 500000 && cashRow.prestige === 2, 'public cash board shows username, cash and prestige');
+  check(cashRow && Object.keys(cashRow).sort().join(',') === 'cash,prestige,rank,username', 'public board returns only username and scores');
+  const prestigeBoard = await post('account.board', { sort: 'prestige', limit: 25 });
+  check(prestigeBoard.accounts.every((r, i, a) => i === 0 || a[i - 1].prestige >= r.prestige), 'public prestige board is ordered by prestige');
+  check(prestigeBoard.sort === 'prestige', 'public prestige board reports its sort');
+  await mustFail('account.sync', { token: '0'.repeat(64), cash: 1, prestige: 1 }, 'score sync with a bad token is rejected', /Login expired/);
+  const loggedOut = await post('account.logout', { token: acctLogin.token });
+  check(loggedOut.ok, 'account logout closes the session');
+  await mustFail('account.me', { token: acctLogin.token }, 'logged-out token is rejected', /Login expired/);
+
   // Feedback and usage actions exist and validate without adding smoke rows.
   await mustFail('feedback.submit', { playerKey: hostKey, kind: 'nope', text: 'hello' }, 'bad feedback kind is rejected');
   await mustFail('stats.submit', { playerKey: hostKey, events: [{ name: 'nope' }] }, 'bad usage event is rejected');
@@ -220,5 +254,18 @@ try {
     }
   }
   for (const cleanup of roomCleanups) await cleanup();
-  if (!process.exitCode) console.log(JSON.stringify({ ok: true, tag, cleanedRuns: runIds.length }));
+  for (const acct of accountCleanups) {
+    try {
+      const login = await post('account.login', { username: acct.username, password: acct.password });
+      const del = await post('account.delete', { token: login.token, password: acct.password });
+      if (!del.deleted) {
+        console.error(`Cleanup failed: account ${acct.username} was not deleted.`);
+        process.exitCode = 1;
+      }
+    } catch (err) {
+      console.error(`Cleanup failed for account ${acct.username}: ${err.message}`);
+      process.exitCode = 1;
+    }
+  }
+  if (!process.exitCode) console.log(JSON.stringify({ ok: true, tag, cleanedRuns: runIds.length, cleanedAccounts: accountCleanups.length }));
 }

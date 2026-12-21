@@ -137,6 +137,9 @@ export class UI {
     this.currentScreen = 'menu';
     this.board = 'endless';
     this.boardFilter = 'standard';
+    this.accountBoard = { sort: 'cash', list: null, error: '', loading: false };
+    this.accountNotice = { text: '', bad: false };
+    this._accountBoardSeq = 0;
     this.buildEls = new Map();
     this.struct = null;
     this.upgradeBulk = 1;
@@ -1844,8 +1847,27 @@ export class UI {
     // Invite links open this screen at once; do not keep the loading cover over it.
     document.getElementById('loading')?.classList.add('hidden');
     this.showScreen('online-screen');
+    this.accountNotice = { text: '', bad: false };
     this._onlineSig = '';
     this.renderOnline(true);
+    const online = this.game.online;
+    this.loadAccountBoard(this.accountBoard.sort);
+    if (online?.account?.token) {
+      const token = online.account.token;
+      online.resumeAccount().then(async (account) => {
+        if (!account) {
+          if (!online.account) {
+            this.accountNotice = { text: 'Your login expired. Log in again to update your score.', bad: true };
+            this.renderOnline(true);
+          }
+          return;
+        }
+        if (online.account?.token !== token) return;
+        await this.game.syncAccountProgress?.();
+        this.renderOnline(true);
+        this.loadAccountBoard(this.accountBoard.sort);
+      }).catch(() => {});
+    }
   }
 
   onlineChanged() {
@@ -1854,6 +1876,14 @@ export class UI {
 
   _onlineMsg(id, text, bad = true) {
     const el = $(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = bad ? 'var(--blood)' : 'var(--teal)';
+  }
+
+  _accountMsg(text, bad = true) {
+    this.accountNotice = { text: text || '', bad };
+    const el = $('account-msg');
     if (!el) return;
     el.textContent = text || '';
     el.style.color = bad ? 'var(--blood)' : 'var(--teal)';
@@ -1899,7 +1929,10 @@ export class UI {
     const sig = JSON.stringify([
       online.status, online.room?.code, online.room?.status, online.room?.seq, online.room?.state?.at || 0,
       online.you?.role, online.players.map((p) => `${p.name}:${p.role}:${p.online ? 1 : 0}`),
-      online.notice, online._closed, online.feed.length, online.inviteCode
+      online.notice, online._closed, online.feed.length, online.inviteCode,
+      online.account?.username, online.account?.cash, online.account?.prestige,
+      this.accountBoard?.sort, this.accountBoard?.list?.length || 0, this.accountBoard?.error || '',
+      this.accountNotice?.text || '', this.accountNotice?.bad ? 1 : 0
     ]);
     if (!force && sig === this._onlineSig) return;
     this._onlineSig = sig;
@@ -1907,7 +1940,7 @@ export class UI {
     if (statusEl) {
       statusEl.textContent = online.inRoom
         ? `Room ${online.room.code} · ${online.isHost ? 'you are the host' : `host: ${online.room.hostName}`}`
-        : 'Co-op room link, cloud save and Endless / Daily leaderboards. Needs internet; every other mode stays offline.';
+        : 'Co-op room link, cloud save, account login and public Endless / Daily and cash / prestige boards. Needs internet; every other mode stays offline.';
     }
 
     if (online.status === 'closed') {
@@ -1994,6 +2027,10 @@ export class UI {
     }
 
     const selMap = this.selection.map || 'blackwood';
+    const account = online.account || null;
+    const progress = this.game.accountProgress ? this.game.accountProgress() : { cash: 0, prestige: 0 };
+    const accountNotice = this.accountNotice || { text: '', bad: false };
+    const boardSort = this.accountBoard?.sort === 'prestige' ? 'prestige' : 'cash';
     body.innerHTML = `
       <div class="online-grid">
         <div class="online-card">
@@ -2041,6 +2078,30 @@ export class UI {
           <p class="muted small">Each survivor group has its own top 10, so strong survivors do not fill the standard board.</p>
           <div class="panel-actions" style="justify-content:flex-start"><button id="btn-board-endless" class="primary">ENDLESS</button><button id="btn-board-daily">DAILY RUN</button></div>
           <div id="online-board" class="online-board"><p class="muted small">Pick a board to load the top 10 runs.</p></div>
+        </div>
+        <div class="online-card">
+          <h4>ACCOUNT · CASH &amp; PRESTIGE BOARD</h4>
+          ${account ? `
+            <p class="muted small">Signed in as <b>${esc(account.username)}</b>.</p>
+            <div class="stats-list">
+              <div class="row"><span>Lifetime cash earned</span><b>${this._accountCash(progress.cash)}</b></div>
+              <div class="row"><span>Prestige</span><b>${Math.max(0, Math.floor(Number(progress.prestige) || 0))}</b></div>
+            </div>
+            <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-sync" class="primary">SYNC SCORE</button><button id="btn-account-logout">LOG OUT</button></div>
+            <p class="muted small">Your score updates when a run ends and when you prestige. The server keeps your highest totals.</p>
+          ` : `
+            <p class="muted small">Log in or create an account to put your username on the public board. Your password is stored as a hash on the server, never as plain text.</p>
+            <label class="online-label" for="account-username">USERNAME</label>
+            <input id="account-username" class="online-input" maxlength="20" placeholder="3-20 letters, numbers, _ . -" autocomplete="username" autocapitalize="none" spellcheck="false" />
+            <label class="online-label" for="account-password">PASSWORD</label>
+            <input id="account-password" class="online-input" type="password" maxlength="72" placeholder="At least 6 characters" autocomplete="current-password" />
+            <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-login" class="primary">LOG IN</button><button id="btn-account-register">CREATE ACCOUNT</button></div>
+          `}
+          <p class="online-note" id="account-msg" style="color:${accountNotice.bad ? 'var(--blood)' : 'var(--teal)'}">${esc(accountNotice.text || '')}</p>
+          <h4>PUBLIC SCORE BOARD</h4>
+          <p class="muted small">Everyone can see this board. Ranked by total cash earned or prestige, with each player's username.</p>
+          <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-board-cash" class="${boardSort === 'cash' ? 'primary' : ''}">MOST CASH</button><button id="btn-account-board-prestige" class="${boardSort === 'prestige' ? 'primary' : ''}">MOST PRESTIGE</button></div>
+          <div id="account-board" class="online-board">${this._accountBoardHtml()}</div>
         </div>
       </div>`;
     const readName = () => {
@@ -2126,6 +2187,50 @@ export class UI {
       this.boardFilter = e.target.value || 'standard';
       this.loadOnlineBoard(this.board, this.boardFilter);
     });
+    $('btn-account-board-cash')?.addEventListener('click', () => this.loadAccountBoard('cash'));
+    $('btn-account-board-prestige')?.addEventListener('click', () => this.loadAccountBoard('prestige'));
+    const submitAccount = async (mode) => {
+      const username = $('account-username')?.value || '';
+      const password = $('account-password')?.value || '';
+      const buttons = [$('btn-account-login'), $('btn-account-register')];
+      for (const b of buttons) if (b) b.disabled = true;
+      this._accountMsg(mode === 'register' ? 'Creating your account…' : 'Logging in…', false);
+      try {
+        if (mode === 'register') await online.registerAccount(username, password);
+        else await online.loginAccount(username, password);
+        await this.game.syncAccountProgress?.();
+        const acc = online.account;
+        this._accountMsg(`Signed in as ${acc?.username || username}. Your score is on the public board.`, false);
+        this.renderOnline(true);
+        this.loadAccountBoard(this.accountBoard.sort);
+      } catch (err) {
+        this._accountMsg(err.message || 'Could not sign in.');
+        for (const b of buttons) if (b) b.disabled = false;
+      }
+    };
+    $('btn-account-login')?.addEventListener('click', () => submitAccount('login'));
+    $('btn-account-register')?.addEventListener('click', () => submitAccount('register'));
+    $('account-password')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAccount('login'); });
+    $('btn-account-logout')?.addEventListener('click', async () => {
+      await online.logoutAccount();
+      this.accountNotice = { text: 'Logged out. You can still see the public score board.', bad: false };
+      this.renderOnline(true);
+      this.loadAccountBoard(this.accountBoard.sort);
+    });
+    $('btn-account-sync')?.addEventListener('click', async () => {
+      const btn = $('btn-account-sync');
+      if (btn) btn.disabled = true;
+      this._accountMsg('Saving your score…', false);
+      const acc = await this.game.syncAccountProgress?.();
+      if (acc) {
+        this._accountMsg(`Score saved: ${this._accountCash(acc.cash)} cash · Prestige ${acc.prestige}.`, false);
+        this.loadAccountBoard(this.accountBoard.sort);
+      } else {
+        this._accountMsg('Could not save your score. Check your internet connection and try again.');
+      }
+      const nowBtn = $('btn-account-sync');
+      if (nowBtn) nowBtn.disabled = false;
+    });
   }
 
   /** Copy text with a fallback that also works in older Android WebViews. */
@@ -2171,6 +2276,55 @@ export class UI {
       }
     }
     await this.copyText(text, 'Invite copied. Send it to a friend.');
+  }
+
+  _accountCash(n) {
+    return Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
+  }
+
+  _accountBoardHtml() {
+    const b = this.accountBoard || {};
+    const sort = b.sort === 'prestige' ? 'prestige' : 'cash';
+    if (b.error) return `<p class="online-note">${esc(b.error)}</p>`;
+    if (!Array.isArray(b.list)) return '<p class="muted small">Loading public scores…</p>';
+    if (!b.list.length) return '<p class="muted small">No scores yet. Create an account and finish a run to be first.</p>';
+    const me = String(this.game.online?.account?.username || '').toLowerCase();
+    return `<ol>${b.list.map((p) => {
+      const mine = me && String(p.username || '').toLowerCase() === me;
+      const main = sort === 'prestige'
+        ? `Prestige ${Math.max(0, Math.floor(Number(p.prestige) || 0))}`
+        : `${this._accountCash(p.cash)} cash`;
+      const sub = sort === 'prestige'
+        ? `${this._accountCash(p.cash)} cash`
+        : `Prestige ${Math.max(0, Math.floor(Number(p.prestige) || 0))}`;
+      return `<li><b>${esc(p.username)}</b>${mine ? ' <small>(you)</small>' : ''} · ${esc(main)} <small>· ${esc(sub)}</small></li>`;
+    }).join('')}</ol>`;
+  }
+
+  async loadAccountBoard(sort = 'cash') {
+    const nextSort = sort === 'prestige' ? 'prestige' : 'cash';
+    const seq = (this._accountBoardSeq = (this._accountBoardSeq || 0) + 1);
+    this.accountBoard.sort = nextSort;
+    this.accountBoard.error = '';
+    this.accountBoard.loading = true;
+    $('btn-account-board-cash')?.classList.toggle('primary', nextSort === 'cash');
+    $('btn-account-board-prestige')?.classList.toggle('primary', nextSort === 'prestige');
+    const box = $('account-board');
+    if (box) box.innerHTML = '<p class="muted small">Loading public scores…</p>';
+    try {
+      const list = await this.game.online.fetchAccountBoard(nextSort, 10);
+      if (seq !== this._accountBoardSeq) return;
+      this.accountBoard.list = Array.isArray(list) ? list : [];
+    } catch (err) {
+      if (seq !== this._accountBoardSeq) return;
+      this.accountBoard.error = err.message || 'Could not load the public score board.';
+    } finally {
+      if (seq === this._accountBoardSeq) {
+        this.accountBoard.loading = false;
+        const now = $('account-board');
+        if (now) now.innerHTML = this._accountBoardHtml();
+      }
+    }
   }
 
   async loadOnlineBoard(board = 'endless', filter = 'standard') {
@@ -3070,6 +3224,7 @@ export class UI {
       this._prestigeArmed = false;
       if (s.prestige?.()) {
         s.save?.();
+        this.game.syncAccountProgress?.();
         this.game.audio.play('win');
         this.refreshMenuProfile();
         this._shopCategory = 'prestige';

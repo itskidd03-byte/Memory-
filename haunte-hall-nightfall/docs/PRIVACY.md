@@ -64,6 +64,14 @@ Function in the project "Memory api") which reads and writes a separate set of
   co-op guest also sends their own run when the shared Endless or Daily match
   ends. Display names are filtered for blocked words. The server records the
   run start time and a run token so it can check suspiciously fast runs.
+- **Account and public score board (optional):** when you create an account,
+  the server stores your username, a PBKDF2-SHA256 hash of your password with
+  a random salt, a SHA-256 hash of the active session token (never the token
+  itself), your lifetime cash earned, your prestige level, and created, updated
+  and session-expiry times. The public score board shows your username, cash
+  total and prestige level to every player. The game keeps your session token
+  in this browser's local storage (`hauntehall.account.v1`). No email address
+  is asked for.
 - **Feedback (optional):** only sent when you press **SEND FEEDBACK** in
   Profile. It sends the feedback kind (bug, idea or other), your message, an
   optional display name, the app version and the platform (android or web). If
@@ -82,8 +90,9 @@ Function in the project "Memory api") which reads and writes a separate set of
   out on the guest's own device and saved locally there. The guest device only
   sends the normal leaderboard row when a board run ends.
 
-No login email address, no account, no location, no contacts and no advertising
-identifier is sent. A display name is sent only when you use online play or
+No login email address, no phone number, no location, no contacts and no
+advertising identifier is sent. A username, password hash and board scores are
+stored only when you create an optional account. A display name is sent only when you use online play or
 send feedback. A feedback message is sent only when you press SEND FEEDBACK.
 The API host (Supabase) and its network may keep standard request logs (IP
 address, time) to run and protect the service.
@@ -102,11 +111,15 @@ address, time) to run and protect the service.
   developer deletes them. To ask for removal, contact the developer. There are
   no accounts, so deletion requests use the details you included in the entry
   or feedback.
-- You do not need PLAY ONLINE, feedback or usage reports to play the game.
+- An account row and its public board entry stay until you delete the account
+  with `account.delete` (session token and password) or ask the developer to
+  remove it. Logging out closes the session token. Unused session tokens expire
+  after 30 days. A new login closes the older token.
+- You do not need PLAY ONLINE, feedback, an account or usage reports to play the game.
 
 ## What the game does not collect
 
-- No accounts or login details.
+- No email addresses, phone numbers or real-name login details.
 - No location, contacts, camera or microphone access.
 - No tracking pixels or advertising identifiers.
 - No analytics unless you turn on anonymous usage reports. Then only the small
@@ -127,7 +140,8 @@ advertising. Optional feedback and anonymous usage reports are described above.
 The game files are served by GitHub Pages and the online API runs on Supabase.
 Both hosts may keep standard request logs (IP address, time, requested file)
 to run and protect the service. The API also applies short-term rate limits to
-rooms, events, saves, leaderboard runs, feedback and usage reports. The game
+rooms, events, saves, leaderboard runs, account sign-up/login/sync, feedback and
+usage reports. The game
 does not add any tracking to those requests.
 
 ## Permissions

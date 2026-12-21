@@ -4,18 +4,21 @@ HAUNTE HALL has its own online API. It does not share tables or functions with
 other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
 
 - **API:** `https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api`
-  (public Edge Function, `verify_jwt: false`, no key in the game client, API v4)
-- **Tables (8):** `public.hauntehall_rooms`, `hauntehall_players`,
+  (public Edge Function, `verify_jwt: false`, no key in the game client, API v5)
+- **Tables (9):** `public.hauntehall_rooms`, `hauntehall_players`,
   `hauntehall_events`, `hauntehall_saves`, `hauntehall_runs`,
-  `hauntehall_run_tokens`, `hauntehall_feedback`, `hauntehall_usage`
+  `hauntehall_run_tokens`, `hauntehall_feedback`, `hauntehall_usage`,
+  `hauntehall_accounts`
 - **Migrations:**
   [`0001_hauntehall.sql`](../supabase/migrations/0001_hauntehall.sql),
   [`0002_hauntehall_indexes.sql`](../supabase/migrations/0002_hauntehall_indexes.sql)
   and
   [`0003_hauntehall_safety_feedback.sql`](../supabase/migrations/0003_hauntehall_safety_feedback.sql)
+  and
+  [`0004_hauntehall_accounts.sql`](../supabase/migrations/0004_hauntehall_accounts.sql)
 - **Function source:** [`supabase/functions/hauntehall-api/index.ts`](../supabase/functions/hauntehall-api/index.ts)
 
-All eight tables have RLS enabled with no anon/authenticated grants. Only the
+All nine tables have RLS enabled with no anon/authenticated grants. Only the
 Edge Function touches them, with the service role. Existing `aegis_*`, `d1`
 and the `rapid-api` function are not changed.
 
@@ -95,9 +98,32 @@ player key; the raw key never leaves the server.
   creates a new code, so write the backup code down first if you want to keep
   the cloud save.
 
+### Accounts and the public cash / prestige board
+
+- **CREATE ACCOUNT** uses a username and password. Usernames are 3-20
+  letters, numbers, `_`, `.` or `-`, are unique without regard to case, and
+  common slurs and profanity are rejected. Passwords are 6-72 characters and
+  are stored as a PBKDF2-SHA256 hash with a random salt, never as plain text.
+- **LOG IN** checks the password and returns a 64-letter session token valid
+  for 30 days. Only the newest login token is active for an account. The game
+  keeps the token in local storage (`hauntehall.account.v1`). **LOG OUT**
+  clears it on the device and closes the session on the server.
+- The board score is **lifetime cash earned** (all prestiges, from the badge
+  stats) and **prestige level**. The game syncs the score on login, sign-up,
+  run end, co-op guest run end, quitting a run and prestige; **SYNC SCORE**
+  sends it at any time. The server stores the higher of the saved and sent
+  values, so a score never goes down.
+- **PUBLIC SCORE BOARD** is visible to every player without a login. It shows
+  the top 10 usernames by **MOST CASH** or **MOST PRESTIGE**, with each
+  player's cash and prestige totals. Your own row is marked `(you)`.
+- The score is sent by the game client, so a modified client can report a
+  higher total. Accounts are for a simple public board, not for anti-cheat.
+- `account.delete` removes the account and its board row when the owner sends
+  the session token and password.
+
 ### Leaderboards
 
-- Two boards: **ENDLESS** (all-time top 10) and **DAILY RUN** (today's runs,
+- Two run boards: **ENDLESS** (all-time top 10) and **DAILY RUN** (today's runs,
   UTC date).
 - Each board has filters: **standard** (the 10 original survivors: Mara, Ellis,
   Ivo, Sable, Juno, Theo, Vera, Bram, Nia and Kestrel), one filter for each of
@@ -158,7 +184,14 @@ from several hosts. Requests larger than 220 KB are rejected.
 
 | Action | Body | Notes |
 | --- | --- | --- |
-| `health` | – | Service check (`version: 4`) |
+| `health` | – | Service check (`version: 5`) |
+| `account.register` | `username, password, cash?, prestige?` | Creates an account; username 3-20 chars, unique (case-insensitive); password 6-72 chars; blocked usernames rejected; max 6 sign-up tries per username per hour; returns `{ ok, token, account, expiresAt }` |
+| `account.login` | `username, password` | Returns `{ ok, token, account, expiresAt }`; a new login closes the old token; wrong details return 401; max 12 tries per username per minute |
+| `account.me` | `token` | Returns the signed-in account and its saved scores |
+| `account.sync` | `token, cash, prestige` | Stores the higher of saved and sent lifetime cash and prestige; max 60 syncs per minute; returns the account |
+| `account.logout` | `token` | Closes the active session token |
+| `account.delete` | `token, password` | Deletes the account and its public board row |
+| `account.board` | `sort?, limit?` | Public top accounts; `sort`: `cash` (default) or `prestige`; limit 1-25; returns `{ ok, sort, accounts: [{ rank, username, cash, prestige }] }` |
 | `usage` | `playerKey` | Your public id, recent use and current limits |
 | `room.create` | `playerKey, name, mapId, mode` | Creates a room; max 8 rooms per player per hour; map and mode must be known; blocked names rejected |
 | `room.join` | `playerKey, code, name` | Allowed in `lobby` and `playing` (drop-in), rejected in `ended`; max 4 players; an existing guest can rejoin; max 12 tries per minute; blocked names rejected |
@@ -200,11 +233,12 @@ instead of player keys in rooms, events, leaderboards and feedback/usage rows.
 
 ```bash
 npm test                       # unit tests incl. tests/online.test.mjs
-node scripts/online-smoke.mjs  # live API test: rooms, drop-in, host transfer, save, run tokens, boards, usage
+node scripts/online-smoke.mjs  # live API test: rooms, drop-in, host transfer, save, run tokens, boards, accounts, usage
 ```
 
-The smoke test creates random rooms, a save and several board runs, then
-deletes its rooms, its save and every board row it made in a `finally` block.
+The smoke test creates random rooms, a save, several board runs and a test
+account, then deletes its rooms, its save, every board row and the account in
+a `finally` block.
 Unused run tokens from rejected checks expire after 6 hours and are removed on
 later `run.start` calls. It exits with a non-zero code on any failed check or
 cleanup.
@@ -225,7 +259,7 @@ npm run live:check
   environment (never in a file), forces `verify_jwt: false`, and prints the
   health result. Set `SUPABASE_PROJECT_REF` to override the default project.
 - `npm run live:check` (script `scripts/live-check.mjs`) verifies the public
-  health check (API v4), runs the self-cleaning smoke test, and checks that the
+  health check (API v5), runs the self-cleaning smoke test, and checks that the
   live site serves the current package version.
 - `.github/workflows/live-check.yml` runs the live check on demand and weekly.
   `.github/workflows/deploy-api.yml` deploys on demand when the repository

@@ -1228,6 +1228,34 @@ test('co-op guest saves own rewards and posts own Endless board row', () => {
   delete globalThis.localStorage;
 });
 
+test('account score uses lifetime cash across prestiges and current prestige level', async () => {
+  const fakeSave = {
+    data: { stats: { cashEarned: 450 }, badgeStats: { cashEarned: 9000 }, prestige: { level: 3 } },
+    stats: { cashEarned: 450 },
+    prestigeLevel: 3,
+    badgeStats() { return { cashEarned: this.data.badgeStats.cashEarned + this.data.stats.cashEarned }; }
+  };
+  const sent = [];
+  const game = {
+    save: fakeSave,
+    accountProgress() { return Game.prototype.accountProgress.call(this); },
+    online: {
+      account: { token: 't'.repeat(64) },
+      syncAccount(progress) { sent.push(progress); return Promise.resolve(progress); }
+    }
+  };
+  assert.deepEqual(Game.prototype.accountProgress.call(game), { cash: 9450, prestige: 3 });
+  assert.deepEqual(await Game.prototype.syncAccountProgress.call(game), { cash: 9450, prestige: 3 });
+  assert.deepEqual(sent, [{ cash: 9450, prestige: 3 }]);
+
+  // Logged out and offline are soft no-ops.
+  game.online.account = null;
+  assert.equal(await Game.prototype.syncAccountProgress.call(game), null);
+  game.online.account = { token: 't'.repeat(64) };
+  game.online.syncAccount = async () => { throw new Error('offline'); };
+  assert.equal(await Game.prototype.syncAccountProgress.call(game), null);
+});
+
 test('online room guests start their own separate game in their own room', () => {
   const notes = [];
   const fake = {
@@ -1537,18 +1565,18 @@ test('orientation setting saves portrait or landscape and sanitizes bad values',
   }
 });
 
-test('version 1.6.33 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.6.34 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.6.33');
+  assert.equal(pkg.version, '1.6.34');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+62/);
-  assert.match(gradle, /versionName\s+"1\.6\.33"/);
+  assert.match(gradle, /versionCode\s+63/);
+  assert.match(gradle, /versionName\s+"1\.6\.34"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.6.33'));
-  assert.ok(html.includes('HAUNTE HALL v1.6.33'));
+  assert.ok(html.includes('v1.6.34'));
+  assert.ok(html.includes('HAUNTE HALL v1.6.34'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));

@@ -1665,6 +1665,7 @@ export class Game {
         ...MONSTERS.filter((x) => x.unlock > levelBefore && x.unlock <= s.level).map((x) => x.name)
       ])];
       s.save();
+      try { this.syncAccountProgress?.(); } catch { /* offline: score sync is optional */ }
       rewards.push(`+${xp} XP`, `+${echoGain} echoes`, 'Co-op rewards saved on your device');
       if (researchGain > 0) rewards.push(`+${researchGain} research banked`);
       if (res.leveled) rewards.push(`Level up: ${levelBefore} → ${s.level}`);
@@ -1704,6 +1705,35 @@ export class Game {
       rewards,
       recap: ''
     });
+  }
+
+  /** Lifetime cash earned (through prestiges) and prestige level for the public score board. */
+  accountProgress() {
+    const s = this.save;
+    if (!s) return { cash: 0, prestige: 0 };
+    let cash = 0;
+    try {
+      const badges = s.badgeStats?.();
+      cash = badges ? badges.cashEarned : s.stats?.cashEarned;
+    } catch { cash = s.stats?.cashEarned; }
+    const prestige = typeof s.prestigeLevel === 'number'
+      ? s.prestigeLevel
+      : (Number(s.data?.prestige?.level) || 0);
+    return {
+      cash: Math.max(0, Math.floor(Number(cash) || 0)),
+      prestige: Math.max(0, Math.floor(Number(prestige) || 0))
+    };
+  }
+
+  /** Send the score to the logged-in account. Fails soft when offline or logged out. */
+  async syncAccountProgress() {
+    const online = this.online;
+    if (!online?.account?.token || typeof online.syncAccount !== 'function') return null;
+    try {
+      return await online.syncAccount(this.accountProgress());
+    } catch {
+      return null;
+    }
   }
 
   startScenario(id) {
@@ -1845,6 +1875,7 @@ export class Game {
       if (this.save.data.story) this.save.data.story.current = this.save.data.story.current || null;
       this.save.save();
     }
+    this.syncAccountProgress?.();
     if (this.state === 'playing' || this.state === 'ending' || this.coopGuest) {
       const raw = Math.floor(Math.max(0, Number(this.resources?.research) || 0));
       const banked = this.bankRunResearch();
@@ -7492,6 +7523,7 @@ export class Game {
       cause: recap?.cause || null
     });
     this.save.save();
+    try { this.syncAccountProgress?.(); } catch { /* offline: score sync is optional */ }
     // Online room host: mark the session ended. Guests keep playing their own games.
     if (this.online?.inRoom && this.online.isHost && this.online.room?.status === 'playing') {
       this.online.setStatus('ended', { v: 4, ownGame: true, ended: true, win: Boolean(win), at: Date.now() }).catch(() => {});
