@@ -1,0 +1,17 @@
+{
+  "version": "1.6.33",
+  "versionCode": 62,
+  "size": 157165789,
+  "sha256": "42813993437e7e1a18f509ab579999fd36ba0b481f3f0a71896b32b5ad42485a",
+  "partSize": 24000000,
+  "parts": [
+    "updates/HaunteHall-1.6.33.apk.part00",
+    "updates/HaunteHall-1.6.33.apk.part01",
+    "updates/HaunteHall-1.6.33.apk.part02",
+    "updates/HaunteHall-1.6.33.apk.part03",
+    "updates/HaunteHall-1.6.33.apk.part04",
+    "updates/HaunteHall-1.6.33.apk.part05",
+    "updates/HaunteHall-1.6.33.apk.part06"
+  ],
+  "page": "https://itskidd03-byte.github.io/Memory-/"
+}

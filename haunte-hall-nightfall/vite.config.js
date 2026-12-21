@@ -23,7 +23,9 @@ function offlineWorker() {
         }
       };
       walk(OUT_DIR);
-      const shell = all.filter((f) => f !== '/sw.js' && !f.startsWith('/audio/')).map(withBase);
+      const shell = all
+        .filter((f) => f !== '/sw.js' && f !== '/update.json' && !f.startsWith('/updates/') && !f.startsWith('/audio/'))
+        .map(withBase);
       const audio = all.filter((f) => f.startsWith('/audio/')).map(withBase);
       const hash = createHash('sha256');
       for (const f of [...all].sort()) {
