@@ -298,6 +298,7 @@ export class OnlineClient {
         username,
         token,
         cash: Math.max(0, Number(data?.cash) || 0),
+        research: Math.max(0, Number(data?.research) || 0),
         prestige: Math.max(0, Number(data?.prestige) || 0)
       };
     } catch { return null; }
@@ -311,6 +312,7 @@ export class OnlineClient {
       username: String(account.username),
       token: String(token),
       cash: Math.max(0, Number(account.cash) || 0),
+      research: Math.max(0, Number(account.research) || 0),
       prestige: Math.max(0, Number(account.prestige) || 0)
     };
     this._store(ACCOUNT_SLOT, JSON.stringify(this.account));
@@ -885,20 +887,21 @@ export class OnlineClient {
     } catch { return { ok: false }; }
   }
 
-  /** Send lifetime cash and prestige. The server keeps the highest totals. */
+  /** Send lifetime cash, research and prestige. The server keeps the highest totals. */
   async syncAccount(progress = {}) {
     const cur = this.account;
     if (!cur?.token) return null;
     const cash = Math.max(0, Math.floor(Number(progress.cash) || 0));
+    const research = Math.max(0, Math.floor(Number(progress.research) || 0));
     const prestige = Math.max(0, Math.floor(Number(progress.prestige) || 0));
-    const res = await this.call('account.sync', { token: cur.token, cash, prestige });
+    const res = await this.call('account.sync', { token: cur.token, cash, research, prestige });
     this._setAccount(cur.token, res.account);
     return res.account || null;
   }
 
   /** Public board: every player can read it without an account. */
   async fetchAccountBoard(sort = 'cash', limit = 10) {
-    const s = sort === 'prestige' ? 'prestige' : 'cash';
+    const s = sort === 'prestige' ? 'prestige' : sort === 'research' ? 'research' : 'cash';
     const res = await this.call('account.board', { sort: s, limit });
     return Array.isArray(res.accounts) ? res.accounts : [];
   }

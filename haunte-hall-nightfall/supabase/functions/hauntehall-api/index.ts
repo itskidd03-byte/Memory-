@@ -137,9 +137,10 @@ function nameBlocked(v: unknown) {
 }
 const plainObject = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 
-// ---- Player accounts (username + password) and public cash/prestige board ----
+// ---- Player accounts (username + password) and public cash/research/prestige board ----
 const MAX_CASH_POINTS = 9_000_000_000_000_000;
 const MAX_PRESTIGE_POINTS = 100_000;
+const MAX_RESEARCH_POINTS = 9_000_000_000_000_000;
 const ACCOUNT_SESSION_DAYS = 30;
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
 const PASSWORD_MIN = 6;
@@ -177,6 +178,7 @@ const accountToken = (v: unknown) => {
 const accountOut = (row: any) => ({
   username: row.username,
   cash: Math.max(0, Number(row.cash_total) || 0),
+  research: Math.max(0, Number(row.research_total) || 0),
   prestige: Math.max(0, Number(row.prestige) || 0),
 });
 const scorePoints = (v: unknown, max: number) => {
@@ -689,6 +691,7 @@ async function handle(action: string, body: any): Promise<Response> {
         password_hash: hash,
         password_salt: salt,
         cash_total: scorePoints(body.cash, MAX_CASH_POINTS),
+        research_total: scorePoints(body.research, MAX_RESEARCH_POINTS),
         prestige: scorePoints(body.prestige, MAX_PRESTIGE_POINTS),
       })
       .select('*')
@@ -750,13 +753,15 @@ async function handle(action: string, body: any): Promise<Response> {
       return json({ error: 'Too many score updates. Slow down.' }, 429);
     }
     const cash = scorePoints(body.cash, MAX_CASH_POINTS);
+    const research = scorePoints(body.research, MAX_RESEARCH_POINTS);
     const prestige = scorePoints(body.prestige, MAX_PRESTIGE_POINTS);
     const nextCash = Math.max(Number(row.cash_total) || 0, cash);
+    const nextResearch = Math.max(Number(row.research_total) || 0, research);
     const nextPrestige = Math.max(Number(row.prestige) || 0, prestige);
-    if (nextCash !== Number(row.cash_total) || nextPrestige !== Number(row.prestige)) {
+    if (nextCash !== Number(row.cash_total) || nextResearch !== Number(row.research_total) || nextPrestige !== Number(row.prestige)) {
       const { data, error } = await db
         .from('hauntehall_accounts')
-        .update({ cash_total: nextCash, prestige: nextPrestige, updated_at: nowIso() })
+        .update({ cash_total: nextCash, research_total: nextResearch, prestige: nextPrestige, updated_at: nowIso() })
         .eq('id', row.id)
         .select('*')
         .single();
@@ -793,14 +798,19 @@ async function handle(action: string, body: any): Promise<Response> {
   }
 
   if (action === 'account.board') {
-    const sort = txt(body.sort, 10) === 'prestige' ? 'prestige' : 'cash';
+    const sortRaw = txt(body.sort, 10);
+    const sort = sortRaw === 'prestige' ? 'prestige' : sortRaw === 'research' ? 'research' : 'cash';
     const limit = body.limit === undefined ? 10 : clampInt(body.limit, 1, 25);
     let query = db
       .from('hauntehall_accounts')
-      .select('username, cash_total, prestige');
-    query = sort === 'prestige'
-      ? query.order('prestige', { ascending: false }).order('cash_total', { ascending: false })
-      : query.order('cash_total', { ascending: false }).order('prestige', { ascending: false });
+      .select('username, cash_total, research_total, prestige');
+    if (sort === 'prestige') {
+      query = query.order('prestige', { ascending: false }).order('cash_total', { ascending: false }).order('research_total', { ascending: false });
+    } else if (sort === 'research') {
+      query = query.order('research_total', { ascending: false }).order('cash_total', { ascending: false }).order('prestige', { ascending: false });
+    } else {
+      query = query.order('cash_total', { ascending: false }).order('research_total', { ascending: false }).order('prestige', { ascending: false });
+    }
     const { data, error } = await query.order('created_at', { ascending: true }).limit(limit);
     if (error) throw error;
     return json({
@@ -810,6 +820,7 @@ async function handle(action: string, body: any): Promise<Response> {
         rank: i + 1,
         username: r.username,
         cash: Math.max(0, Number(r.cash_total) || 0),
+        research: Math.max(0, Number(r.research_total) || 0),
         prestige: Math.max(0, Number(r.prestige) || 0),
       })),
     });

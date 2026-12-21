@@ -1707,20 +1707,26 @@ export class Game {
     });
   }
 
-  /** Lifetime cash earned (through prestiges) and prestige level for the public score board. */
+  /** Lifetime regular-mode totals (cash earned and research points through prestiges) and prestige level for the public score board. */
   accountProgress() {
     const s = this.save;
-    if (!s) return { cash: 0, prestige: 0 };
+    if (!s) return { cash: 0, research: 0, prestige: 0 };
     let cash = 0;
+    let research = 0;
     try {
       const badges = s.badgeStats?.();
       cash = badges ? badges.cashEarned : s.stats?.cashEarned;
-    } catch { cash = s.stats?.cashEarned; }
+      research = badges ? badges.researchEarned : s.stats?.researchEarned;
+    } catch {
+      cash = s.stats?.cashEarned;
+      research = s.stats?.researchEarned;
+    }
     const prestige = typeof s.prestigeLevel === 'number'
       ? s.prestigeLevel
       : (Number(s.data?.prestige?.level) || 0);
     return {
       cash: Math.max(0, Math.floor(Number(cash) || 0)),
+      research: Math.max(0, Math.floor(Number(research) || 0)),
       prestige: Math.max(0, Math.floor(Number(prestige) || 0))
     };
   }

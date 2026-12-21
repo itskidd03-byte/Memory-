@@ -1228,12 +1228,17 @@ test('co-op guest saves own rewards and posts own Endless board row', () => {
   delete globalThis.localStorage;
 });
 
-test('account score uses lifetime cash across prestiges and current prestige level', async () => {
+test('account score uses lifetime regular-mode cash and research across prestiges and current prestige level', async () => {
   const fakeSave = {
-    data: { stats: { cashEarned: 450 }, badgeStats: { cashEarned: 9000 }, prestige: { level: 3 } },
-    stats: { cashEarned: 450 },
+    data: { stats: { cashEarned: 450, researchEarned: 120 }, badgeStats: { cashEarned: 9000, researchEarned: 2100 }, prestige: { level: 3 } },
+    stats: { cashEarned: 450, researchEarned: 120 },
     prestigeLevel: 3,
-    badgeStats() { return { cashEarned: this.data.badgeStats.cashEarned + this.data.stats.cashEarned }; }
+    badgeStats() {
+      return {
+        cashEarned: this.data.badgeStats.cashEarned + this.data.stats.cashEarned,
+        researchEarned: this.data.badgeStats.researchEarned + this.data.stats.researchEarned
+      };
+    }
   };
   const sent = [];
   const game = {
@@ -1244,9 +1249,9 @@ test('account score uses lifetime cash across prestiges and current prestige lev
       syncAccount(progress) { sent.push(progress); return Promise.resolve(progress); }
     }
   };
-  assert.deepEqual(Game.prototype.accountProgress.call(game), { cash: 9450, prestige: 3 });
-  assert.deepEqual(await Game.prototype.syncAccountProgress.call(game), { cash: 9450, prestige: 3 });
-  assert.deepEqual(sent, [{ cash: 9450, prestige: 3 }]);
+  assert.deepEqual(Game.prototype.accountProgress.call(game), { cash: 9450, research: 2220, prestige: 3 });
+  assert.deepEqual(await Game.prototype.syncAccountProgress.call(game), { cash: 9450, research: 2220, prestige: 3 });
+  assert.deepEqual(sent, [{ cash: 9450, research: 2220, prestige: 3 }]);
 
   // Logged out and offline are soft no-ops.
   game.online.account = null;

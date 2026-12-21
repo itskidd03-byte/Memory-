@@ -194,11 +194,11 @@ try {
   await mustFail('run.start', { playerKey: rejKey, board: 'endless', mode: 'monster', mapId: 'chapel', survivorId: 'wayne' }, 'Wayne run in monster mode is rejected at run.start', /Wayne only plays solo or endless/);
   await mustFail('run.start', { playerKey: rejKey, board: 'daily', mode: 'daily', mapId: 'blackwood', survivorId: 'wayne' }, 'Wayne run in daily mode is rejected at run.start', /Wayne only plays solo or endless/);
 
-  // Username/password accounts and the public cash/prestige board.
+  // Username/password accounts and the public cash/research/prestige board.
   const acctName = `Acc${rnd()}${rnd()}`.slice(0, 19);
   const acctPass = `Pw_${rnd()}${rnd()}`;
-  const acct = await post('account.register', { username: acctName, password: acctPass, cash: 123, prestige: 0 });
-  check(acct.ok && acct.account.username === acctName && acct.account.cash === 123 && /^[0-9a-f]{64}$/.test(acct.token), 'account created with a session token');
+  const acct = await post('account.register', { username: acctName, password: acctPass, cash: 123, research: 456, prestige: 0 });
+  check(acct.ok && acct.account.username === acctName && acct.account.cash === 123 && acct.account.research === 456 && /^[0-9a-f]{64}$/.test(acct.token), 'account created with a session token');
   check(!JSON.stringify(acct).includes(acctPass), 'password is not in the account response');
   accountCleanups.push({ username: acctName, password: acctPass });
   await mustFail('account.register', { username: acctName.toLowerCase(), password: acctPass }, 'duplicate username is rejected', /taken/);
@@ -207,22 +207,25 @@ try {
   await mustFail('account.register', { username: 'asshole', password: acctPass }, 'blocked username is rejected', /Pick a different/);
   await mustFail('account.login', { username: acctName, password: 'wrong-password' }, 'wrong password is rejected', /Wrong username or password/);
   const acctLogin = await post('account.login', { username: acctName.toLowerCase(), password: acctPass });
-  check(acctLogin.ok && acctLogin.account.cash === 123 && acctLogin.token !== acct.token, 'login works with any username case and gives a fresh token');
+  check(acctLogin.ok && acctLogin.account.cash === 123 && acctLogin.account.research === 456 && acctLogin.token !== acct.token, 'login works with any username case and gives a fresh token');
   await mustFail('account.me', { token: acct.token }, 'the older session token is closed after a new login', /Login expired/);
   const me = await post('account.me', { token: acctLogin.token });
-  check(me.ok && me.account.username === acctName && me.account.cash === 123, 'session token reads the account');
-  const synced = await post('account.sync', { token: acctLogin.token, cash: 500000, prestige: 2 });
-  check(synced.ok && synced.account.cash === 500000 && synced.account.prestige === 2, 'score sync stores cash and prestige');
-  const syncedLower = await post('account.sync', { token: acctLogin.token, cash: 5, prestige: 1 });
-  check(syncedLower.account.cash === 500000 && syncedLower.account.prestige === 2, 'score sync never lowers the stored score');
+  check(me.ok && me.account.username === acctName && me.account.cash === 123 && me.account.research === 456, 'session token reads the account');
+  const synced = await post('account.sync', { token: acctLogin.token, cash: 500000, research: 1234567, prestige: 2 });
+  check(synced.ok && synced.account.cash === 500000 && synced.account.research === 1234567 && synced.account.prestige === 2, 'score sync stores cash, research and prestige');
+  const syncedLower = await post('account.sync', { token: acctLogin.token, cash: 5, research: 5, prestige: 1 });
+  check(syncedLower.account.cash === 500000 && syncedLower.account.research === 1234567 && syncedLower.account.prestige === 2, 'score sync never lowers the stored score');
   const cashBoard = await post('account.board', { sort: 'cash', limit: 25 });
   const cashRow = cashBoard.accounts.find((r) => r.username === acctName);
-  check(cashRow && cashRow.cash === 500000 && cashRow.prestige === 2, 'public cash board shows username, cash and prestige');
-  check(cashRow && Object.keys(cashRow).sort().join(',') === 'cash,prestige,rank,username', 'public board returns only username and scores');
+  check(cashRow && cashRow.cash === 500000 && cashRow.research === 1234567 && cashRow.prestige === 2, 'public cash board shows username, cash, research and prestige');
+  check(cashRow && Object.keys(cashRow).sort().join(',') === 'cash,prestige,rank,research,username', 'public board returns only username and scores');
+  const researchBoard = await post('account.board', { sort: 'research', limit: 25 });
+  check(researchBoard.accounts.every((r, i, a) => i === 0 || a[i - 1].research >= r.research), 'public research board is ordered by research');
+  check(researchBoard.sort === 'research', 'public research board reports its sort');
   const prestigeBoard = await post('account.board', { sort: 'prestige', limit: 25 });
   check(prestigeBoard.accounts.every((r, i, a) => i === 0 || a[i - 1].prestige >= r.prestige), 'public prestige board is ordered by prestige');
   check(prestigeBoard.sort === 'prestige', 'public prestige board reports its sort');
-  await mustFail('account.sync', { token: '0'.repeat(64), cash: 1, prestige: 1 }, 'score sync with a bad token is rejected', /Login expired/);
+  await mustFail('account.sync', { token: '0'.repeat(64), cash: 1, research: 1, prestige: 1 }, 'score sync with a bad token is rejected', /Login expired/);
   const loggedOut = await post('account.logout', { token: acctLogin.token });
   check(loggedOut.ok, 'account logout closes the session');
   await mustFail('account.me', { token: acctLogin.token }, 'logged-out token is rejected', /Login expired/);
