@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       bundle_url:
-        description: Public URL of the haunte-hall-nightfall zip bundle
+        description: Public URL of the haunte-hall-nightfall zip bundle (comma-separated URLs are joined in order)
         required: true
         type: string
 
@@ -19,7 +19,19 @@ jobs:
         with:
           fetch-depth: 0
       - name: Download the bundle
-        run: curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/haunte.zip" "${{ inputs.bundle_url }}"
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/haunte.zip"
+          IFS=',' read -ra urls <<< "$BUNDLE_URL"
+          for part in "${urls[@]}"; do
+            echo "Downloading bundle part..."
+            curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/part.bin" "$part"
+            cat "$RUNNER_TEMP/part.bin" >> "$RUNNER_TEMP/haunte.zip"
+            rm -f "$RUNNER_TEMP/part.bin"
+          done
+          ls -l "$RUNNER_TEMP/haunte.zip"
       - name: Unpack into haunte-hall-nightfall only
         run: |
           set -euo pipefail
@@ -34,10 +46,10 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add haunte-hall-nightfall
+          git add -A haunte-hall-nightfall
           if git diff --cached --quiet; then
             echo "No changes in haunte-hall-nightfall/"
           else
-            git commit -m "Add Haunte Hall Nightfall 1.2.0 as a separate game folder"
+            git commit -m "Update Haunte Hall Nightfall to 1.6.33"
             git push
           fi
