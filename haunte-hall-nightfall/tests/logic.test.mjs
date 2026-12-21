@@ -1570,18 +1570,18 @@ test('orientation setting saves portrait or landscape and sanitizes bad values',
   }
 });
 
-test('version 1.6.34 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.6.35 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.6.34');
+  assert.equal(pkg.version, '1.6.35');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+63/);
-  assert.match(gradle, /versionName\s+"1\.6\.34"/);
+  assert.match(gradle, /versionCode\s+64/);
+  assert.match(gradle, /versionName\s+"1\.6\.35"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.6.34'));
-  assert.ok(html.includes('HAUNTE HALL v1.6.34'));
+  assert.ok(html.includes('v1.6.35'));
+  assert.ok(html.includes('HAUNTE HALL v1.6.35'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
