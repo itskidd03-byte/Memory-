@@ -12,9 +12,15 @@ import { findPath, lineOfSight, solidTile } from './Nav.js';
 import { makeRng, seedFromString, clamp, pick, damp, lerp } from '../core/utils.js';
 import { ROOM_TRAITS, ROOM_SIZES } from '../data/content.js';
 import { scheduleInteriorDressing, updateInteriorDressing, redressRoom } from './Dressing.js';
-import { slotGridPositions } from '../core/RoomLayout.js';
+import { roomStyleFor, themeRoomStyle } from './RoomStyles.js';
+import { mapThemeFor } from './MapThemes.js';
+import { scheduleGothicProps } from './GothicProps.js';
+import { scheduleImportedMaps, sceneryClear } from './ImportedMaps.js';
+import { slotGridPositions, adjoiningWallTile, MAX_EXPANSIONS } from '../core/RoomLayout.js';
 
 export const DOOR_BASE_HP = 240;
+const ROOM_GLOW_COLORS = { unclaimed: '#9aa0a8', claimed: '#2f8cff', dead: '#ff3333' };
+const ROOM_GLOW_BASE = { unclaimed: 0.15, claimed: 0.23, dead: 0.28 };
 
 // Every door level changes the door model and its colors. Levels past the
 // fifth cycle the five styles with a new hue and add rank studs.
@@ -337,15 +343,19 @@ function addDiamondDoor(leaf) {
 }
 
 export class World {
-  constructor(def, quality) {
+  constructor(def, quality, themeId = null) {
     this.def = def;
     this.quality = quality;
+    // Optional visual theme (MapThemes.js). It changes looks only, never layout.
+    this.themeId = themeId || null;
+    this.theme = mapThemeFor(themeId);
     this.group = new THREE.Group();
     this.rooms = [];
     this.scrap = [];
     this.fixtures = [];
     this.lights = [];
     this.doors = [];
+    this.adjoiningDoors = [];
     this.monsterSpawns = [];
     this.particles = [];
     this.time = 0;
@@ -379,30 +389,54 @@ export class World {
     const utilX = cursor;
     const maxTopD = Math.max(...topSizes.map((s) => s.d));
     const maxBottomD = Math.max(...bottomSizes.map((s) => s.d));
-    // Every room keeps a hidden outer bay of its own depth. Expansion Gear
-    // opens that bay, doubling the room depth and the build spots.
+    // Every room keeps hidden outer bays of its own depth. Each Expansion Gear
+    // opens one more bay behind the room, repeating the depth and build spots.
     // Top rooms extend north; bottom rooms extend south.
     const northBase = ring ? 5 : 1;
-    const topWallZ = northBase + maxTopD * 2;
+    const bays = 1 + MAX_EXPANSIONS;
+    const topWallZ = northBase + maxTopD * bays;
     this.corridorZ = topWallZ + 1;
     const bottomWallZ = this.corridorZ + 3;
-    const bayMaxZ = bottomWallZ + maxBottomD * 2;
+    const bayMaxZ = bottomWallZ + maxBottomD * bays;
     // Ring maps add a 3-tile back hall behind the rooms on each side.
     this.H = bayMaxZ + (ring ? 7 : 2);
+    // Gallery style (Hollowwick Crypt): the usual north row and upper hall,
+    // then an inner row of chambers, a second 4-tile (8 m) gallery behind
+    // them, and an outer row of bedrooms south of the gallery. The extra room
+    // sizes are drawn only for this style so every existing map keeps the
+    // exact same RNG sequence, room sizes and layout.
+    const galleryStyle = layout.style === 'gallery';
+    this.gallery = null;
+    if (galleryStyle) {
+      const outerSizes = this._pickRoomSizes(n);
+      const maxInnerD = Math.max(...bottomSizes.map((s) => s.d));
+      const maxOuterD = Math.max(...outerSizes.map((s) => s.d));
+      const galleryZ0 = bottomWallZ + maxInnerD + 2;
+      const galleryZ1 = galleryZ0 + 3;
+      const outerWallZ = galleryZ1 + 1;
+      this.gallery = { z0: galleryZ0, z1: galleryZ1, outerWallZ, outerSizes };
+      this.H = outerWallZ + maxOuterD * bays + 2;
+    }
     this.W = utilX + 8;
     this.utilX = utilX;
     this.grid = { w: this.W, h: this.H, solid: new Uint8Array(this.W * this.H).fill(1) };
 
-    this._layout(topBanks, bottomBanks, bankStart, utilX);
+    if (galleryStyle) this._layoutGallery(topSizes, bottomSizes, utilX);
+    else this._layout(topBanks, bottomBanks, bankStart, utilX);
     this._buildMeshes();
     this._buildDoors();
     this._buildProps();
     this._buildScrap();
     this._buildLights();
+    this._buildRoomGlow();
     this._buildScenery();
+    this._buildAmbient();
     // Real imported walls, floors, doorways and furniture are added on top of
     // the tile grid as soon as the interior models are loaded (lazy).
     scheduleInteriorDressing(this);
+    scheduleGothicProps(this);
+    // Imported scene and architecture models (visual only) for expanded maps.
+    scheduleImportedMaps(this);
   }
 
   /* ----------------------------- layout ----------------------------- */
@@ -484,6 +518,8 @@ export class World {
     const topWallZ = cz - 1;
     const bottomWallZ = cz + 3;
     const roomNumberBase = [101, 201];
+    // Room wallpaper and floor seed: one extra shuffle per map so no two maps match.
+    const styleSeed = Math.floor(this.rng() * 6);
     for (let side = 0; side < 2; side++) {
       const banks = side === 0 ? topBanks : bottomBanks;
       let roomIdx = 0;
@@ -516,7 +552,7 @@ export class World {
             approachX: (doorX + 0.5) * TILE,
             approachZ: (doorZ + 0.5) * TILE + (side === 0 ? 1.35 : -1.35),
             side: side === 0 ? 'south' : 'north',
-            hp: DOOR_BASE_HP, maxHp: DOOR_BASE_HP, level: 1, broken: false, open: 0, hits: 0
+            hp: DOOR_BASE_HP, maxHp: DOOR_BASE_HP, level: 1, broken: false, open: 0, hits: 0, locked: false
           },
           contains(x, z) { return x >= this.minX && x <= this.maxX && z >= this.minZ && z <= this.maxZ; },
           owner: null,
@@ -529,6 +565,9 @@ export class World {
         // Room traits add risk and reward without new art.
         const roll = this.rng();
         room.trait = roll < 0.16 ? 'rich' : roll < 0.28 ? 'quiet' : roll < 0.4 ? 'cursed' : 'normal';
+        // Each bedroom gets its own wallpaper and floor finish (RoomStyles.js).
+        // A map theme replaces the random cycle with the theme's own styles.
+        room.style = themeRoomStyle(this.theme, room, styleSeed) || roomStyleFor(room, styleSeed);
         // The trait is part of doorMaxHp, so upgrades and restores keep it.
         this.refreshDoor(room);
         this._makeSlots(room);
@@ -566,6 +605,120 @@ export class World {
     ].filter((p) => !this.solidAt(p.x, p.z));
   }
 
+  /**
+   * Twin-gallery layout: bedrooms north of the upper hall, an inner row of
+   * chambers along the hall, and an outer row of bedrooms south of the lower
+   * crypt gallery. Room, door and slot data match _layout so navigation, AI,
+   * building and balance work the same way.
+   */
+  _layoutGallery(topSizes, bottomSizes, utilX) {
+    const W = this.W, H = this.H, cz = this.corridorZ, g = this.gallery;
+    const topWallZ = cz - 1, bottomWallZ = cz + 3;
+
+    // Every walkable hall is recorded for scrap piles and interior dressing.
+    this.halls = [];
+    const addHall = (x0, x1, z0, z1, extra = {}) => {
+      this._carve(x0, z0, x1, z1);
+      this.halls.push({ x0, x1, z0, z1, ...extra });
+    };
+    // Upper hall (main corridor, 3 tiles wide) and the lower crypt gallery
+    // (4 tiles wide, 8 m, so the 4 m imported cells snap cleanly). The gallery
+    // is flagged so the procedural gothic hall kit leaves it to ImportedMaps.js.
+    addHall(9, utilX - 1, cz, cz + 2);
+    addHall(9, utilX - 1, g.z0, g.z1, { imported: true });
+    // Cafeteria at the west end and utility wing at the east end join both halls.
+    this._carve(1, 1, 8, H - 2);
+    this._carve(utilX, 1, W - 2, H - 2);
+
+    const styleSeed = Math.floor(this.rng() * 6);
+    const makeRoom = (size, cursor, cfg) => {
+      const x0 = cursor, x1 = x0 + size.w - 1;
+      const z0 = cfg.top ? cfg.doorZ - size.d : cfg.z0;
+      const z1 = z0 + size.d - 1;
+      this._carve(x0, z0, x1, z1);
+      const doorX = x0 + Math.floor(size.w / 2);
+      const doorZ = cfg.doorZ;
+      this.grid.solid[doorZ * W + doorX] = 0;
+      const northDoor = cfg.side === 'north';
+      const room = {
+        id: `${this.def.id}_r${cfg.row}${cfg.idx}`,
+        name: `Room ${cfg.base + cfg.idx}`,
+        index: this.rooms.length,
+        size: size.id, cols: size.cols, rows: size.rows, spots: size.cols * size.rows,
+        depthTiles: size.d, geometryExpanded: false,
+        x0, x1, z0, z1,
+        minX: x0 * TILE, maxX: (x1 + 1) * TILE,
+        minZ: z0 * TILE, maxZ: (z1 + 1) * TILE,
+        center: { x: (x0 + x1 + 1) * TILE / 2, z: (z0 + z1 + 1) * TILE / 2 },
+        doorTile: { tx: doorX, tz: doorZ },
+        door: {
+          tx: doorX, tz: doorZ,
+          x: (doorX + 0.5) * TILE, z: (doorZ + 0.5) * TILE,
+          approachX: (doorX + 0.5) * TILE,
+          approachZ: (doorZ + 0.5) * TILE + (northDoor ? -1.35 : 1.35),
+          side: northDoor ? 'north' : 'south',
+          hp: DOOR_BASE_HP, maxHp: DOOR_BASE_HP, level: 1, broken: false, open: 0, hits: 0, locked: false
+        },
+        contains(x, z) { return x >= this.minX && x <= this.maxX && z >= this.minZ && z <= this.maxZ; },
+        owner: null,
+        ownerIsPlayer: false,
+        structures: [],
+        slots: [],
+        secured: false,
+        alarm: false,
+        // Inner rooms have the lower gallery behind them: no expansion bays.
+        noExpand: Boolean(cfg.noExpand)
+      };
+      const roll = this.rng();
+      room.trait = roll < 0.16 ? 'rich' : roll < 0.28 ? 'quiet' : roll < 0.4 ? 'cursed' : 'normal';
+      room.style = themeRoomStyle(this.theme, room, styleSeed) || roomStyleFor(room, styleSeed);
+      this.refreshDoor(room);
+      this._makeSlots(room);
+      this.rooms.push(room);
+      this.doorMap.set(doorZ * W + doorX, room);
+      return x1 + 2;
+    };
+
+    // North row: doors open south into the upper hall.
+    let cursor = 10;
+    topSizes.forEach((size, i) => {
+      cursor = makeRoom(size, cursor, { top: true, side: 'south', doorZ: topWallZ, row: 0, idx: i, base: 101 });
+    });
+    // Inner row: doors open north into the upper hall; the gallery sits behind them.
+    cursor = 10;
+    bottomSizes.forEach((size, i) => {
+      cursor = makeRoom(size, cursor, { top: false, side: 'north', doorZ: bottomWallZ, z0: bottomWallZ + 1, row: 1, idx: i, base: 201, noExpand: true });
+    });
+    // Outer row: doors open north into the lower crypt gallery.
+    cursor = 10;
+    g.outerSizes.forEach((size, i) => {
+      cursor = makeRoom(size, cursor, { top: false, side: 'north', doorZ: g.outerWallZ, z0: g.outerWallZ + 1, row: 2, idx: i, base: 301 });
+    });
+
+    this.cafeteria = { minX: 2, maxX: 18, minZ: 2, maxZ: (H - 2) * TILE };
+    this.utility = { minX: utilX * TILE, maxX: (W - 1) * TILE, minZ: 2, maxZ: (H - 2) * TILE };
+    this.securityCenter = { x: (utilX + 2) * TILE, z: (this.corridorZ + 1) * TILE };
+    this.start = { x: 12 * TILE, z: (this.corridorZ + 1.5) * TILE };
+
+    this.monsterSpawns = [
+      { x: 4 * TILE, z: (H - 3) * TILE },
+      { x: 2.5 * TILE, z: 3 * TILE },
+      { x: (this.W - 3) * TILE, z: (H - 3) * TILE }
+    ].filter((p) => !this.solidAt(p.x, p.z));
+
+    this.survivorSpawns = [
+      { x: 4 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 6 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 8 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 10 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 12 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 14 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 16 * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: (utilX + 1) * TILE, z: (this.corridorZ + 1) * TILE },
+      { x: 8 * TILE, z: 4 * TILE }
+    ].filter((p) => !this.solidAt(p.x, p.z));
+  }
+
   _makeSlots(room) {
     for (const p of slotGridPositions(room)) {
       room.slots.push({ x: p.x, z: p.z, structure: null });
@@ -577,11 +730,12 @@ export class World {
     const W = this.W, H = this.H;
     // PBR surface sets per map (ambientCG). Painted canvas remains the fallback.
     const envCfg = {
-      blackwood: { floor: 'wood_floor', floorTile: 5.2, wall: 'plaster', wallLift: 0.64, floorColor: '#c9c2b6' },
-      hollowcreek: { floor: 'tiles', floorTile: 3.2, wall: 'plaster_paint', wallLift: 0.58, floorColor: '#b8b6ae' },
-      ashwood: { floor: 'wood_floor2', floorTile: 4.4, wall: 'bricks', wallLift: 0.72, floorColor: '#b8aa98' },
-      chapel: { floor: 'tiles', floorTile: 2.6, wall: 'stone', wallLift: 0.86, floorColor: '#b8b3a6' }
-    }[this.def.id] || { floor: 'wood_floor', floorTile: 5.2, wall: 'plaster', wallLift: 0.64, floorColor: '#c9c2b6' };
+      blackwood: { floor: 'wood_floor', floorTile: 5.0, wall: 'wallpaper', wallLift: 0.5, floorColor: '#cbc4b8', cornice: 'wood_panel' },
+      hollowcreek: { floor: 'tiles_gothic', floorTile: 2.8, wall: 'plaster_cracked', wallLift: 0.58, floorColor: '#b8b6ae', cornice: 'wood_panel' },
+      ashwood: { floor: 'blood_stone', floorTile: 4.2, wall: 'dungeon_brick', wallLift: 0.62, floorColor: '#c9bab4', cornice: 'wood_panel' },
+      chapel: { floor: 'marble_black', floorTile: 3.0, wall: 'stone_carved', wallLift: 0.38, floorColor: '#8f95a2', cornice: 'stone_carved' },
+      crypt: { floor: 'tiles_gothic', floorTile: 2.8, wall: 'nightmare_brick', wallLift: 0.56, floorColor: '#9aa3b4', cornice: 'stone_carved' }
+    }[this.def.id] || { floor: 'wood_floor', floorTile: 5.0, wall: 'wallpaper', wallLift: 0.5, floorColor: '#cbc4b8', cornice: 'wood_panel' };
 
     // Ground: real grass texture around the building.
     const groundW = W * TILE + 100, groundH = H * TILE + 100;
@@ -605,6 +759,42 @@ export class World {
 
     this._envCfg = envCfg;
     this._buildWallMeshes();
+  }
+
+  /** Soft floor glow per room: grey unclaimed, blue claimed, red when the AI owner is dead. */
+  _buildRoomGlow() {
+    for (const room of this.rooms) {
+      const w = Math.max(1, room.maxX - room.minX - 0.5);
+      const d = Math.max(1, room.maxZ - room.minZ - 0.5);
+      const material = new THREE.MeshBasicMaterial({
+        color: ROOM_GLOW_COLORS.unclaimed, transparent: true, opacity: ROOM_GLOW_BASE.unclaimed,
+        depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(room.center.x, 0.022, room.center.z);
+      mesh.renderOrder = 1;
+      this.group.add(mesh);
+      room.glow = mesh;
+      room._glowState = '';
+    }
+  }
+
+  _fitRoomGlow(room) {
+    if (!room?.glow) return;
+    const w = Math.max(1, room.maxX - room.minX - 0.5);
+    const d = Math.max(1, room.maxZ - room.minZ - 0.5);
+    room.glow.geometry.dispose();
+    room.glow.geometry = new THREE.PlaneGeometry(w, d);
+    room.glow.position.set(room.center.x, 0.022, room.center.z);
+  }
+
+  /** Grey: unclaimed. Blue: claimed and alive. Red: the owner died. */
+  roomGlowState(room) {
+    if (!room?.owner) return 'unclaimed';
+    if (room.ownerDead) return 'dead';
+    if (room.owner === 'bot' && room.ai && room.ai.alive === false) return 'dead';
+    return 'claimed';
   }
 
   /** Build or rebuild wall, cap and skirting meshes from the live solid grid. */
@@ -668,22 +858,35 @@ export class World {
       trims.setMatrixAt(i, dummy.matrix);
     });
     trims.instanceMatrix.needsUpdate = true;
-    this._wallObjects = [walls, caps, trims];
-    this.group.add(walls, caps, trims);
+    // Carved cornice band under the wall cap (instanced, one draw call).
+    const corniceGeo = new THREE.BoxGeometry(TILE + 0.14, 0.16, TILE + 0.14);
+    const corniceMat = MaterialLibrary.material(envCfg.cornice || 'wood_panel', {
+      repeatX: 1, repeatY: 1, color: '#8e857b', roughness: 0.86, normalScale: 0.8
+    }) || trimMat;
+    const cornices = new THREE.InstancedMesh(corniceGeo, corniceMat, positions.length);
+    positions.forEach(([x, z], i) => {
+      dummy.position.set((x + 0.5) * TILE, 2.54, (z + 0.5) * TILE);
+      dummy.updateMatrix();
+      cornices.setMatrixAt(i, dummy.matrix);
+    });
+    cornices.instanceMatrix.needsUpdate = true;
+    this._wallObjects = [walls, caps, trims, cornices];
+    this.group.add(walls, caps, trims, cornices);
   }
 
-  /** Open a room's reserved outer bay: double its depth and refresh walls and dressing. */
+  /** Open one more outer bay behind a room: add its depth, then refresh walls and dressing. */
   expandRoomGeometry(room) {
-    if (!room || room.geometryExpanded) return false;
+    if (!room || room.noExpand) return false;
     const ext = room.depthTiles || (room.z1 - room.z0 + 1);
     const topRoom = room.door.side === 'south';
-    if (topRoom) {
-      room.z0 -= ext;
-      room.minZ = room.z0 * TILE;
-    } else {
-      room.z1 += ext;
-      room.maxZ = (room.z1 + 1) * TILE;
-    }
+    let nz0 = room.z0, nz1 = room.z1;
+    if (topRoom) nz0 -= ext;
+    else nz1 += ext;
+    if (nz0 < 0 || nz1 >= this.H) return false;
+    room.z0 = nz0;
+    room.z1 = nz1;
+    room.minZ = room.z0 * TILE;
+    room.maxZ = (room.z1 + 1) * TILE;
     room.center.z = (room.z0 + room.z1 + 1) * TILE / 2;
     this._carve(room.x0, room.z0, room.x1, room.z1);
     room.geometryExpanded = true;
@@ -695,55 +898,86 @@ export class World {
     }
     if (room.poster) room.poster.position.z = room.center.z + (room.index % 2 === 0 ? -1.1 : 1.1);
     if (room.blood) room.blood.position.set(room.center.x + 0.6, 0, room.center.z - 0.4);
+    this._fitRoomGlow(room);
     redressRoom(this, room);
     return true;
   }
 
 
-  _buildDoors() {
+  /** Build one door frame, leaf pivot, lamp and shield group at a tile centre. */
+  _makeDoorAssembly(x, z, rotationY = 0) {
     const frameMat = mat('#2e2118');
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotationY;
+    const post1 = new THREE.Mesh(BOX(0.16, 2.4, 1.0), frameMat);
+    post1.position.set(-1.0, 1.2, 0);
+    const post2 = post1.clone();
+    post2.position.x = 1.0;
+    const lintel = new THREE.Mesh(BOX(2.16, 0.22, 1.0), frameMat);
+    lintel.position.y = 2.38;
+    const bracket = new THREE.Mesh(BOX(0.14, 0.14, 0.1), frameMat);
+    bracket.position.set(0, 2.56, 0.2);
+    g.add(post1, post2, lintel, bracket);
+    // leaf pivots from one side; the leaf model is rebuilt on each upgrade
+    const leaf = new THREE.Group();
+    leaf.position.set(-0.92, 0, 0);
+    g.add(leaf);
+    // lantern shows the door tier colour from a distance
+    const lamp = new THREE.Mesh(SPH(0.085, 6, 4), mat('#ffb35c', { emissive: '#ffb35c', emissiveIntensity: 2.1 }));
+    lamp.position.set(0, 2.68, 0.26);
+    g.add(lamp);
+    // Jess's door shield: a cyan barrier in front of the leaf.
+    const shield = new THREE.Mesh(
+      BOX(1.95, 2.3, 0.06),
+      new THREE.MeshBasicMaterial({ color: '#6fd6e8', transparent: true, opacity: 0.3, depthWrite: false })
+    );
+    shield.position.set(0, 1.15, 0.22);
+    shield.visible = false;
+    g.add(shield);
+    const lockMesh = new THREE.Mesh(
+      BOX(0.34, 0.24, 0.08),
+      new THREE.MeshBasicMaterial({ color: '#ffc552' })
+    );
+    lockMesh.position.set(0, 1.2, 0.26);
+    lockMesh.visible = false;
+    g.add(lockMesh);
+    this.group.add(g);
+    return { group: g, leaf, lamp, shieldMesh: shield, lockMesh, frameParts: [post1, post2, lintel, bracket] };
+  }
+
+  _buildDoors() {
     this.rooms.forEach((room) => {
-      const g = new THREE.Group();
-      g.position.set(room.door.x, 0, room.door.z);
-      // frame posts
-      const post1 = new THREE.Mesh(BOX(0.16, 2.4, 1.0), frameMat);
-      post1.position.set(-1.0, 1.2, 0);
-      const post2 = post1.clone();
-      post2.position.x = 1.0;
-      const lintel = new THREE.Mesh(BOX(2.16, 0.22, 1.0), frameMat);
-      lintel.position.y = 2.38;
-      const bracket = new THREE.Mesh(BOX(0.14, 0.14, 0.1), frameMat);
-      bracket.position.set(0, 2.56, 0.2);
-      g.add(post1, post2, lintel, bracket);
-
-      // leaf pivots from one side; the leaf model is rebuilt on each upgrade
-      const leaf = new THREE.Group();
-      leaf.position.set(-0.92, 0, 0);
-      g.add(leaf);
-
-      // lantern shows the door tier colour from a distance
-      const lamp = new THREE.Mesh(SPH(0.085, 6, 4), mat('#ffb35c', { emissive: '#ffb35c', emissiveIntensity: 2.1 }));
-      lamp.position.set(0, 2.68, 0.26);
-      g.add(lamp);
-
-      // Jess's door shield: a cyan barrier in front of the leaf.
-      const shield = new THREE.Mesh(
-        BOX(1.95, 2.3, 0.06),
-        new THREE.MeshBasicMaterial({ color: '#6fd6e8', transparent: true, opacity: 0.3, depthWrite: false })
-      );
-      shield.position.set(0, 1.15, 0.22);
-      shield.visible = false;
-      g.add(shield);
-
-      room.door.group = g;
-      room.door.leaf = leaf;
-      room.door.lamp = lamp;
-      room.door.shieldMesh = shield;
-      room.door.frameParts = [post1, post2, lintel, bracket];
-      this.group.add(g);
+      Object.assign(room.door, this._makeDoorAssembly(room.door.x, room.door.z));
       this.doors.push(room.door);
       this._doorVisual(room);
     });
+  }
+
+  /** Add a connecting doorway with a wooden door in the wall between two touching rooms. */
+  addAdjoiningDoor(roomA, roomB) {
+    if (!roomA || !roomB || roomA === roomB) return null;
+    const existing = this.adjoiningDoors.find((d) => (d.a === roomA && d.b === roomB) || (d.a === roomB && d.b === roomA));
+    if (existing) return existing;
+    const wall = adjoiningWallTile(roomA, roomB);
+    if (!wall) return null;
+    const { tx, tz } = wall;
+    if (tx < 0 || tz < 0 || tx >= this.W || tz >= this.H) return null;
+    this.grid.solid[tz * this.W + tx] = 0;
+    this._buildWallMeshes();
+    const x = (tx + 0.5) * TILE, z = (tz + 0.5) * TILE;
+    const assembly = this._makeDoorAssembly(x, z, Math.PI / 2);
+    const d = {
+      tx, tz, x, z, side: 'east', interior: true, a: roomA, b: roomB,
+      level: 1, hp: DOOR_BASE_HP, maxHp: DOOR_BASE_HP, broken: false, open: 0, hits: 0,
+      diamond: false, ...assembly
+    };
+    this.adjoiningDoors.push(d);
+    this._doorVisual({ door: d });
+    // Rebuild the imported room dressing without wall pieces across the doorway.
+    redressRoom(this, roomA);
+    redressRoom(this, roomB);
+    return d;
   }
 
   _buildProps() {
@@ -839,6 +1073,16 @@ export class World {
       this.group.add(lamp);
       this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: x * TILE, z: (this.corridorZ + 1) * TILE, phase: this.rng() * 10 });
     }
+    // Gallery maps: lamps down the middle of the lower crypt gallery.
+    if (this.gallery) {
+      const gz = (this.gallery.z0 + 2) * TILE;
+      for (let x = 12; x < utilTileX; x += 8) {
+        const lamp = buildProp('lamp', { light: this.def.palette.light });
+        lamp.position.set(x * TILE, 0, gz);
+        this.group.add(lamp);
+        this.fixtures.push({ mesh: lamp, panel: lamp.userData.lightPanel, x: x * TILE, z: gz, phase: this.rng() * 10 });
+      }
+    }
     // Ring maps: lamps in the back halls and spine halls.
     if (this.ring) {
       for (let x = 14; x < utilTileX; x += 11) {
@@ -912,7 +1156,11 @@ export class World {
     this.group.add(site);
     this.scenery = site;
     const rng = makeRng(seedFromString(this.def.id + 'env'));
+    // Keep random foliage out of the footprints of imported landmarks.
+    const clear = sceneryClear(this);
+    const clearAt = (x, z) => clear.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
     const place = (key, x, z, target, opts = {}) => {
+      if (clear.length && clearAt(x, z)) return null;
       const m = ModelLibrary.get(key, { lod: opts.lod !== false });
       if (!m) return null;
       const info = ModelLibrary.fit(m, target);
@@ -971,6 +1219,69 @@ export class World {
     place('env:shrub', 4, sz + 4.2, { h: 1.3 });
   }
 
+  /** Atmosphere: a single Points layer of drifting embers or dust motes per map. */
+  _buildAmbient() {
+    const cfg = this.quality || {};
+    const count = Math.max(12, Math.round(cfg.ambient || 56));
+    const rng = makeRng(seedFromString(this.def.id + 'ambient'));
+    const palettes = {
+      blackwood: ['#ffb35c', '#ffd08a', '#c96a3c'],
+      hollowcreek: ['#bfe8ea', '#d9f4f4', '#8fb9c4'],
+      ashwood: ['#ff9a6a', '#ffc48a', '#d86a4a'],
+      chapel: ['#f2e2b0', '#d9c99a', '#fff1c9'],
+      crypt: ['#b8d4f2', '#8aa6c9', '#e6f0ff']
+    };
+    const colors = palettes[this.def.id] || ['#e8c79a', '#bfa27a', '#ffffff'];
+    const sx = this.W * TILE, sz = this.H * TILE;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const base = new Float32Array(count * 3);
+    const phase = new Float32Array(count);
+    const speed = new Float32Array(count);
+    const rise = new Float32Array(count);
+    const c = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const j = i * 3;
+      base[j] = -6 + rng() * (sx + 12);
+      base[j + 1] = 0.25 + rng() * 0.05;
+      base[j + 2] = -6 + rng() * (sz + 12);
+      pos[j] = base[j];
+      pos[j + 1] = base[j + 1] + rng() * 3.8;
+      pos[j + 2] = base[j + 2];
+      c.set(colors[Math.floor(rng() * colors.length)]);
+      col[j] = c.r; col[j + 1] = c.g; col[j + 2] = c.b;
+      phase[i] = rng() * 10;
+      speed[i] = 0.25 + rng() * 0.55;
+      rise[i] = 0.16 + rng() * 0.3;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.075, vertexColors: true, transparent: true, opacity: 0.72,
+      depthWrite: false, sizeAttenuation: true, blending: THREE.AdditiveBlending
+    });
+    const points = new THREE.Points(geo, mat);
+    points.name = 'ambient';
+    points.frustumCulled = false;
+    this.group.add(points);
+    this.ambient = { points, count, base, phase, speed, rise, span: 4.0 };
+  }
+
+  _updateAmbient(t) {
+    const a = this.ambient;
+    if (!a) return;
+    const attr = a.points.geometry.attributes.position;
+    const arr = attr.array;
+    for (let i = 0; i < a.count; i++) {
+      const j = i * 3;
+      arr[j] = a.base[j] + Math.sin(t * a.speed[i] + a.phase[i]) * 0.85;
+      arr[j + 1] = a.base[j + 1] + ((t * a.rise[i] + a.phase[i] * 0.7) % a.span);
+      arr[j + 2] = a.base[j + 2] + Math.cos(t * a.speed[i] * 0.8 + a.phase[i]) * 0.85;
+    }
+    attr.needsUpdate = true;
+  }
+
   _buildLights() {
     const palette = this.def.palette;
     const count = clamp(this.quality.lights, 2, 8);
@@ -1006,6 +1317,12 @@ export class World {
     return Boolean(room) && !room.door.broken;
   }
 
+  /** A locked hall door stops every survivor, NPC and player from crossing that tile. */
+  doorLocked(tx, tz) {
+    const room = this.doorMap.get(tz * this.W + tx);
+    return Boolean(room) && room.door.locked && !room.door.broken;
+  }
+
   blockedForMonster(tx, tz) {
     return solidTile(this.grid, tx, tz) || this.doorBlocked(tx, tz);
   }
@@ -1039,7 +1356,7 @@ export class World {
   }
 
   path(from, to, forMonster = false) {
-    const blocked = forMonster ? (tx, tz) => this.doorBlocked(tx, tz) : null;
+    const blocked = (tx, tz) => this.doorLocked(tx, tz) || (forMonster && this.doorBlocked(tx, tz));
     return findPath(this.grid, from, to, blocked);
   }
 
@@ -1050,7 +1367,8 @@ export class World {
     const maxZ = Math.floor((z + r) / TILE);
     for (let tz = minZ; tz <= maxZ; tz++) {
       for (let tx = minX; tx <= maxX; tx++) {
-        const blocked = solidTile(this.grid, tx, tz) || (forMonster && this.doorBlocked(tx, tz));
+        const blocked = solidTile(this.grid, tx, tz)
+          || (forMonster ? this.doorBlocked(tx, tz) : this.doorLocked(tx, tz));
         if (!blocked) continue;
         const nx = clamp(x, tx * TILE, (tx + 1) * TILE);
         const nz = clamp(z, tz * TILE, (tz + 1) * TILE);
@@ -1064,10 +1382,22 @@ export class World {
   /** Slide-along-wall movement. Returns the new position and whether a door blocked it. */
   moveWithCollision(x, z, dx, dz, r, forMonster = false) {
     let nx = x, nz = z, hitDoor = false;
-    if (dx !== 0 && !this.collides(nx + dx, nz, r, forMonster)) nx += dx;
-    else if (dx !== 0 && forMonster && this.collides(nx + dx, nz, r, true)) hitDoor = this._doorAtRadius(nx + dx, nz, r);
-    if (dz !== 0 && !this.collides(nx, nz + dz, r, forMonster)) nz += dz;
-    else if (dz !== 0 && forMonster && this.collides(nx, nz + dz, r, true)) hitDoor = hitDoor || this._doorAtRadius(nx, nz + dz, r);
+    const len = Math.hypot(dx, dz);
+    if (!Number.isFinite(len) || len === 0) return { x: nx, z: nz, hitDoor };
+    // Long moves are split into short steps so fast figures never skip through a wall or a closed door.
+    const rr = Number(r) || 0.42;
+    const steps = Math.max(1, Math.ceil(len / Math.min(0.2, Math.max(0.08, rr * 0.5))));
+    const sx = dx / steps, sz = dz / steps;
+    for (let i = 0; i < steps; i++) {
+      if (sx !== 0) {
+        if (!this.collides(nx + sx, nz, r, forMonster)) nx += sx;
+        else if (forMonster && this.collides(nx + sx, nz, r, true)) hitDoor = this._doorAtRadius(nx + sx, nz, r) || hitDoor;
+      }
+      if (sz !== 0) {
+        if (!this.collides(nx, nz + sz, r, forMonster)) nz += sz;
+        else if (forMonster && this.collides(nx, nz + sz, r, true)) hitDoor = hitDoor || this._doorAtRadius(nx, nz + sz, r);
+      }
+    }
     return { x: nx, z: nz, hitDoor };
   }
 
@@ -1114,6 +1444,11 @@ export class World {
       // Wayne's Diamond Door never breaks and always stays at full health.
       room.door.broken = false;
       room.door.hp = max;
+      room.door.open = 0;
+      if (room.door.leaf) {
+        room.door.leaf.rotation.set(0, 0, 0);
+        room.door.leaf.position.y = 0;
+      }
     } else {
       room.door.hp = Math.min(max, Math.max(1, max * ratio));
     }
@@ -1132,9 +1467,11 @@ export class World {
   _doorVisual(room) {
     const d = room.door;
     if (!d.leaf) return;
+    if (d.lockMesh) d.lockMesh.visible = Boolean(d.locked && !d.broken);
     const level = Math.max(1, Math.floor(d.level) || 1);
     const diamond = Boolean(d.diamond);
-    if (d.visualLevel === level && d._diamondDrawn === diamond && d.leaf.children.length) return;
+    if (d.visualLevel === level && d._diamondDrawn === diamond && d._lockedDrawn === Boolean(d.locked) && d.leaf.children.length) return;
+    d._lockedDrawn = Boolean(d.locked);
     d.visualLevel = level;
     d._diamondDrawn = diamond;
     const style = diamond
@@ -1177,6 +1514,8 @@ export class World {
     if (d.hp <= 0) {
       d.hp = 0;
       d.broken = true;
+      d.locked = false;
+      if (d.lockMesh) d.lockMesh.visible = false;
       d.leaf.rotation.y = -1.9;
       d.leaf.position.y = -0.35;
       d.leaf.rotation.z = 0.5;
@@ -1188,10 +1527,17 @@ export class World {
   repairDoor(room, amount) {
     const d = room.door;
     if (d.broken) {
+      // A broken door is replaced by a fresh base Wooden Door.
+      d.level = 1;
       d.broken = false;
-      d.leaf.rotation.set(0, 0, 0);
-      d.leaf.position.y = 0;
-      d.hp = Math.min(d.maxHp, amount);
+      d.locked = false;
+      d.open = 0;
+      if (d.leaf) {
+        d.leaf.rotation.set(0, 0, 0);
+        d.leaf.position.y = 0;
+      }
+      this.refreshDoor(room);
+      d.hp = d.maxHp;
       return true;
     }
     if (d.hp >= d.maxHp) return false;
@@ -1211,6 +1557,18 @@ export class World {
     this.time += dt;
     const t = this.time;
     if (this.dressingZones.length) updateInteriorDressing(this, focus);
+    this._updateAmbient(t);
+    for (const room of this.rooms) {
+      const mesh = room.glow;
+      if (!mesh) continue;
+      const state = this.roomGlowState(room);
+      if (room._glowState !== state) {
+        room._glowState = state;
+        mesh.material.color.set(ROOM_GLOW_COLORS[state]);
+      }
+      const pulse = 0.86 + 0.14 * Math.sin(t * (state === 'dead' ? 4.5 : 2.2) + room.index);
+      mesh.material.opacity = ROOM_GLOW_BASE[state] * pulse;
+    }
 
     for (const room of this.rooms) {
       const d = room.door;
@@ -1226,6 +1584,16 @@ export class World {
         const dx = a.x - d.x, dz = a.z - d.z;
         if (dx * dx + dz * dz < 10) open = 1;
       }
+      if (d.locked) open = 0;
+      d.open = lerp(d.open, open, damp(7, dt));
+      d.leaf.rotation.y = -d.open * 1.75;
+    }
+
+    // Connecting doors between owned rooms swing open near the player.
+    for (const d of this.adjoiningDoors || []) {
+      if (d.broken) continue;
+      const dx = focus.x - d.x, dz = focus.z - d.z;
+      const open = dx * dx + dz * dz < 14 ? 1 : 0;
       d.open = lerp(d.open, open, damp(7, dt));
       d.leaf.rotation.y = -d.open * 1.75;
     }
@@ -1260,6 +1628,7 @@ export class World {
   dispose() {
     // Shared geometries and materials stay cached for the next match.
     this.disposed = true;
+    this.adjoiningDoors = [];
     this.dressingZones = [];
     this.group.traverse((o) => { if (o.isMesh && o.parent && (o.parent.name || '').startsWith('dress:')) o.geometry.dispose?.(); });
     this.group.removeFromParent();

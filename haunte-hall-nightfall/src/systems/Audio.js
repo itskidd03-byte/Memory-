@@ -30,7 +30,13 @@ export const SOUNDTRACK = [
   { key: 'laughing-dying-inside', title: 'Laughing Dying Inside' },
   { key: 'kingdom-of-pain', title: 'Kingdom of Pain' },
   { key: 'peace', title: 'Peace' },
-  { key: 'damage-was-done', title: 'Damage Was Done' }
+  { key: 'damage-was-done', title: 'Damage Was Done' },
+  { key: 'borrowed-frame', title: 'Borrowed Frame' },
+  { key: 'smiling-through-the-cracks', title: 'Smiling Through the Cracks' },
+  { key: 'tears-in-parentheses', title: 'Tears in Parentheses' },
+  { key: 'learning-the-way', title: 'Learning the Way' },
+  { key: 'stone-cold-sober', title: 'Stone Cold Sober' },
+  { key: 'trouble-looks-divine', title: 'Trouble Looks Divine' }
 ];
 
 const TRACKS = Object.fromEntries(SOUNDTRACK.map((t) => [t.key, appUrl(`audio/${t.key}.mp3`)]));
@@ -46,6 +52,7 @@ export class Audio {
     this.musicBus = null;
     this.sfxVolume = settings.sfx ?? 0.8;
     this.musicVolume = settings.music ?? 0.55;
+    this.musicMuted = Boolean(settings.musicMuted);
     this.enabled = true;
     this.ambient = null;
     this.tension = 0;
@@ -125,6 +132,7 @@ export class Audio {
       el.loop = false;
       el.src = src;
       el.volume = 0;
+      el.muted = this.musicMuted;
       const target = Math.max(0, Math.min(1, this.musicVolume * 0.55 * volume));
       if (this._paused) {
         // Keep the new song ready, but do not play it over the pause screen.
@@ -174,6 +182,7 @@ export class Audio {
     const el = document.createElement('audio');
     el.src = src;
     el.loop = false;
+    el.muted = this.musicMuted;
     el.volume = Math.max(0, Math.min(1, volume * this.musicVolume * 2));
     el.preload = 'auto';
     this.stingerEl = el;
@@ -194,7 +203,7 @@ export class Audio {
   duckMusic(on) {
     if (this._ducked === Boolean(on)) return;
     this._ducked = Boolean(on);
-    if (!this.musicEl || !this.currentTrack) return;
+    if (!this.musicEl || !this.currentTrack || this.musicMuted) return;
     this._fadeMusicTo(this.musicVolume * 0.55 * this.trackVolume * (on ? 0.35 : 1), 0.45);
   }
 
@@ -249,8 +258,18 @@ export class Audio {
   setSfxVolume(v) { this.sfxVolume = v; if (this.sfxBus) this.sfxBus.gain.value = v; }
   setMusicVolume(v) {
     this.musicVolume = v;
-    if (this.musicBus) this.musicBus.gain.value = v * 0.5;
-    if (this.musicEl && this.currentTrack) this.musicEl.volume = v * 0.55 * this.trackVolume;
+    if (this.musicBus) this.musicBus.gain.value = this.musicMuted ? 0 : v * 0.5;
+    if (this.musicEl && this.currentTrack) {
+      this.musicEl.muted = this.musicMuted;
+      this.musicEl.volume = v * 0.55 * this.trackVolume;
+    }
+  }
+  /** Mute or unmute all music (playlist, stingers and the ambient score). Effects stay on. */
+  setMusicMuted(on) {
+    this.musicMuted = Boolean(on);
+    if (this.musicBus) this.musicBus.gain.value = this.musicMuted ? 0 : this.musicVolume * 0.5;
+    if (this.musicEl) this.musicEl.muted = this.musicMuted;
+    if (this.stingerEl) this.stingerEl.muted = this.musicMuted;
   }
 
   _makeNoise(seconds = 2) {
@@ -355,6 +374,39 @@ export class Audio {
         this.noise(0.16, 0.3 * vol, 380);
         this.tone(110, 'square', 0.12, 0.1 * vol, 60);
         break;
+      case 'gunshot':
+        this.noise(0.07, 0.26 * vol, 2200, 'highpass');
+        this.tone(160, 'square', 0.09, 0.12 * vol, 55);
+        break;
+      case 'swing':
+        this.noise(0.12, 0.12 * vol, 900 + Math.random() * 500, 'bandpass');
+        break;
+      case 'meleeHit':
+        this.noise(0.12, 0.26 * vol, 460);
+        this.tone(92, 'square', 0.1, 0.12 * vol, 48);
+        break;
+      case 'reloadClick':
+        this.tone(520, 'triangle', 0.05, 0.1 * vol, 360);
+        this.noise(0.05, 0.1 * vol, 2400, 'bandpass');
+        this.tone(300, 'square', 0.06, 0.08 * vol, 220, 0.08);
+        break;
+      case 'cursePulse':
+        this.tone(58, 'sawtooth', 0.9, 0.18 * vol, 92);
+        this.tone(116, 'sine', 0.8, 0.1 * vol, 150);
+        this.noise(0.7, 0.06 * vol, 500);
+        break;
+      case 'ash':
+        this.noise(1.3, 0.14 * vol, 3200, 'highpass');
+        this.tone(220, 'sine', 1.1, 0.05 * vol, 90);
+        break;
+      case 'drag':
+        this.noise(0.24, 0.1 * vol, 520);
+        this.tone(70, 'sine', 0.2, 0.06 * vol, 55);
+        break;
+      case 'tableLock':
+        this.tone(140, 'square', 0.18, 0.12 * vol, 70);
+        this.noise(0.2, 0.16 * vol, 1500, 'bandpass');
+        break;
       case 'hurt':
         this.tone(240, 'sawtooth', 0.25, 0.16 * vol, 90);
         this.noise(0.2, 0.15 * vol, 900);
@@ -387,6 +439,50 @@ export class Audio {
         break;
       case 'lose':
         [220, 174, 146, 110].forEach((f, i) => this.tone(f, 'sine', 0.8, 0.14, null, i * 0.2));
+        break;
+      case 'zombieGroan': {
+        const pt = Math.max(0.35, Math.min(1.8, opts.pitch || 1));
+        this.tone(72 * pt, 'sawtooth', 0.9, 0.075 * vol, 46 * pt);
+        this.tone(108 * pt, 'triangle', 0.7, 0.045 * vol, 62 * pt, 0.08);
+        this.noise(0.8, 0.055 * vol, 480 * pt, 'bandpass');
+        break;
+      }
+      case 'zombieBite': {
+        const pt = Math.max(0.4, Math.min(1.8, opts.pitch || 1));
+        this.noise(0.14, 0.24 * vol, 700 * pt);
+        this.tone(130 * pt, 'square', 0.1, 0.08 * vol, 80 * pt);
+        break;
+      }
+      case 'zombieDeath': {
+        const pt = Math.max(0.4, Math.min(1.8, opts.pitch || 1));
+        this.tone(120 * pt, 'sawtooth', 0.75, 0.13 * vol, 42 * pt);
+        this.noise(0.55, 0.15 * vol, 520);
+        break;
+      }
+      case 'zombieTurn':
+        this.tone(90, 'sawtooth', 0.7, 0.14 * vol, 180);
+        this.tone(240, 'triangle', 0.5, 0.07 * vol, 70, 0.18);
+        this.noise(0.6, 0.12 * vol, 900, 'bandpass');
+        break;
+      case 'bossGroan':
+        this.tone(52, 'sawtooth', 1.3, 0.16 * vol, 34);
+        this.tone(84, 'square', 1.0, 0.06 * vol, 46, 0.1);
+        this.noise(1.1, 0.1 * vol, 380, 'lowpass');
+        break;
+      case 'bossRoar':
+        this.tone(46, 'sawtooth', 1.3, 0.24 * vol, 30);
+        this.tone(78, 'square', 1.1, 0.1 * vol, 38);
+        this.noise(1.2, 0.2 * vol, 520, 'lowpass');
+        break;
+      case 'bossSlam':
+        this.noise(0.55, 0.4 * vol, 260, 'lowpass');
+        this.tone(54, 'sine', 0.55, 0.22 * vol, 28);
+        this.tone(160, 'square', 0.16, 0.1 * vol, 50);
+        break;
+      case 'bossSummon':
+        this.tone(110, 'triangle', 0.55, 0.12 * vol, 220);
+        this.tone(220, 'sawtooth', 0.65, 0.08 * vol, 110, 0.16);
+        this.noise(0.7, 0.12 * vol, 800, 'bandpass');
         break;
       default:
         break;

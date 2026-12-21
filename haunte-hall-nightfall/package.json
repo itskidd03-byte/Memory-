@@ -1,7 +1,7 @@
 {
   "name": "haunte-hall",
   "private": true,
-  "version": "1.4.1",
+  "version": "1.6.33",
   "type": "module",
   "description": "HAUNTE HALL - Nightfall. Enhanced low-poly 3D horror survival and tower defense.",
   "scripts": {
@@ -20,7 +20,8 @@
     "cap:build:aab": "cap sync android && cd android && ./gradlew bundleRelease",
     "api:deploy": "node scripts/deploy-api.mjs",
     "live:check": "node scripts/live-check.mjs",
-    "release:live": "node scripts/deploy-api.mjs && node scripts/live-check.mjs"
+    "release:live": "node scripts/deploy-api.mjs && node scripts/live-check.mjs",
+    "publish:update": "node scripts/publish-update.mjs"
   },
   "dependencies": {
     "three": "0.169.0"

@@ -23,77 +23,62 @@ and the `rapid-api` function are not changed.
 
 Open **PLAY ONLINE** in the main menu.
 
-### Real co-op rooms
+### Online rooms with friends (separate games)
 
-1. The host types a name, picks a dorm and presses **HOST CO-OP ROOM**.
+1. The host types a name, picks a dorm, and presses **HOST CO-OP ROOM**.
 2. A 6-character room code appears (for example `KR9H4J`). Up to 4 players can
    be in one room: the host and up to 3 guests.
 3. A friend opens **PLAY ONLINE → JOIN ROOM** and enters the code, or opens the
-   invite link (`https://itskidd03-byte.github.io/Memory-/?room=CODE`). The link
+   invite link (`https://haunte-hall-nightfall-zgibll.freebuff.site/?room=CODE`). The link
    fills in the room code. On a phone the host can press **SHARE INVITE** to
    open the Android share sheet; on a browser it copies the invite text.
-4. The host presses **START CO-OP MATCH**. Every guest in the lobby enters the
-   host's dorm. Each guest gets a different unlocked survivor; the guest's
-   screen uses that same survivor. A match has up to 9 survivors, so AI
-   survivors fill every empty spot: host + 1 guest = 7 AI survivors (plus the
-   hunter), host + 2 guests = 6 AI, host + 3 guests = 5 AI. Solo = 8 AI
-   survivors. Monster Mode (player as hunter) = 8 AI survivors.
-5. Friends can join late while the match is running (drop-in). When a new guest
-   joins, the host adds a survivor for them near the host and removes one AI
-   survivor if needed so the roster stays at 9. If a guest leaves the room,
-   their survivor is removed from the shared match.
-6. All players see the same dorm. They share **one room and door, one cash pot,
-   one scrap pile count, one electric pool, the monsters and the build slots**.
-7. Guests play with the same stick, keys and buttons as the host:
-   - Move and sprint. Each guest survivor is simulated on the host and drawn
-     locally for smooth movement.
-   - **USE**: collect scrap, claim a bedroom, sleep at a bed, repair the door.
-   - **ATK**: strike a nearby monster.
-   - **HIDE**: hide or come out.
-   - **BUILD**: pick a structure and tap a glowing slot in the shared room. The
-     cost comes from the shared cash and the host creates the structure.
-   - Tap a built structure in the shared room to upgrade, repair or salvage it.
-   - **REPAIR** on the door widget or the door upgrade button also works for
-     the guest.
-8. Monsters see and attack every survivor. If a monster downs a guest, that
-   guest gets back up next to the host after 4 seconds. If the host dies, the
-   match ends for all players.
-9. When the match ends, the host publishes the result and each guest earns
-   their own rewards on their own device: XP, echoes, stats, achievements and
-   unlocks. An Endless or Daily co-op run also posts a row to the guest's
-   leaderboard under their own name.
+4. The host presses **START ONLINE SESSION**. Every player in the room then
+   starts their own separate game on their own device: the host starts at once
+   and each guest starts when their poll sees the session live.
+5. Each player gets their own dorm with their own world, monsters, nights,
+   timer and AI survivors. Each player claims their own room with **USE** and
+   keeps their **own cash, scrap, electric, door, structures and rewards**.
+   Players do not share a room, a door, resources or a simulation.
+6. Every player uses the survivor selected on their own device. Wayne is
+   allowed in solo and endless online rooms because each game is separate.
+   Each player runs on the dorm and mode the host picked in the room.
+7. The usual solo controls work in every player's own game: move, sprint,
+   **USE**, **ATK**, **HIDE**, **BUILD**, **REPAIR**, sleeping and abilities.
+8. When a player's run ends (win or death), the normal solo results screen
+   shows and saves XP, echoes, stats, achievements and unlocks on that player's
+   device. An Endless run posts to that player's Endless board under their own
+   name. Other players keep playing their own runs.
+9. The online room stays for the lobby, the player list and **CHEER / HELP**
+   pings. Players can join late with the code while the session is live; a
+   late guest starts their own game at once.
 
 **Invite link and reconnect:** a guest's browser keeps the last guest room code
 (`hauntehall.room.v1`). After a reload, app switch or short network drop, the
-game rejoins the same room with the same player key and continues the match.
-The host sees a short "link lost / reconnected" notice for guests. A guest who
+game rejoins the same online room with the same player key. A guest who
 presses **LEAVE ROOM** does not rejoin on the next start.
 
-**Host leaving:** if the host leaves a lobby that still has guests, the oldest
-guest becomes the new host and the room stays open. If the host leaves during or
-after a match, the room closes and the match ends for everyone.
+**Host leaving and ending:** if the host leaves a lobby that still has guests,
+the oldest guest becomes the new host and the room stays open. When the host's
+own run ends, the room status becomes `ended`; guests' own runs keep going. If
+the host closes the room, a guest's own run also keeps going offline; the guest
+sees a notice that the room closed.
 
-**How it is built:** the host owns the whole simulation (movement collision,
-monsters, doors, resources, building, nights). The host sends a compact v3
-state snapshot about every 0.3 s (rooms, doors, structures, monsters, AI
-survivors, scrap, every guest survivor and shared resources) and each guest
-sends move input about every 0.18 s plus small action commands. Guests need a
-good connection; the host must keep the game open. Public player ids in
-snapshots, player lists and events are a one-way hash of the player key; the
-raw key never leaves the server.
+**How it is built:** the online room only carries lobby status, player
+presence, pings and a small start signal (`v: 4, ownGame: true, startedAt`).
+Each client runs its own local solo/endless simulation; no movement, combat or
+state is streamed between players. The older shared-dorm snapshot and input
+commands remain in the API for compatibility, but the game no longer uses
+them. Public player ids in player lists and events are a one-way hash of the
+player key; the raw key never leaves the server.
 
 **Limits:**
-- Up to 3 guests, each with their own survivor and own local rewards.
-- AI survivors fill the roster to 9 survivors in survivor mode. With 2 real
-  players there are 7 AI survivors and the hunter. When a player chooses the
-  hunter in Monster Mode, 8 AI survivors fill the dorm. AI survivors use
-  different survivor models.
-- Combat damage, doors, cash and building are owned by the host, so there is no
-  server-side cheat protection for a private room with friends.
-- New guests can drop in while a room is playing (status `lobby` or `playing`).
-  Ended rooms reject new guests. An existing guest can rejoin while the match
-  is still running.
-- A guest still needs the host to be online; solo modes stay fully offline.
+- Up to 3 guests (4 players total). Each player has their own game and rewards.
+- Each player's run runs locally on their own device, so there is no
+  server-side validation of match results.
+- New guests can join while a room is in the lobby or playing. Ended rooms
+  reject new guests. An existing guest can rejoin while the session is live.
+- Online rooms need the host's room to stay open for presence and pings;
+  guests can finish their own run if it closes. Solo modes stay fully offline.
 
 ### Cloud save
 
@@ -120,8 +105,8 @@ raw key never leaves the server.
   game defaults to the standard filter so Shawn, Tiff, Jess and Wayne runs do
   not push the original survivors off the board.
 - When an Endless or Daily Run ends, the game sends the run automatically:
-  display name, nights, dorm, mode, survivor and date. A co-op guest also posts
-  their own Endless or Daily row when the shared match ends.
+  display name, nights, dorm, mode, survivor and date. An online guest also
+  posts their own Endless or Daily row when their own run ends.
 - Board rows are ordered by score (nights) then earliest time.
 - A finished run needs a one-time run token from `run.start`. The token is
   tied to the player key, board, mode, dorm, survivor and monster, expires

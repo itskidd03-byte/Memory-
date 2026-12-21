@@ -5,17 +5,21 @@
 The game now ships a real GLB model library under `public/assets/models/`, kept
 in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
 (`doors/`, `interiors/`, `furniture/`, `props/`), `environment/` (`trees/`,
-`plants/`, `rocks/`), `weather/`, `resources/` and `materials/`.
+`plants/`, `rocks/`), `weather/`, `resources/`, `gothic/` and `materials/`.
 
-- **124 GLB models + 17 `.lod1.glb` files** (model folder 45 MB), plus **12 PBR
-  material sets = 1.4 MB** (512 px JPG).
+- **161 GLB models + 17 `.lod1.glb` files** (model folder 70 MB), plus **23 PBR
+  material sets = 2.7 MB** (512 px JPG). The graphics-expansion pack adds two
+  generated gothic GLBs (`gothic/gothic_kit.glb`, `gothic/gothic_arsenal.glb`)
+  and 11 new PBR sets.
 - **Sources:** [3DAssets.dev](https://3dassets.dev/) (direct GLB downloads,
   CC0 1.0 Universal), [Poly Haven](https://polyhaven.com/) (CC0, 1k glTF
-  converted to GLB), [ambientCG](https://ambientcg.com/) (CC0, 1K-JPG zips
+  converted to GLB, and ten texture sets resized to 512 px),
+  [ambientCG](https://ambientcg.com/) (CC0, 1K-JPG zips
   resized to 512 px), [Grab3D](https://grab3d.com/) (CC0 1.0 Universal,
   ten rigged human figures; licence: https://grab3d.com/license/), four
-  original skinned survivor models built for Haunte Hall (CC0 1.0 Universal,
-  see the Characters section) and five
+  original skinned survivor models and two original generated gothic model
+  packs built for Haunte Hall (CC0 1.0 Universal,
+  see the Characters and Graphics expansion sections) and five
   user-supplied models from Samsung Quick Share files supplied by the project
   owner: the earlier [Quick Share pack](https://quickshare.samsungcloud.com/7S8PKYx9NhgN),
   `evil.zip` (Nightmare) and a missile turret FBX (Missile Battery).
@@ -26,6 +30,194 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
   is optional; credits are kept as good practice. The Quick Share pack gives no
   licence statement; the owner supplied those files for this game. Soundtrack
   credit: see the Audio section.
+
+### Gothic Expansion packs (v1.6.25, CC0 and CC BY 4.0)
+
+302 real GLB models are imported under `public/assets/models/expansion/`
+(65.7 MB, manifest `public/assets/models/expansion/manifest.json`, metadata in
+`src/data/gothicAssets.js`). 298 models have a JPG preview thumb in
+`public/assets/ui/gothic-thumbs/<id>.jpg` (1.6 MB). Fetch or repeat the import
+with `node scripts/fetch-gothic-expansion.mjs` (0 failures).
+
+| Pack | Models | Folder | Licence | Credit | Source |
+| --- | --- | --- | --- | --- | --- |
+| Hollowwick Halloween | 69 | `expansion/hw/` | CC0 1.0 Universal | 3DAssets.dev | https://3dassets.dev/packs/hollowwick-halloween |
+| Vampire Crypt & Gothic Cathedral | 127 | `expansion/vc/` | CC0 1.0 Universal | 3DAssets.dev | https://3dassets.dev/packs/vampire-crypt-and-gothic-cathedral |
+| Dungeon Room Builder | 80 | `expansion/drb/` | CC0 1.0 Universal | 3DAssets.dev | https://3dassets.dev/packs/dungeon-room-builder |
+| Ghosts & Demons | 12 | `expansion/vinish-ghosts/` | CC BY 4.0 | vinish.dev | https://vinish.dev/free-3d-models/ghosts-and-demons |
+| Monsters | 6 of 12 | `expansion/vinish-monsters/` | CC BY 4.0 | vinish.dev | https://vinish.dev/free-3d-models/monsters |
+| Vampires & Werewolves | 8 of 10 | `expansion/vinish-vampires/` | CC BY 4.0 | vinish.dev | https://vinish.dev/free-3d-models/vampires-and-werewolves |
+
+- Categories in the manifest: Props 169, Architecture 89, Characters 27,
+  Scenes 10, Creatures 4, Nature 3. 42 models carry skeletal or node clips.
+- The 26 Vinish.Dev characters in `src/data/gothicLooks.js` are rigged with
+  `Idle`, `Walk`, `Run` (humanoids) or `Idle`, `Walk`, `Run`, `Attack`, `Roar`,
+  `Die` (the six monsters), `Hand_L` / `Hand_R` bones, embedded textures and
+  real scale (1.29–2.65 m). GLB rigs in `src/core/Assets.js` alias clip names to
+  lower case so `Idle`/`Walk`/`Run`/`Attack`/`Roar`/`Die` drive the existing
+  animation code.
+- Six more Poly Haven CC0 512 px texture sets were added under
+  `public/assets/models/materials/` by `node scripts/fetch-gothic-textures.mjs`:
+  `Hellstone` (`volcanic_rock_tiles`), `AsylumTile` (`dirty_tiles`),
+  `CathedralMosaic` (`old_mosaic_floor`), `HeavenMarble` (`marble_01`),
+  `RitualSlate` (`slate_floor` with a baked crimson ritual-circle overlay) and
+  `NightmareBrick` (`dark_brick_wall`). Each holds `color.jpg`, `normal.jpg`
+  and `roughness.jpg`, wired in `MATERIAL_SETS` (`src/core/MaterialLibrary.js`).
+- **Lazy loading:** every model is registered as a non-core library entry
+  `goth:<id>` in `ModelLibrary` (`src/core/ModelLibrary.js`). Nothing loads at
+  boot. A look loads when it is picked or saved, theme props load when a match
+  starts, and the library screen only loads thumbnails.
+- **Wired into play:** 26 character looks (8 survivor looks: 6 vampires and 2
+  werewolves; 3 looks for each of the 7 monsters) chosen on the character
+  screen and saved per character in `selected.looks`. Ten map skins
+  (`src/world/MapThemes.js`) chosen on the map screen, saved in
+  `settings.mapTheme`: each sets room wallpapers and floors, the hall,
+  cafeteria and utility-room walls/floors, fog colour, and places up to 56
+  theme prop instances (lazy loaded, visual only, no colliders) in the corridor and around
+  the building via `src/world/GothicProps.js`. Classic keeps the old random
+  room styles and adds no props. A skin never changes collision, navigation,
+  room sizes, doors, spawns, objectives or balance.
+- **Imported scenes and architecture in play (v1.6.26):** `src/world/ImportedMaps.js`
+  places real imported GLBs in two playable maps, outside the tile grid and
+  visual only (no colliders). Models are lazy `goth:<id>` entries, decoded from
+  quantized GLB attributes, merged per material and snapped to a 4 m grid;
+  `sceneryClear()` keeps random trees and plants out of their footprints.
+  - *Hollowwick Close* (Blackwood Dormitory expansion, layout and balance
+    unchanged): 24 pieces / 48,578 triangles / 52 merged draw calls — scenes
+    `vc-west-door-graveyard` (west) and `vc-cathe-1cf3c5bb-starter-scene`
+    (east); south ruined cathedral from `vc-nave-bay` and `vc-nave-bay-blind`
+    (five bays), `vc-buttress` (4), `vc-rose-window-wall`,
+    `vc-transept-gable-wall`, `vc-bell-tower-base` + `vc-spire`; graveyard with
+    `vc-iron-fence-gate`, `vc-iron-fence-straight` (4), `vc-mausoleum` (2),
+    `vc-sexton-hut`, `vc-crypt-hatch`.
+  - *Hollowwick Crypt* (new twin-gallery map): 46 pieces / 62,637 triangles /
+    49 merged draw calls. Inside the lower crypt gallery: `vc-crypt-floor-tile`
+    aisle, alternating `vc-ossuary-wall` / `vc-burial-niche-wall` along the
+    north wall, `vc-crypt-pillar` along the south wall. Outside: scenes
+    `vc-west-door-graveyard` (west) and
+    `drb-three-room-dungeon-f16c3a34-starter-scene` (east); south crypt row of
+    `vc-tomb-chamber`, `vc-crypt-corridor-stra`, `vc-crypt-corridor-nich` (2),
+    `vc-crypt-corridor-door`, `vc-crypt-chapel`, `vc-mausoleum` (2) and
+    `vc-crypt-hatch`.
+  - The remaining props/creatures/nature models stay in the asset library and
+    theme prop pools.
+- **Overhaul UI and atmosphere (v1.6.27; no new external asset files):**
+  - *Branching skill tree* — `UI._renderSkillCanvas` in `src/ui/UI.js` plus
+    `src/gothic.css`: central Survivor Core medallion, four tier hubs, an SVG
+    root spine with curved boughs, tendrils and dashed links, and 21 branch
+    columns with ten positioned rank nodes each (210 `.skill-node` buttons).
+    Uses the existing `SKILL_TIERS`, `SKILL_BRANCHES`, `SKILL_GLYPH`, costs,
+    ranks, prerequisites and save data unchanged.
+  - *Forbidden Library lore archive* — `loreTab` in `src/ui/ExpansionUI.js`,
+    `#lore-reader` in `index.html` and `src/expansion.css`: leather-and-wood
+    shelf cards (found books with OPEN PAGE, sealed locked records), plus an
+    aged parchment page reader with torn edges, fold creases, stains, wax
+    seal, per-category paper styles (`data-kind`), readable serif body text,
+    zoom, prev/next paging, scroll and Esc/arrow keys. New discoveries show
+    the page with a NEW PAGE stamp when the player returns to the menu or
+    opens the archive.
+  - *Ultra quality and map ambience* — `QUALITY.ultra` in
+    `src/data/content.js` and the settings panel; `MapBuilder._buildAmbient`
+    / `_updateAmbient` add one `THREE.Points` ember or dust layer per map
+    (26 / 56 / 96 / 150 points for Low / Medium / High / Ultra, colour palette
+    per map, drawn from the same per-frame clock as the map effects).
+  - All overhaul visuals are procedural CSS/SVG/Three.js work: no new image,
+    model, audio or font files. External asset credits are unchanged
+    (`docs/CREDITS.md`).
+- **Asset library UI:** menu button GOTHIC ASSETS opens `#asset-library` with
+  search, category chips, pack chips, 302 cards (preview, name, pack, licence,
+  triangle count, animation count) and a detail panel (category, licence,
+  credit, height, clips, file path, library key, source link).
+- **Skipped sources:** the ASAP Haunted Manor pack (custom licence, zip-only
+a  download flow), itch.io packs and Sketchfab were not imported.
+
+### Imported CC0 graphics (v1.6.x, graphics only)
+
+A second, separately organised library lives in
+`public/assets/models/imported/` with its own `manifest.json` (35 GLBs,
+CC0 1.0 Universal). Every file is registered in `src/core/ModelLibrary.js`
+under an `mw:` key and is used by the game. Extra downloaded models that no
+system used were removed.
+
+- **Weapons (18):** Mint (`cross-pein-hammer`, `low-poly-sword`,
+  `low-poly-medieval-hand-axe`, `antique-katana`, `saw-blade`,
+  `medieval-pike-spear`, `dwarven-war-hammer`, `fantasy-orc-cleaver-sword`,
+  `medieval-halberd`, `fixed-blade-survival-knife`, `wooden-baseball-bat`,
+  `double-bladed-war-axe`, `sci-fi-energy-sword`, `fantasy-war-hammer`,
+  `claymore-greatsword`) and Quaternius (`medievalweapons__Scythe`,
+  `survival__Shovel`, `medievalweapons__Axe`). The first-person viewmodel in
+  `src/entities/Player.js` loads the matching GLB when equipped and falls back
+  to the code-built mesh if it is not ready. Weapon stats and hit timing do not
+  change.
+- **Guns and turrets:** helper guns use Quaternius Survival/Animated Guns
+  (`qgun_pistol`, `qgun_p90`, `qgun_rifle`). Core turrets `mw:turret_gun`,
+  `mw:turret_cannon`, `mw:turret_laser`, `mw:turret_long`, `mw:turret_gear`
+  are Quaternius Turret Pack models wired into `buildModelStructure` for the
+  Gun, Twin Cannon, Longshot, Rail, Frost and Impaler turret families.
+- **Room props (9):** Quaternius Furniture and Medieval Dungeon models
+  (bookcase, chair, table, plant, barrel, candelabrum, chest, crate and
+  first-aid kit) load with the interior dressing in
+  `src/world/Dressing.js` and sit against walls; collision and build tiles are
+  untouched.
+- **Shop and skill-tree graphics:** `shopImageFor()` in `src/core/Shop.js`
+  maps shop cards to 19 downloaded Mint render previews under
+  `public/assets/ui/imported/`; the shop shows animated previews, hover tilt,
+  owned/rarity glow and cost states. The skill tree adds illustrated inline
+  SVG branch glyphs, rank fill, glowing unlocked nodes and animated links in
+  `src/ui/UI.js` and `src/styles.css`. Progression and prices are unchanged.
+
+### Graphics expansion (original gothic arsenal, architecture kit and PBR sets)
+
+This graphics-only pass adds real assets without changing weapon IDs, stats,
+items, prices, progression, combat, collision, navigation, rooms, doors or
+build slots. Regenerate the files with `node scripts/fetch-graphics-textures.mjs`,
+`node scripts/build-gothic-kit.mjs` and `node scripts/build-gothic-arsenal.mjs`
+(shared helpers in `scripts/gothic-build-utils.mjs`).
+
+- **Gothic arsenal — `gothic/gothic_arsenal.glb`** (CC0 1.0 Universal, original
+  models built for Haunte Hall with Three.js + `GLTFExporter`; 52 nodes, 1,535
+  source meshes, about 40.7k triangles, 3.7 MB). Registered as core key
+  `ars:gothic_arsenal`. It holds one named node per non-CC0 melee weapon (32:
+  `w_pipe`, `w_machete`, `w_crowbar`, `w_stopSign`, `w_chainsaw`, `w_golfClub`,
+  `w_wrench`, `w_obsidianCleaver`, `w_sunFireAxe`, `w_voidReaper`,
+  `w_titanBreaker`, `w_heavenSplitter`, `w_pocketKnife`, `w_woodenClub`,
+  `w_rustyCleaver`, `w_tireIron`, `w_policeBaton`, `w_firePoker`,
+  `w_spikedClub`, `w_switchblade`, `w_electricAxe`, `w_frostHatchet`,
+  `w_serratedBlade`, `w_crusherMaul`, `w_infernoSword`, `w_thunderHammer`,
+  `w_eclipseBlade`, `w_dragonSlayer`, `w_celestialAxe`, `w_abyssReaver`,
+  `w_starlightBlade`, `w_worldEnder`) and per gun (20: `w_gun_<id>` for every
+  entry in `GUNS`). Each has its own geometry, 17 shared materials (blackened
+  steel, weathered steel, aged silver, antique gold, copper, rust, crimson,
+  wood, leather, bone, rubber and six emissive rune/ember/frost/lens glows).
+  `Player.js` extracts the matching node, merges it into one mesh per material
+  (cutting each weapon to a handful of draw calls), swaps steel/gold/wood/rust
+  materials for shared textured PBR sets and fits it to the existing hand
+  slot. The 18 CC0 melee imports stay first choice for their IDs; procedural
+  fallbacks stay in place for every weapon.
+- **Gothic architecture kit — `gothic/gothic_kit.glb`** (CC0 1.0 Universal,
+  original; 19 nodes, 522 source meshes, about 15.1k triangles, 1.26 MB).
+  Library key `lib:gothic_kit` loads lazily. Nodes: `arch`, `pillar`,
+  `pillar_broken`, `sconce`, `candelabra`, `chandelier`, `chains`, `banner`,
+  `skull_pile`, `gargoyle`, `rubble`, `coffin`, `altar`, `railing`, `runner`,
+  `window_gothic`, `pew`, `wainscot`, `brazier`. `GothicArchitecture.js`
+  merges every placed piece into one mesh per PBR material bucket, then adds:
+  pointed stone arches across 3-tile halls, 1.5 m velvet runners with gold
+  borders down hall centre lines, wall sconces with emissive candles, tattered
+  crimson banners, wall pillars, stained-glass windows, hanging chains, floor
+  candelabra, rubble and skull piles, gargoyles and braziers at the main
+  corridor entrance, and a coffin or two against corridor walls. Placement is
+  purely visual on top of the tile grid and avoids doors, scrap piles and hall
+  ends. In the checked Blackwood map it placed 82 pieces (7 arches, 21 runner
+  sections, 20 sconces, 8 banners, 5 pillars, 3 windows, 4 chains, 3 candelabra,
+  5 rubble/skull piles, plus focal pieces) in 19 draw calls and about 52k
+  triangles.
+- **Surface upgrade:** `MapBuilder.js` now maps Blackwood to wood floor +
+  peeling wallpaper, Hollow Creek to gothic tile floor + cracked plaster,
+  Ashwood to blood-stained stone floor + dungeon brick, and Chapel to dark
+  marble + carved stone walls, all with an instanced carved cornice under the
+  wall cap. `MaterialLibrary.js` has 11 new 512 px PBR sets (colour, normal,
+  roughness); `blood_stone` is built from the packed-stone set with a baked
+  crimson stain overlay. See the materials table below for Poly Haven IDs.
 
 ### How the library stays light
 
@@ -56,16 +248,21 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
   the tables. The four interiors used for the room dressing load on demand
   (main files only, 2.9 MB: cutaway 1.6 MB, cathedral 0.5 MB, staircase
   0.4 MB, timber house 0.3 MB); they are never part of the boot preload.
-- `src/core/MaterialLibrary.js` loads ambientCG PBR sets (colour, normal,
-  roughness and AO where present). Map surfaces: Blackwood = `WoodFloor051`
-  floor + `Plaster001` walls; Hollow Creek = `Tiles074` + `PaintedPlaster017`;
-  Ashwood = `WoodFloor040` + `Bricks105`; all maps = `Grass004` ground. The
-  other five sets are library spares.
+- `src/core/MaterialLibrary.js` loads 23 PBR sets (colour, normal, roughness,
+  512 px JPG): 12 ambientCG sets plus 11 graphics-expansion sets. Current map
+  surfaces: Blackwood = `WoodFloor051` floor + `WallpaperPeeling` walls + wood
+  cornice; Hollow Creek = `TilesGothic` floor + `PlasterCracked` walls (+ wood
+  cornice); Ashwood = `BloodStone` floor + `DungeonBrick` walls (+ wood
+  cornice); Chapel = `MarbleBlack` floor + `StoneCarved` walls and cornice;
+  all maps = `Grass004` ground. The same sets texture the generated kit and
+  weapon materials.
 - Model materials are clamped at load (metalness ≤ 0.35, roughness ≥ 0.5)
   because the game has no environment map.
 - **Offline:** `dist/sw.js` precaches the app shell including the whole model
-  library and material sets. Checked with the network off: the game boots, all
-  52 core models and 12 material sets load, and the menu appears.
+  library and material sets. Checked with the network off before this expansion:
+  the game booted, all core models and the material sets loaded, and the menu
+  appeared. The two generated gothic GLBs and new JPG sets are static files in
+  the same public folders for the service worker to cache.
 
 ### What is wired into play
 
@@ -79,19 +276,47 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
   figures were 13k–16k). Scars and tattoo marks are painted into the colour
   atlas where the UV layout allows it (cheek, brow or jaw scars, forearm
   sleeves, neck bars).
-  Shawn, Tiff, Jess and Wayne have their own original low-poly skinned models
-  (CC0 1.0 Universal, built for this game; one skinned mesh with vertex
-  colours, no texture files, 24–26 bones, `idle` / `walk` / `run` / `grasp`
-  clips, **1,514–1,954 triangles**). Each has a distinct silhouette: Shawn's
-  wide-brim hat, split coat tails, satchel and ledger; Tiff's broad bare arms,
-  bandage wraps, knuckle guards and two-bone ponytail; Jess's layered
-  pauldrons, half helm, tassets, greaves and strapped tower shield; Wayne's
-  gaunt hooded shape, three-bone ragged cloak and glowing cyan shards.
-  If one of these GLBs is missing, `SURVIVOR_MODEL_FALLBACK` in
-  `src/core/Assets.js` uses the earlier tinted/scaled reused Grab3D rig (Ivo,
-  Juno, Sable, Kestrel); if that is missing too, the procedural `Character` rig
-  is used. AI bots also use these figures. The eight older 3DAssets figures are
+  Shawn, Tiff, Jess and Wayne also use human Grab3D rigs as their primary
+  figures (own look, hair, clothing, `idle` / `walk` / `run` / `grasp` clips).
+  Shawn and Tiff now have their own dedicated figures: Shawn = `char:broker`
+  (`survivor_broker.glb`, Grab3D Businessman: navy pinstripe three-piece suit,
+  dark slick hair, beard; 0.98 × 1.03 × 0.98), Tiff = `char:bruiser`
+  (`survivor_bruiser.glb`, Grab3D Kunoichi: high ponytail, indigo shinobi gi,
+  red sash; 1.0 × 1.01 × 0.98). Kestrel Vane has her own researcher look =
+  `char:kestrel` (`survivor_kestrel.glb`, Grab3D Scientist: grey curls,
+  glasses, teal knit, white lab coat; 1.0 × 1.04 × 1.0), and Wayne's techwear
+  figure moved to its own key and file `char:cursed` (`survivor_cursed.glb`,
+  Grab3D Cyberpunk Character, pale cyan-blue tint, 0.97 × 1.01 × 0.97) so the
+  two no longer share a model. Jess = `char:sable` (cool teal tint, 1.0).
+  `SURVIVOR_MODEL` in `src/core/Assets.js` sets these.
+  Their original low-poly skinned models (CC0 1.0 Universal, built for this
+  game; one skinned mesh with vertex colours, no texture files, 24–26 bones,
+  `idle` / `walk` / `run` / `grasp` clips, **1,514–1,954 triangles**) stay as
+  `SURVIVOR_MODEL_FALLBACK`: Shawn's wide-brim hat, split coat tails, satchel
+  and ledger; Tiff's broad bare arms, bandage wraps, knuckle guards and
+  two-bone ponytail; Jess's layered pauldrons, half helm, tassets, greaves and
+  strapped tower shield; Wayne's gaunt hooded shape, three-bone ragged cloak
+  and glowing cyan shards. If the human rig is missing, the fallback low-poly
+  model loads; if that is missing too, the procedural `Character` rig is used.
+  AI bots also use these figures. The eight older 3DAssets figures are
   now library-only keys (`lib:char_*`).
+- **UI portraits (1.6.24):** 21 JPEGs (360 × 360, about 10 KB each) in
+  `public/assets/ui/portraits/<id>.jpg` were rendered from the in-game GLB
+  figures (14 survivors and 7 monsters, including The Warden); Shawn, Tiff
+  and Kestrel Vane show their new figures (navy suit, shinobi wraps, lab
+  coat). The survivor
+  and monster select cards and the Story Mode cards, campaign banner and
+  Wayne's allies panel show these images; the card falls back to initials (and
+  Story Mode to the old flat SVG) if an image is missing.
+- **Per-room wallpapers and floors (1.6.24):** `src/world/RoomStyles.js` gives
+  each bedroom its own wallpaper and floor set, applied to the imported
+  interior wall and floor pieces in `Dressing.js` with world-metre UVs and
+  shared cached materials. Six wallpapers (`crimson-damask`, `moss-damask`,
+  `blue-damask`, `ivory-plaster`, `cracked-plaster`, `oak-panel`) and six
+  floors (`oak-plank`, `walnut-plank`, `crimson-carpet`, `gothic-tile`,
+  `black-marble`, `old-tile`) cycle per room, so Blackwood's 12 bedrooms show
+  6 distinct wallpaper + floor pairs. Hall layout, room sizes, doors, collision
+  and build slots do not change.
 - **Monsters:** stalker, brute, screamer, phantom (translucent violet tint) and
   Nightmare use animated creature GLBs. The Nightmare (`nightmare.glb`,
   user-supplied from `evil.zip`) is a horned executioner with a sword and a
@@ -275,7 +500,8 @@ in folders by type: `characters/`, `creatures/`, `military/`, `buildings/`
 
 ### `characters/`
 
-**Grab3D survivor figures (step 2, wired to every role).** All ten are from
+**Grab3D survivor figures (step 2, wired to every role).** The ten original
+survivors plus the dedicated Shawn, Tiff and Wayne figures are from
 [Grab3D](https://grab3d.com/) under CC0 1.0 Universal (licence:
 https://grab3d.com/license/), downloaded from `https://grab3d.com/dl/<slug>-rigged/<slug>-rigged.glb`.
 Grab3D states that its characters are **AI-assisted**: base meshes come from
@@ -287,16 +513,19 @@ are painted into the colour atlas.
 
 | Asset | File | Key | Source | Licence | Tris | Size | Use in game |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Businessman (rigged) | `survivor_broker.glb` | `char:broker` | [Grab3D businessman](https://grab3d.com/models/characters/businessman/) | CC0 1.0 Universal, AI-assisted | 7992 | 343 KB | Wired: Shawn, Broker (navy pinstripe three-piece suit, dark slick hair, beard) |
 | Business Woman (rigged) | `survivor_mara.glb` | `char:mara` | [Grab3D business-woman](https://grab3d.com/models/characters/business-woman/) | CC0 1.0 Universal, AI-assisted | 8000 | 342 KB | Wired: survivor Mara (pinstripe suit, jaw scar, neck bars) |
 | Construction Worker (rigged) | `survivor_ellis.glb` | `char:ellis` | [Grab3D construction-worker](https://grab3d.com/models/characters/construction-worker/) | CC0 1.0 Universal, AI-assisted | 11538 | 551 KB | Wired: survivor Ellis (hard hat, hi-vis vest, moustache) |
-| Cyberpunk Character (rigged) | `survivor_kestrel.glb` | `char:kestrel` | [Grab3D cyberpunk-character](https://grab3d.com/models/characters/cyberpunk-character/) | CC0 1.0 Universal, AI-assisted | 7998 | 353 KB | Wired: survivor Kestrel (shaved head, techwear, neck bars) |
+| Cyberpunk Character (rigged) | `survivor_cursed.glb` | `char:cursed` | [Grab3D cyberpunk-character](https://grab3d.com/models/characters/cyberpunk-character/) | CC0 1.0 Universal, AI-assisted | 8000 | 375 KB | Wired: Wayne, Cursed (shaved head, techwear, neck bars, cyan tone) |
 | Female Athlete (rigged) | `survivor_nia.glb` | `char:nia` | [Grab3D female-athlete](https://grab3d.com/models/characters/female-athlete/) | CC0 1.0 Universal, AI-assisted | 8000 | 367 KB | Wired: survivor Nia (red tank, leggings, sleeve + neck marks) |
 | Female Mechanic (rigged) | `survivor_juno.glb` | `char:juno` | [Grab3D female-mechanic](https://grab3d.com/models/characters/female-mechanic/) | CC0 1.0 Universal, AI-assisted | 8000 | 378 KB | Wired: survivor Juno (black tank, orange work trousers, forearm sleeve, cheek scar) |
 | Female Pilot (rigged) | `survivor_vera.glb` | `char:vera` | [Grab3D female-pilot](https://grab3d.com/models/characters/female-pilot/) | CC0 1.0 Universal, AI-assisted | 8000 | 372 KB | Wired: survivor Vera (flight jacket, cheek scar, armband) |
 | Female Soldier (rigged) | `survivor_sable.glb` | `char:sable` | [Grab3D female-soldier](https://grab3d.com/models/characters/female-soldier/) | CC0 1.0 Universal, AI-assisted | 10206 | 469 KB | Wired: survivor Sable (olive combat uniform, brow scar, neck bars) |
 | Fisherman (rigged) | `survivor_bram.glb` | `char:bram` | [Grab3D fisherman](https://grab3d.com/models/characters/fisherman/) | CC0 1.0 Universal, AI-assisted | 8500 | 390 KB | Wired: survivor Bram (yellow rain jacket, beanie, white beard, brow scar) |
 | Guitarist (rigged) | `survivor_ivo.glb` | `char:ivo` | [Grab3D guitarist](https://grab3d.com/models/characters/guitarist/) | CC0 1.0 Universal, AI-assisted | 8000 | 367 KB | Wired: survivor Ivo (long dark hair, leather jacket, guitar on back, neck bars, forearm marks) |
+| Kunoichi (rigged) | `survivor_bruiser.glb` | `char:bruiser` | [Grab3D kunoichi](https://grab3d.com/models/characters/kunoichi/) | CC0 1.0 Universal, AI-assisted | 8000 | 410 KB | Wired: Tiff, Bruiser (high ponytail, indigo shinobi gi, red sash, sword hilt) |
 | Mechanic (rigged) | `survivor_theo.glb` | `char:theo` | [Grab3D mechanic](https://grab3d.com/models/characters/mechanic/) | CC0 1.0 Universal, AI-assisted | 8000 | 357 KB | Wired: survivor Theo (overalls, grey moustache, sleeve + cheek scar) |
+| Scientist (rigged) | `survivor_kestrel.glb` | `char:kestrel` | [Grab3D scientist](https://grab3d.com/models/characters/scientist/) | CC0 1.0 Universal, AI-assisted | 8000 | 350 KB | Wired: Kestrel Vane, Researcher (grey curls, glasses, teal knit, white lab coat, pen) |
 
 **Original survivor figures (built for Haunte Hall, CC0 1.0 Universal).**
 Shawn, Tiff, Jess and Wayne each have an original skinned GLB under
@@ -312,23 +541,36 @@ joint chain with character-prefixed bone names, and baked `idle` (2.4 s),
 
 | Asset | File | Key | Source | Licence | Tris | Size | Use in game |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Shawn, Broker (original) | `survivor_shawn.glb` | `char:shawn` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1514 | 313 KB | Primary Shawn figure: slate coat with gold trim, wide-brim hat, split coat tails, satchel and ledger. 24 joints, 2.02 m (scaled 0.92 = 1.86 m) |
-| Tiff, Bruiser (original) | `survivor_tiff.glb` | `char:tiff` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1540 | 321 KB | Primary Tiff figure: broad shoulders, crimson wrap top, bandage wraps, knuckle guards, two-bone ponytail. 25 joints, 1.77 m (scaled 0.96 = 1.70 m) |
-| Jess, Guardian (original) | `survivor_jess.glb` | `char:jess` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1954 | 394 KB | Primary Jess figure: layered pauldrons, half helm, tassets, greaves, strapped tower shield with teal emblem. 24 joints, 1.82 m (scaled 0.95 = 1.73 m) |
-| Wayne, Cursed (original) | `survivor_wayne.glb` | `char:wayne` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1814 | 371 KB | Primary Wayne figure: gaunt hooded shape, three-bone ragged cloak, glowing cyan eyes and chest/brow shards. 26 joints, 2.05 m (scaled 0.94 = 1.93 m) |
+| Shawn, Broker (original) | `survivor_shawn.glb` | `char:shawn` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1514 | 313 KB | Fallback Shawn figure (primary is `char:broker`): slate coat with gold trim, wide-brim hat, split coat tails, satchel and ledger. 24 joints, 2.02 m (scaled 0.92 = 1.86 m) |
+| Tiff, Bruiser (original) | `survivor_tiff.glb` | `char:tiff` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1540 | 321 KB | Fallback Tiff figure (primary is `char:bruiser`): broad shoulders, crimson wrap top, bandage wraps, knuckle guards, two-bone ponytail. 25 joints, 1.77 m (scaled 0.96 = 1.70 m) |
+| Jess, Guardian (original) | `survivor_jess.glb` | `char:jess` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1954 | 394 KB | Fallback Jess figure (primary is `char:sable`): layered pauldrons, half helm, tassets, greaves, strapped tower shield with teal emblem. 24 joints, 1.82 m (scaled 0.95 = 1.73 m) |
+| Wayne, Cursed (original) | `survivor_wayne.glb` | `char:wayne` | Haunte Hall, `scripts/build-survivor-models.mjs` | CC0 1.0 Universal | 1814 | 371 KB | Fallback Wayne figure (primary is `char:cursed`): gaunt hooded shape, three-bone ragged cloak, glowing cyan eyes and chest/brow shards. 26 joints, 2.05 m (scaled 0.94 = 1.93 m) |
 
-**Fallback for the four newer survivors:** if a new GLB is missing or does not
-load, `SURVIVOR_MODEL_FALLBACK` in `src/core/Assets.js` uses the earlier
-reused Grab3D rigs with an HSL tint and body scale. These are the same CC0
-figures as the original ten. If those are missing too, the procedural
-`Character` rig is the last fallback.
+**Primary human rigs for Kestrel, Shawn, Tiff, Jess and Wayne:** `SURVIVOR_MODEL`
+in `src/core/Assets.js` picks the human Grab3D figures and their body scale.
+Shawn, Tiff and Kestrel Vane use their own untinted figures; Jess and Wayne
+use an HSL tint. The four new files (`survivor_broker.glb`, `survivor_bruiser.glb`,
+`survivor_kestrel.glb`, `survivor_cursed.glb`) come from
+`scripts/build-grab3d-survivors.mjs` (same pipeline as the other Grab3D
+figures: 448 px base-colour JPEG, ~8000 triangles, 24 joints, cleaned `walk` /
+`run` plus `idle` / `grasp`). The Businessman and Scientist source meshes are
+cut into thousands of small UV islands, so they were collapsed in meshopt
+permissive mode; a few seam triangles on their clothing sample two texture
+islands, which is only visible at close range (the portraits are rendered
+from the full-detail sources).
 
-| Survivor | Fallback key / file | Tint | Size (w, h, d) |
+| Survivor | Primary key / file | Tint | Size (w, h, d) |
 | --- | --- | --- | --- |
-| Shawn | `char:ivo` / `survivor_ivo.glb` | warm gold (hue 0.09, sat 0.55) | 0.96, 1.0, 0.96 |
-| Tiff | `char:juno` / `survivor_juno.glb` | crimson (hue -0.02, sat 0.55) | 1.03, 1.0, 1.03 |
+| Kestrel Vane | `char:kestrel` / `survivor_kestrel.glb` | none (grey curls, glasses, teal knit, white lab coat) | 1.0, 1.04, 1.0 |
+| Shawn | `char:broker` / `survivor_broker.glb` | none (navy pinstripe suit, dark hair, beard) | 0.98, 1.03, 0.98 |
+| Tiff | `char:bruiser` / `survivor_bruiser.glb` | none (high ponytail, indigo shinobi gi, red sash) | 1.0, 1.01, 0.98 |
 | Jess | `char:sable` / `survivor_sable.glb` | cool teal (hue 0.47, sat 0.45) | 1.0, 1.0, 1.0 |
-| Wayne | `char:kestrel` / `survivor_kestrel.glb` | pale cyan-blue (hue 0.53, sat 0.42) | 0.97, 1.01, 0.97 |
+| Wayne | `char:cursed` / `survivor_cursed.glb` | pale cyan-blue (hue 0.53, sat 0.42) | 0.97, 1.01, 0.97 |
+
+**Fallback for the four newer survivors:** if a human GLB is missing or does
+not load, `SURVIVOR_MODEL_FALLBACK` in `src/core/Assets.js` uses their original
+low-poly models (`char:shawn`, `char:tiff`, `char:jess`, `char:wayne`). If
+those are missing too, the procedural `Character` rig is the last fallback.
 
 **Earlier 3DAssets figures (step 1, now library-only):**
 
@@ -459,7 +701,26 @@ figures as the original ten. If those are missing too, the procedural
 | `WoodFloor040/` | [WoodFloor040](https://ambientcg.com/a/WoodFloor040) | ao, color, normal, roughness | 79 KB | Ashwood floor |
 | `WoodFloor051/` | [WoodFloor051](https://ambientcg.com/a/WoodFloor051) | ao, color, normal, roughness | 84 KB | Blackwood floor |
 
-Material sets total: 1.37 MB.
+Material sets total: 23 sets, about 2.7 MB. Graphics-expansion sets (Poly Haven
+CC0 1.0 Universal, fetched by `scripts/fetch-graphics-textures.mjs`; 512 px JPG):
+
+| Folder | Source ID | Set key | Used for |
+| --- | --- | --- | --- |
+| `MarbleBlack/` | [Poly Haven `marble_01`](https://polyhaven.com/a/marble_01) | `marble_black` | Chapel floor (dark tint) |
+| `TilesGothic/` | [Poly Haven `marble_mosaic_tiles`](https://polyhaven.com/a/marble_mosaic_tiles) | `tiles_gothic` | Hollow Creek floor |
+| `StoneCarved/` | [Poly Haven `stone_wall_05`](https://polyhaven.com/a/stone_wall_05) | `stone_carved` | Chapel walls, kit stone, cornice |
+| `DungeonBrick/` | [Poly Haven `medieval_blocks_06`](https://polyhaven.com/a/medieval_blocks_06) | `dungeon_brick` | Ashwood walls, kit dark stone and rubble |
+| `WoodRotted/` | [Poly Haven `dark_wooden_planks`](https://polyhaven.com/a/dark_wooden_planks) | `wood_rotted` | Kit dark wood, weapon wood handles |
+| `WoodPanel/` | [Poly Haven `dark_wood`](https://polyhaven.com/a/dark_wood) | `wood_panel` | Cornices, kit wood panels and stocks |
+| `CarpetVelvet/` | [Poly Haven `velour_velvet`](https://polyhaven.com/a/velour_velvet) | `carpet_red` | Velvet runners, banners and altar cloth |
+| `MetalGrate/` | [Poly Haven `metal_grate_rusty`](https://polyhaven.com/a/metal_grate_rusty) | `metal_grate` | Kit ironwork |
+| `PlasterCracked/` | [Poly Haven `damaged_plaster`](https://polyhaven.com/a/damaged_plaster) | `plaster_cracked` | Hollow Creek walls |
+| `WallpaperPeeling/` | [Poly Haven `decrepit_wallpaper`](https://polyhaven.com/a/decrepit_wallpaper) | `wallpaper` | Blackwood walls |
+| `BloodStone/` | Built from ambientCG `PavingStones070` + crimson overlay | `blood_stone` | Ashwood floor |
+
+All new sets store `color.jpg`, `normal.jpg` and `roughness.jpg`. `BloodStone`
+reuses the stone normal/roughness maps and adds baked stains and spatter.
+
 ## How files were built
 
 - **Original survivor models (Shawn, Tiff, Jess, Wayne):** built with
@@ -512,6 +773,17 @@ Material sets total: 1.37 MB.
   `cell_isolation_locker` 0.35, `investigation_house_cutaway` 0.14,
   `cathedral_nave_crypt` / `house_staircase` 0.4), the rest only pruned and
   deduplicated. Extra LOD1 files were reduced from the finished GLBs.
+- **Gothic kit and arsenal:** generated by `node scripts/build-gothic-kit.mjs`
+  and `node scripts/build-gothic-arsenal.mjs` (shared helpers in
+  `scripts/gothic-build-utils.mjs`). Parts are Three.js boxes, cylinders,
+  cones, spheres, tori, octahedra and extruded silhouettes with shared
+  `MeshStandardMaterial` entries; `GLTFExporter` writes binary GLBs. No external
+  model files are downloaded for these two packs. Both were scanned after
+  export: no non-finite vertices, normals or UVs.
+- **Poly Haven PBR sets:** `node scripts/fetch-graphics-textures.mjs` reads the
+  Poly Haven files API for ten CC0 texture sets, downloads the 1k colour,
+  normal and roughness JPGs and resizes them to 512 px; `BloodStone` is made
+  with `sharp` from `PavingStones070` plus an SVG stain overlay.
 - **ambientCG:** 1K-JPG zips for each material ID; colour, normal, roughness and
   ambient-occlusion maps resized to 512 px JPG.
 
@@ -534,6 +806,38 @@ Check each licence before commercial release.
 | Shuriken Studio | Stylized game assets | https://shurikenstudio.itch.io/ | Per pack |
 | OpenGameArt | Community models, textures and sound | https://opengameart.org/ | Varies per item |
 
+## Zombie models (original, 1.6.28)
+
+All 10 zombie types and 4 zombie bosses use their own skinned GLB model in
+`public/assets/models/creatures/zombie_<kind>.glb` (14 files, about 3.4 MB in
+total). They are generated from scratch by `scripts/build-enemy-models.mjs`
+(three.js geometry, glTF-Transform), so each kind has its own anatomy, head,
+clothing, mutations and palette matching `src/data/horde.js`:
+
+| Kind | Role | File | Tris | Joints | Height |
+| --- | --- | --- | --- | --- | --- |
+| rotter | zombie | `zombie_rotter.glb` | 1052 | 20 | 1.95 m |
+| orderly | zombie | `zombie_orderly.glb` | 1038 | 20 | 1.96 m |
+| guard | zombie (armored) | `zombie_guard.glb` | 1136 | 20 | 1.97 m |
+| crawler | zombie | `zombie_crawler.glb` | 928 | 20 | 1.63 m |
+| heavy | zombie (brute) | `zombie_heavy.glb` | 1138 | 20 | 1.91 m |
+| feral | zombie (runner) | `zombie_feral.glb` | 970 | 20 | 1.98 m |
+| burned | zombie | `zombie_burned.glb` | 936 | 20 | 1.93 m |
+| toxic | zombie | `zombie_toxic.glb` | 1140 | 20 | 1.95 m |
+| ancient | zombie | `zombie_ancient.glb` | 1128 | 20 | 1.97 m |
+| cursed | zombie | `zombie_cursed.glb` | 1132 | 23 | 2.14 m |
+| brute | boss | `zombie_brute.glb` | 1056 | 20 | 1.91 m |
+| stalker | boss | `zombie_stalker.glb` | 1062 | 20 | 2.14 m |
+| abomination | boss | `zombie_abomination.glb` | 1370 | 26 | 1.97 m |
+| commander | boss | `zombie_commander.glb` | 1320 | 23 | 2.21 m |
+
+Each file has one skin, a vertex-coloured body primitive plus separate emissive
+glow and eye materials, and six baked clips: `idle`, `walk`, `run`, `attack`,
+`roar` and `die`. `ZombieRig` loads the model lazily through `ModelLibrary`
+(`zombie:<kind>`) and keeps the code-built rig as an instant fallback. Rebuild
+the files with `node scripts/build-enemy-models.mjs`. These are original
+Haunte Hall assets released under CC0 1.0 Universal.
+
 ## Audio
 
 The soundtrack is 23 MP3 tracks in `public/audio/` (see
@@ -550,8 +854,41 @@ alarms, roars, UI clicks) are synthesised at runtime in `src/systems/Audio.js`.
 All models and texture sets listed above are CC0 (3DAssets.dev CC0 1.0
 Universal, Poly Haven CC0, ambientCG CC0, Grab3D CC0 1.0 Universal — Grab3D
 characters are AI-assisted, see the Characters section — and the four original
-survivor models made for Haunte Hall, released under CC0 1.0 Universal),
+survivor models plus the original gothic arsenal and architecture kit made for
+Haunte Hall, released under CC0 1.0 Universal),
 apart from the five user-supplied Quick Share models (The Butcher, the Turel
-turret, the jukebox, the Nightmare and the Missile Battery). Attribution is not
+turret, the jukebox, the Nightmare and the Missile Battery) and the 26 Vinish.Dev
+character models (Ghosts & Demons, Monsters, Vampires & Werewolves), which are
+licensed **CC BY 4.0** and require credit: **vinish.dev**
+(https://vinish.dev/free-3d-models/ghosts-and-demons). Attribution is not
 required for CC0 assets; the source links are kept so each artist can be
 credited. Music: crazykidd (see `docs/CREDITS.md`).
+
+## Animation system and Chapter 6 (no new binary assets)
+
+The animation layer in `src/core/AnimationSystem.js` adds no models or
+textures. It drives the existing survivor GLBs (`assets/models/survivors/*.glb`)
+with pose tables on the shared bones (hips, spine, arms, hands, legs, feet,
+head) and the four existing clips `idle`, `walk`, `run` and `grasp`. Footsteps,
+weapon swings, shots, reloads and impacts are fired by animation events and use
+the procedural Web Audio sounds in `src/systems/Audio.js` (`gunshot`, `swing`,
+`meleeHit`, `reloadClick`, `cursePulse`, `ash`, `drag`, `tableLock`).
+Chapter 6's medical bay, tables, barricades, turrets and traps are built from
+the shared geometry and material caches in `src/core/Assets.js`, so the
+download size does not change.
+
+### Attire, textures and model detail
+
+No binary files were added for the attire, turrets, traps, structures or gear.
+`src/core/Attire.js` builds each unlocked outfit (Gothic, Tactical, Demonic,
+Heavenly, Mastery/Prestige) and each turret or bed skin as small meshes from
+cloth, leather, chain, quilted padding and metal textures drawn on small
+cached canvas textures. Outfits are merged per material (6-9 draw calls per
+outfit, about 2-3k triangles) and attach to the character rig so they follow
+crouch, fall and downed poses. `src/core/Assets.js` uses the same canvas
+texture approach for survivor belts and role gear, turret emplacement bases,
+procedural turret and trap fallbacks, and the Chapter 6 bay models; the
+Chapter 6 gun turret, spring traps, medical tables, cursed machines, hero
+lockers and barricaded doors are built and merged there in `Chapter6.js`.
+Weapons that have no imported GLB model get their grain, leather wrap and
+steel textures from `src/entities/Player.js`.

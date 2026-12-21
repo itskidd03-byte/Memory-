@@ -108,6 +108,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Update files always come from the network and are never cached.
+  if (url.pathname.endsWith('/update.json') || url.pathname.includes('/updates/')) return;
 
   if (req.mode === 'navigate') {
     // Online: use the fresh page from the host. Offline: use the cached page.
@@ -115,7 +117,7 @@ self.addEventListener('fetch', (event) => {
     // hashed script always match.
     event.respondWith((async () => {
       try {
-        const res = await fetch(req);
+        const res = await fetch(req, { cache: 'no-cache' });
         if (res && res.ok) return res;
       } catch { /* offline: use the cached page */ }
       const cache = await caches.open(CACHE);

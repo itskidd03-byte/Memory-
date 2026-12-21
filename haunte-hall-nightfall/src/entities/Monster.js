@@ -1,3 +1,7 @@
+function isInvisibleToMonster(monster, s) {
+  return Boolean(s) && Boolean(monster && monster.game) && (monster.game.time || 0) < (s.invisibleUntil || 0);
+}
+
 /**
  * Monster.js — AI (or player-controlled) monster.
  * Perception uses line of sight and real noise positions only: no
@@ -5,9 +9,11 @@
  * abilities are all handled here.
  */
 import { buildMonster, buildSurvivor } from '../core/Assets.js';
+import { buildZombieRig, buildConvertedZombieRig } from './ZombieRig.js';
 import { ABILITIES, ROOM_TRAITS, SURVIVORS, aiSurvivorTeam, hunterScale } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 import { liveDefense, scoreRoom } from '../core/MonsterBrain.js';
+import { modsForGame } from '../core/Expansion.js';
 
 const STATE = {
   PATROL: 'patrol', INVESTIGATE: 'investigate', HUNT: 'hunt',
@@ -22,8 +28,21 @@ export class Monster {
     this.def = this.isClone ? { ...def, id: 'clone', name: `${def.name} Clone`, abilities: [] } : def;
     this.name = this.def.name;
     this.isPlayer = Boolean(opts.playerControlled);
+    this.isZombie = Boolean(opts.zombie);
+    this.isBoss = Boolean(opts.boss);
+    this.isConverted = Boolean(opts.converted);
+    this.huntPlayer = Boolean(opts.huntPlayer);
+    this.zombieKind = def.zombieKind || def.bossKind || null;
+    this.waveTag = opts.waveTag || 0;
+    this.convertedFrom = opts.convertedDef?.id || null;
     this.night = opts.night || 1;
-    this.rig = buildMonster(def);
+    if (opts.zombie) {
+      this.rig = opts.converted && opts.convertedDef ? buildConvertedZombieRig(opts.convertedDef) : buildZombieRig(def);
+    } else {
+      // Appearance variant (Gothic Expansion look) for hunters and the player monster.
+      const look = !this.isClone && game?.save?.getLook ? game.save.getLook('monster', def.id) : null;
+      this.rig = buildMonster(def, { look });
+    }
     this.mesh = this.rig.group;
     this.mesh.position.set(spawn.x, 0, spawn.z);
     game.scene.add(this.mesh);
@@ -49,13 +68,14 @@ export class Monster {
     this.speedBase = def.stats.speed * hs.speed * (opts.speedMult || 1);
     this.damageMult = opts.damageMult || 1;
     this.damageScale = hs.damage;
-    this.doorScale = hs.doorDamage;
-    this.attackCdMult = 1;
+    this.doorScale = hs.doorDamage * (opts.doorMult || 1);
+    this.attackCdMult = this.isBoss && this.zombieKind === 'stalker' ? 0.62 : this.isBoss && (this.zombieKind === 'brute' || this.zombieKind === 'abomination') ? 1.3 : 1;
     this.feast = false;
     this.speed = 0;
     this.alive = true;
     this.state = this.isPlayer ? STATE.CONTROL : STATE.PATROL;
     this.target = null;
+    this.prey = null;
     this.memory = null;
     this.heard = null;
     this.path = null;
@@ -72,7 +92,13 @@ export class Monster {
     this.pinnedBy = null;
     this.bleedDps = 0;
     this._bleedFx = 0;
+    this.burnDps = 0;
+    this.burnUntil = 0;
+    this._burnFx = 0;
     this.revealedUntil = 0;
+    this.secOutlinedUntil = 0;
+    this.markedUntil = 0;
+    this.markBonus = 0;
     this.stealthUntil = 0;
     this.undetectedBySecurity = false;
     this.cameraRangeMult = 1;
@@ -95,6 +121,12 @@ export class Monster {
     this._attemptRoom = null;
     this.roarT = 0;
     this.chargeT = 0;
+    this.specialCd = 2.2;
+    this.summonCd = 5;
+    this.dodgeCd = 0;
+    this.auraUntil = 0;
+    this.scentTimer = Math.random() * 0.45;
+    this.soundTimer = 1.5 + Math.random() * 5;
     this.retreatT = 0;
     this.footTimer = 0;
     this.stamina = 100;
@@ -202,6 +234,38 @@ export class Monster {
 
   takeDamage(amount, source = 'unknown', from = null) {
     if (!this.alive) return;
+    // The Stalker boss dodges some blows and slips sideways.
+    if (this.isBoss && this.zombieKind === 'stalker' && this.dodgeCd <= 0 && amount > 0) {
+      this.dodgeCd = 3.2;
+      if (Math.random() < 0.45) {
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const ang = this.facing + side * Math.PI * 0.5;
+        const res = this.game.world.moveWithCollision(this.x, this.z, Math.sin(ang) * 1.8, Math.cos(ang) * 1.8, this.radius, true);
+        this.x = res.x; this.z = res.z;
+        this.path = null;
+        this.game.effects?.spawnBurst?.(this.x, 1.0, this.z, '#5cff6a', 8, 2);
+        return;
+      }
+    }
+    if (this.rig?.onHit) this.rig.onHit();
+    // Expansion: research, legendary equipment and collection bonuses vs bosses and zombies.
+    if (this.game && source !== 'unknown' && !this.isPlayer) {
+      const mods = modsForGame(this.game);
+      amount *= (mods.collectionMult || 1);
+      if (this.isBoss || this.isMini || this.isSecretBoss) amount *= 1 + (mods.bossDamage || 0);
+      if (this.isZombie) amount *= 1 + (mods.zombieDamage || 0);
+    }
+    // Mutation defenses: armored hides blunt weapon blows; resistant/cursed hide from turrets and traps.
+    if (this.mutations?.length && !this.isPlayer) {
+      const weapon = source === 'player' || source === 'coop' || source === 'ability' || source === 'survivor';
+      if (weapon && this.mutations.includes('armored')) amount *= 0.75;
+      if ((source === 'turret' || source === 'trap') && this.mutantTurretResist) amount *= 1 - this.mutantTurretResist;
+    }
+    if (this.markedUntil > this.game.time && this.markBonus > 0) {
+      amount *= 1 + this.markBonus;
+    } else if (this.markBonus) {
+      this.markBonus = 0;
+    }
     if (this.disguised) {
       this.setDisguised(false);
       if (this.isPlayer) this.game.ui.toast('Your disguise broke!', 'bad');
@@ -210,43 +274,50 @@ export class Monster {
     const hotRoom = wasAtDoor ? this.doorRoom : null;
     this.hp -= amount;
     this.game.effects.spawnBurst(this.x, 1.2, this.z, '#8a2f26', 5, 1.7);
+    if (!this.isClone) {
+      this.game.effects.blood?.(this.x, 1.15, this.z, Math.min(16, 6 + amount * 0.06),
+        from ? { x: this.x - from.x, z: this.z - from.z } : null);
+    }
     this.hitFlash = 0.2;
-    // Defence brain: remember which room hurts, and back off from a hot door.
+    // Defence brain: remember which room hurts. Predators do not retreat from pain.
     if (!this.isPlayer && this.brain && this.hp > 0) {
       const game = this.game;
       const room = hotRoom || (from ? game.world.roomAt(from.x, from.z) : null) || game.world.roomAt(this.x, this.z);
-      if (room) {
-        game.noteMonsterIntel(room, 'hurt', Math.max(1, Math.round(amount)));
-        const avoided = (this.brain.avoid[room.id] || 0) > game.time;
-        if (wasAtDoor && !avoided && this.def.id !== 'nightmare' && this.hp < this.maxHp * 0.62) {
-          game.noteMonsterIntel(room, 'fail', 1);
-          this.brain.avoid[room.id] = game.time + 26;
-          this.doorRoom = null;
-          this._attemptRoom = null;
-          this.state = STATE.PATROL;
-          this.patrolRoom = null;
-          this.patrolGoal = null;
-          this.path = null;
-          this.repathTimer = 0;
-          this.smashTarget = null;
-        }
-      }
+      if (room) game.noteMonsterIntel(room, 'hurt', Math.max(1, Math.round(amount)));
     }
     if (from) {
       this.memory = { x: from.x, z: from.z, t: this.game.time, lost: false };
-      this.state = this.state === STATE.PATROL || this.state === STATE.DOOR ? STATE.INVESTIGATE : this.state;
+      if (!this.prey) this.state = this.state === STATE.PATROL || this.state === STATE.DOOR ? STATE.INVESTIGATE : this.state;
       this.path = null;
     } else if (source === 'survivor' || source === 'player') {
       const atk = this.game.player;
       this.memory = { x: atk?.x ?? this.x, z: atk?.z ?? this.z, t: this.game.time, lost: false };
     }
-    if (this.hp <= 0) this.die();
+    if (this.hp <= 0 && !this.untargetable) this.die();
   }
 
   applySlow(factor, duration) {
     if (this.pinned) return;
     this.slowFactor = Math.min(0.9, Math.max(this.slowFactor, factor));
     this.slowUntil = Math.max(this.slowUntil, this.game.time + duration);
+  }
+
+  /** Burning damage over time from flame traps. */
+  applyBurn(dps, duration) {
+    if (!this.alive) return;
+    this.burnDps = Math.max(this.burnDps || 0, Number(dps) || 0);
+    this.burnUntil = Math.max(this.burnUntil || 0, this.game.time + duration);
+  }
+
+  /** Security mark: marked monsters take more damage and can be slowed. */
+  applyMark(bonus = 0, slow = 0, until = 0) {
+    if (!this.alive) return;
+    if (bonus > 0) {
+      const active = this.markedUntil > this.game.time ? this.markBonus : 0;
+      this.markBonus = Math.max(active, bonus);
+      this.markedUntil = Math.max(this.markedUntil || 0, until);
+    }
+    if (slow > 0 && until > this.game.time) this.applySlow(slow, Math.max(0.2, until - this.game.time));
   }
 
   /** Impaler harpoon: pin the monster in place. It cannot move or attack and bleeds out. */
@@ -308,7 +379,30 @@ export class Monster {
       return;
     }
     const now = this.game.time;
+    if (this.stunUntil && now >= this.stunUntil) this.stunUntil = 0;
+    if (this.stunUntil) {
+      this.speed = 0;
+      this.rig.speed = 0;
+      this.rig.setAnim('idle');
+      this.rig.update(dt);
+      this._sync(dt);
+      this.mesh.position.y = 0;
+      return;
+    }
     if (now > this.slowUntil) this.slowFactor = 0;
+    if (this.burnDps > 0) {
+      if (now < this.burnUntil) {
+        this.hp -= this.burnDps * dt;
+        this._burnFx = (this._burnFx || 0) - dt;
+        if (this._burnFx <= 0) {
+          this._burnFx = 0.35;
+          this.game.effects.spawnBurst(this.x, 0.9, this.z, '#ff8a3d', 3, 1.4);
+        }
+        if (this.hp <= 0) { this.hp = 0; this.die(); return; }
+      } else {
+        this.burnDps = 0;
+      }
+    }
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.roarT = Math.max(0, this.roarT - dt);
     this.chargeT = Math.max(0, this.chargeT - dt);
@@ -318,8 +412,18 @@ export class Monster {
     for (const k in this.abilityCd) this.abilityCd[k] = Math.max(0, this.abilityCd[k] - dt);
     this.stamina = Math.min(this.maxStamina, this.stamina + 9 * dt);
 
+    if (this.isZombie && !this.isPlayer) this._updateZombieTimers(dt);
+
     if (this.isPlayer) {
       this._updateControlled(dt);
+    } else if (this.isZombie) {
+      this.scentTimer -= dt;
+      if (this.scentTimer <= 0) {
+        this.scentTimer = this.isConverted ? 0.42 : 0.55 + ((this._zid || 0) % 5) * 0.04;
+        this._zombieDecide();
+      }
+      if (this.isBoss) this._updateBossAbilities(dt);
+      this._updateAI(dt);
     } else if (this.isClone) {
       this.life -= dt;
       if (this.life <= 0) { this.die(true); return; }
@@ -363,10 +467,63 @@ export class Monster {
     }
   }
 
+  /* ------------------------- prey selection ------------------------- */
+  /** Living survivors inside the same room as this monster. */
+  _survivorsInMyRoom(alive = null) {
+    const game = this.game;
+    const room = game.world?.roomAt?.(this.x, this.z);
+    if (!room) return [];
+    const list = alive || game.allSurvivors().filter((s) => s && s.alive);
+    return list.filter((s) => s && s.alive && !isInvisibleToMonster(this, s) && game.world.roomAt(s.x, s.z) === room);
+  }
+
+  /** Lower cost means easier prey: weak or open door, low health, close and hidden. */
+  _preyCost(s) {
+    const game = this.game;
+    const room = game.world?.roomAt?.(s.x, s.z) || s.room || null;
+    const door = room?.door || null;
+    let cost = 0;
+    if (door) {
+      if (door.diamond) cost += 1000;
+      else if (!door.broken) {
+        const frac = Math.max(0, Math.min(1, (door.hp ?? door.maxHp) / (door.maxHp || 1)));
+        cost += 12 + frac * 28 + (door.shieldHp > 0 ? 14 : 0);
+      }
+    }
+    const hpFrac = s.maxHp ? Math.max(0, s.hp) / s.maxHp : 0;
+    cost += hpFrac * 24;
+    if (s.hidden) cost += 5;
+    if (s.sleeping) cost += 3;
+    cost += dist(s.x, s.z, this.x, this.z) * 0.45;
+    return cost;
+  }
+
+  /** Pick the easiest survivor from a list. One left means that one is the target. */
+  _easiestSurvivor(candidates = null) {
+    const list = (candidates || this.game.allSurvivors()).filter((s) => s && s.alive && !isInvisibleToMonster(this, s));
+    if (!list.length) return null;
+    if (list.length === 1) return list[0];
+    let best = list[0], bestCost = Infinity;
+    for (const s of list) {
+      const c = this._preyCost(s);
+      if (c < bestCost) { bestCost = c; best = s; }
+    }
+    return best;
+  }
+
+  /** Keep the current prey until they die, then move to the next easiest survivor. */
+  _pickPrey() {
+    const alive = this.game.allSurvivors().filter((s) => s && s.alive && !isInvisibleToMonster(this, s));
+    if (!alive.length) { this.prey = null; return null; }
+    if (this.prey && this.prey.alive && !isInvisibleToMonster(this, this.prey)) return this.prey;
+    this.prey = this._easiestSurvivor(alive);
+    return this.prey;
+  }
+
   /* --------------------------- perception --------------------------- */
   _perceive() {
     const game = this.game;
-    const candidates = game.allSurvivors().filter((s) => s.alive);
+    const candidates = game.allSurvivors().filter((s) => s.alive && !isInvisibleToMonster(this, s));
     let best = null, bestScore = -Infinity;
     const now = game.time;
 
@@ -395,14 +552,38 @@ export class Monster {
     }
 
     if (best) {
+      // Do not stop hitting a door until it breaks, even when someone is visible elsewhere.
+      const keepDoor = this.state === STATE.DOOR && this.doorRoom && !this.doorRoom.door.broken;
       const switched = this.target !== best;
       this.target = best;
       this.memory = { x: best.x, z: best.z, t: now, lost: false, room: best.room };
-      this.state = dToState(best, this);
-      if (switched) {
+      if (!keepDoor) this.state = dToState(best, this);
+      if (switched && !keepDoor) {
         this.path = null;
         this.repathTimer = 0;
         this.doorRoom = null;
+      }
+    } else if (this.prey && this.prey.alive && !isInvisibleToMonster(this, this.prey)) {
+      // Predators keep the scent. No survivor in sight does not stop the hunt.
+      const preyRoom = game.world?.roomAt?.(this.prey.x, this.prey.z) || null;
+      const atPreyDoor = this.state === STATE.DOOR && this.doorRoom && preyRoom && this.doorRoom === preyRoom;
+      this.target = this.prey;
+      if (!atPreyDoor) {
+        if (this.state === STATE.ATTACK || this.state === STATE.HUNT) this.state = STATE.HUNT;
+        else if (this.state === STATE.PATROL || this.state === STATE.INVESTIGATE || this.state === STATE.SMASH || this.state === STATE.RETREAT) {
+          this.state = STATE.HUNT;
+          this.path = null;
+          this.repathTimer = 0;
+          this.patrolGoal = null;
+          this.patrolRoom = null;
+          this.smashTarget = null;
+        }
+        if (this.state === STATE.DOOR && this.doorRoom && this.doorRoom !== preyRoom) {
+          this.doorRoom = null;
+          this.state = STATE.HUNT;
+          this.path = null;
+          this.repathTimer = 0;
+        }
       }
     } else if (this.target && (!this.target.alive || this.state === STATE.HUNT || this.state === STATE.ATTACK)) {
       // Lost sight: keep the memory for a while, then search.
@@ -413,51 +594,52 @@ export class Monster {
 
   _decide() {
     const game = this.game;
+    const alive = game.allSurvivors().filter((s) => s && s.alive && !isInvisibleToMonster(this, s));
 
-    if (this.def.id !== 'nightmare' && !this.retreatUsed && this.hp < this.maxHp * 0.22) {
-      this.retreatUsed = true;
-      this.retreatT = 5.5;
-      this.state = STATE.RETREAT;
-      this.path = null;
-      return;
-    }
-
-    if (this.state === STATE.RETREAT) return;
-
-    if (this.target && this.target.alive) {
-      // Use abilities with purpose.
-      if (this.abilityReady('roar') && this.target && dist(this.target.x, this.target.z, this.x, this.z) < 12) this.useAbility('roar');
-      if (this.abilityReady('charge') && this.target && dist(this.target.x, this.target.z, this.x, this.z) > 6) this.useAbility('charge');
-      if (this.abilityReady('bloodhunt') && this.target.hp < 60) this.useAbility('bloodhunt');
-      if (this.abilityReady('sabotage') && this.target.room && this.target.room.door.broken) this.useAbility('sabotage');
-      if (this.abilityReady('darkness') && this.target.hp < 45) this.useAbility('darkness');
-      return;
-    }
-
-    if (this.heard && game.time - this.heard.t < 6) {
-      this.state = STATE.INVESTIGATE;
-      if (!this.memory) this.memory = { x: this.heard.x, z: this.heard.z, t: this.heard.t, lost: false };
-    } else if (this.state !== STATE.INVESTIGATE) {
-      this.state = STATE.PATROL;
-    }
-
-    // Brain: inside a room with a broken door and no survivor in sight, wreck its defences.
-    if (this.state !== STATE.RETREAT) {
-      const here = game.world.roomAt(this.x, this.z);
-      if (here && here.owner && here.door.broken) {
-        const prey = this._pickSmashTarget(here);
-        if (prey) {
-          if (this.smashTarget !== prey) { this.smashTarget = prey; this.path = null; this.repathTimer = 0; }
-          this.state = STATE.SMASH;
-          return;
+    if (alive.length) {
+      // A person in the same room is the target now. Otherwise keep or pick the easiest prey.
+      const here = this._survivorsInMyRoom(alive);
+      let prey;
+      if (here.length && (!this.prey || !this.prey.alive || !here.includes(this.prey))) {
+        prey = this._easiestSurvivor(here);
+        this.prey = prey;
+      } else {
+        prey = this._pickPrey();
+      }
+      if (prey) {
+        const switched = this.target !== prey;
+        this.target = prey;
+        this.memory = { x: prey.x, z: prey.z, t: game.time, lost: false, room: prey.room };
+        // Predators keep hunting: never stop at a door, patrol or smash gear while prey lives.
+        if (this.state === STATE.PATROL || this.state === STATE.INVESTIGATE || this.state === STATE.SMASH || this.state === STATE.RETREAT) {
+          this.state = STATE.HUNT;
+          this.path = null;
+          this.repathTimer = 0;
+          this.patrolGoal = null;
+          this.patrolRoom = null;
+          this.smashTarget = null;
         }
+        if (switched && this.state !== STATE.DOOR) { this.path = null; this.repathTimer = 0; }
+        const preyRoom = game.world?.roomAt?.(prey.x, prey.z) || null;
+        // If prey left the room (or runs out into the hall), drop that door and chase.
+        if (this.state === STATE.DOOR && this.doorRoom && this.doorRoom !== preyRoom && !this.doorRoom.door.broken) {
+          this.doorRoom = null;
+          this.state = STATE.HUNT;
+          this.path = null;
+          this.repathTimer = 0;
+        }
+        const d = dist(prey.x, prey.z, this.x, this.z);
+        if (this.abilityReady('roar') && d < 12) this.useAbility('roar');
+        if (this.abilityReady('charge') && d > 6) this.useAbility('charge');
+        if (this.abilityReady('bloodhunt') && prey.hp < 60) this.useAbility('bloodhunt');
+        if (this.abilityReady('sabotage') && preyRoom && preyRoom.door.broken) this.useAbility('sabotage');
+        if (this.abilityReady('darkness') && prey.hp < 45) this.useAbility('darkness');
+        return;
       }
     }
 
-    if (this.state === STATE.PATROL && !this.patrolGoal) {
-      // Brain: pick the room that is worth attacking, using live defence and memory.
-      this._pickAssaultRoom();
-    }
+    // No living survivors left: patrol as a fallback.
+    if (this.state === STATE.PATROL && !this.patrolGoal) this._pickAssaultRoom();
   }
 
   _intelFor(room) {
@@ -538,6 +720,221 @@ export class Monster {
     else { this.state = STATE.PATROL; this.patrolGoal = null; }
   }
 
+  /* --------------------------- zombie horde AI --------------------------- */
+  _updateZombieTimers(dt) {
+    this.dodgeCd = Math.max(0, (this.dodgeCd || 0) - dt);
+    this.soundTimer -= dt;
+    if (this.soundTimer <= 0) {
+      this.soundTimer = 2.6 + Math.random() * 5.5;
+      const p = this.game.player;
+      const near = !p || dist(this.x, this.z, p.x, p.z) < 24;
+      const now = this.game.time || 0;
+      if (near && now - (this.game._zombieSoundAt || 0) > 0.32) {
+        this.game._zombieSoundAt = now;
+        const pitch = (this.def.pitch || 1) * (0.92 + Math.random() * 0.16);
+        this.game.audio.play(this.isBoss ? 'bossGroan' : 'zombieGroan', { volume: this.isBoss ? 0.85 : 0.42, pitch });
+      }
+    }
+  }
+
+  /** Scent-driven hunting: zombies always follow the player, turn nearby NPCs, and flank. */
+  _zombieDecide() {
+    const game = this.game;
+    const now = game.time;
+    const player = !game.story?.isWayne && game.player?.alive ? game.player : null;
+    const canSmellPlayer = player && !((player.invisibleUntil || 0) > now);
+    const survivors = game.allSurvivors().filter((s) => s && s.alive && !isInvisibleToMonster(this, s));
+    if (!survivors.length) {
+      this.target = null; this.prey = null; this.memory = null;
+      if (this.state !== STATE.PATROL) { this.state = STATE.PATROL; this.path = null; this.patrolGoal = null; this.doorRoom = null; }
+      return;
+    }
+
+    let target = null;
+    if (this.huntPlayer && player) {
+      // Cursed hunters called by enemy Wayne ignore other prey and run straight at the player.
+      target = player;
+    } else if (this.isConverted) {
+      // Intelligent zombie: hunts the nearest living target, NPC or player, and shares targets with nearby zombies.
+      let bd = Infinity;
+      for (const s of survivors) {
+        let cost = dist(this.x, this.z, s.x, s.z);
+        if (s.isPlayer) cost -= 1.5;
+        if (s.hp < 50) cost -= 3;
+        if (s.hidden) cost += 4;
+        if (cost < bd) { bd = cost; target = s; }
+      }
+      if (!target) {
+        for (const m of game.monsters) {
+          if (m === this || !m.alive || !m.isZombie || !m.target?.alive) continue;
+          if (dist(m.x, m.z, this.x, this.z) > 9) continue;
+          target = m.target; break;
+        }
+      }
+    } else if (this.isBoss && this.zombieKind === 'stalker') {
+      // The Stalker isolates: prefers the isolated player or the weakest nearby target.
+      target = canSmellPlayer ? player : null;
+      let bd = 11;
+      for (const s of survivors) {
+        const dd = dist(this.x, this.z, s.x, s.z);
+        if (dd < bd && !s.isPlayer) { bd = dd; target = s; }
+      }
+      if (!target) target = this._easiestSurvivor(survivors);
+    } else if (this.isBoss) {
+      // Brute, Abomination and Commander push straight for the player, else the nearest living survivor.
+      target = canSmellPlayer ? player : null;
+      if (!target) target = this._easiestSurvivor(survivors);
+    } else {
+      // Standard zombies smell the player anywhere. NPCs close by are turned first.
+      let npc = null, nd = 7.5;
+      for (const s of survivors) {
+        if (s.isPlayer) continue;
+        const dd = dist(this.x, this.z, s.x, s.z);
+        if (dd < nd) { nd = dd; npc = s; }
+      }
+      if (npc) target = npc;
+      else if (canSmellPlayer) target = player;
+      else {
+        // Vanished player: follow the last scent trail to the nearest NPC or the player's last spot.
+        target = this._easiestSurvivor(survivors);
+      }
+    }
+    if (!target) return;
+
+    const switched = this.target !== target;
+    this.target = target;
+    this.prey = target;
+    this.memory = { x: target.x, z: target.z, t: now, lost: false, room: target.room };
+    const d = dist(this.x, this.z, target.x, target.z);
+    const reach = 2.0 + Math.max(0, this.radius - 0.5) * 0.7;
+    if (d <= reach) { this.state = STATE.ATTACK; return; }
+    if (this.state === STATE.ATTACK) this.state = STATE.HUNT;
+    if (this.state === STATE.PATROL || this.state === STATE.INVESTIGATE || this.state === STATE.RETREAT || this.state === STATE.SMASH) {
+      this.state = STATE.HUNT; this.path = null; this.repathTimer = 0;
+      this.patrolGoal = null; this.patrolRoom = null; this.smashTarget = null;
+    }
+    const tRoom = game.world.roomAt(target.x, target.z);
+    // A zombie inside a closed room breaks its own door to get out.
+    const myRoom = game.world.roomAt(this.x, this.z);
+    if (myRoom && myRoom.door && !myRoom.door.broken && myRoom !== tRoom) {
+      if (this.doorRoom !== myRoom || this.state !== STATE.DOOR) {
+        this.doorRoom = myRoom; this.state = STATE.DOOR; this.path = null; this.repathTimer = 0;
+      }
+      return;
+    }
+    if (this.state === STATE.DOOR && this.doorRoom && this.doorRoom !== tRoom) {
+      if (!this.doorRoom.door.broken) { this.doorRoom = null; this.state = STATE.HUNT; this.path = null; this.repathTimer = 0; }
+    }
+    if (switched && this.state !== STATE.DOOR) { this.path = null; this.repathTimer = 0; }
+  }
+
+  /** Commander aura: nearby zombies speed up, hit harder and are driven at the same target. */
+  _commandAura() {
+    const now = this.game.time;
+    for (const m of this.game.monsters) {
+      if (m === this || !m.alive || !m.isZombie || m.isBoss) continue;
+      if (dist(m.x, m.z, this.x, this.z) > 15) continue;
+      m.auraUntil = Math.max(m.auraUntil || 0, now + 2.6);
+      if (this.target?.alive && m.target !== this.target && Math.random() < 0.6) {
+        m.target = this.target;
+        m.prey = this.target;
+        m.memory = { x: this.target.x, z: this.target.z, t: now, lost: false, room: this.target.room };
+        if (m.state === STATE.PATROL || m.state === STATE.INVESTIGATE || m.state === STATE.DOOR) {
+          if (m.state !== STATE.DOOR || !m.doorRoom?.door?.broken) { m.state = STATE.HUNT; m.path = null; m.repathTimer = 0; m.doorRoom = null; }
+        }
+      }
+    }
+  }
+
+  _knockback(target, power) {
+    if (!target || !target.alive || !this.game.world?.moveWithCollision) return;
+    const dx = target.x - this.x, dz = target.z - this.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const res = this.game.world.moveWithCollision(target.x, target.z, (dx / d) * power, (dz / d) * power, target.radius || 0.38, false);
+    target.x = res.x; target.z = res.z;
+    target.mesh?.position?.set?.(target.x, 0, target.z);
+    if (target.isPlayer) this.game.shake?.(0.35);
+  }
+
+  /** Boss area impact: damages and knocks back every nearby survivor and batters nearby doors and gear. */
+  _bossSlam(radius, dmg, knock, gearMult = 0.5) {
+    const game = this.game;
+    for (const s of game.allSurvivors()) {
+      if (!s.alive) continue;
+      const dd = dist(this.x, this.z, s.x, s.z);
+      if (dd > radius) continue;
+      const falloff = 1 - 0.3 * (dd / radius);
+      s.takeDamage(dmg * falloff, 'monster', this);
+      this._knockback(s, knock * falloff);
+    }
+    for (const room of game.world?.rooms || []) {
+      if (!room?.door || room.door.broken) continue;
+      if (dist(room.door.x, room.door.z, this.x, this.z) < radius + 1.4) {
+        const broke = game.world.attackDoor(room, dmg * gearMult);
+        game.effects.spawnBurst(room.door.x, 1.1, room.door.z, '#8a6a42', 10, 2.2);
+        if (broke) { game.audio.play('doorBreak'); game.onDoorBroken(room, this); }
+      }
+      for (const s of room.structures || []) {
+        if (s.dead) continue;
+        if (dist(s.slot.x, s.slot.z, this.x, this.z) < radius) s.damage?.(dmg * gearMult * 0.6, 'monster', this);
+      }
+    }
+    game.shake(0.55);
+    game.audio.play('bossSlam', { volume: 1 });
+    game.effects.spawnBurst(this.x, 0.45, this.z, '#c8382f', 26, radius * 1.25);
+    game.effects.spawnBurst(this.x, 0.3, this.z, this.def.colors.glow || '#ff8a1e', 16, radius);
+  }
+
+  _updateBossAbilities(dt) {
+    const game = this.game;
+    if (!this.target?.alive) return;
+    const now = game.time;
+    const boss = this.zombieKind;
+    const d = dist(this.x, this.z, this.target.x, this.target.z);
+    if (boss === 'commander') {
+      this._commandAura();
+      this.summonCd -= dt;
+      if (this.summonCd <= 0) {
+        this.summonCd = 14;
+        const count = game.spawnBossReinforcements?.(this) || 0;
+        if (count) game.audio.play('bossSummon', { volume: 0.9 });
+      }
+      return;
+    }
+    this.specialCd -= dt;
+    if (this.specialCd > 0) return;
+    const baseDmg = this.def.stats.damage * (this.damageScale || 1) * (this.damageMult || 1);
+    if (boss === 'brute') {
+      if (d < 4.4) {
+        this.specialCd = 5.5;
+        this.rig.setAnim('roar');
+        this.rig.anim = 'roar';
+        this._bossSlam(4.4, baseDmg * 1.25, 2.4, 0.55);
+        game.audio.play('bossRoar', { volume: 0.85 });
+      }
+    } else if (boss === 'abomination') {
+      if (d < 6.2) {
+        this.specialCd = 6.2;
+        this.rig.setAnim('roar');
+        this.rig.anim = 'roar';
+        this._bossSlam(6.2, baseDmg * 1.05, 4.2, 0.65);
+        game.audio.play('bossRoar', { volume: 0.9 });
+      }
+    } else if (boss === 'stalker') {
+      if (d > 3 && d < 13) {
+        this.specialCd = 4.2;
+        // Flank: burst sideways, then sprint in for quick hits.
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const ang = Math.atan2(this.target.x - this.x, this.target.z - this.z) + side * 1.15;
+        const res = game.world.moveWithCollision(this.x, this.z, Math.sin(ang) * 3.2, Math.cos(ang) * 3.2, this.radius, true);
+        this.x = res.x; this.z = res.z;
+        this.chargeT = 0.9;
+        this.path = null; this.repathTimer = 0;
+        game.effects.spawnBurst(this.x, 1.0, this.z, '#5cff6a', 12, 2.2);
+      }
+    }
+  }
+
   abilityReady(name) {
     return (this.abilityCd[name] || 0) <= 0 && this.stamina >= (ABILITIES[name]?.cost || 0);
   }
@@ -600,6 +997,7 @@ export class Monster {
     const d = Math.hypot(dx, dz);
     if (d < 0.05) { this.speed = 0; return; }
     let speed = this.speedBase * speedMult;
+    if (this.auraUntil && this.game.time < this.auraUntil) speed *= 1.18;
     if (this.chargeT > 0) speed *= 2.4;
     if (this.slowFactor > 0) speed *= 1 - this.slowFactor;
     if (this.disguised) speed *= this.disguiseSpeed ?? 0.72;
@@ -723,12 +1121,17 @@ export class Monster {
       }
       const d = dist(room.door.x, room.door.z, this.x, this.z);
       if (d > 3.2) {
-        // walk to the door
-        const goal = { x: room.door.approachX, z: room.door.approachZ };
+        // Inside a closed room: walk straight at the door (rooms are open rectangles) and break out.
+        if (this.isZombie && this.game.world.roomAt(this.x, this.z) === room) {
+          this.path = null;
+          this._moveTowards(room.door.x, room.door.z, dt);
+          return;
+        }
+        // Outside: walk to the door approach, then break in.
         if (!this.path || this.repathTimer <= 0) {
           this.repathTimer = 0.8;
-          this._repath(goal);
-          if (!this.path) this._moveTowards(goal.x, goal.z, dt);
+          this._repath({ x: room.door.approachX, z: room.door.approachZ });
+          if (!this.path) this._moveTowards(room.door.approachX, room.door.approachZ, dt);
         } else {
           this._followPath(dt);
         }
@@ -738,17 +1141,18 @@ export class Monster {
       return;
     }
 
+    const reach = 2.0 + Math.max(0, this.radius - 0.5) * 0.7;
     if (this.state === STATE.ATTACK && this.target) {
       const d = dist(this.target.x, this.target.z, this.x, this.z);
-      if (d > 2.1) { this.state = STATE.HUNT; this.path = null; }
+      if (d > reach + 0.15) { this.state = STATE.HUNT; this.path = null; }
       else { this._attackSurvivor(this.target, dt); return; }
     }
 
     if (this.state === STATE.HUNT && this.target) {
       const t = this.target;
-      if (!t.alive) { this.target = null; this.state = STATE.PATROL; this.path = null; return; }
+      if (!t.alive) { this.target = null; this.prey = null; this.state = STATE.PATROL; this.path = null; this.patrolGoal = null; this.patrolRoom = null; return; }
       const d = dist(t.x, t.z, this.x, this.z);
-      if (d < 2.0) { this._attackSurvivor(t, dt); return; }
+      if (d < reach) { this._attackSurvivor(t, dt); return; }
 
       const tRoom = this.game.world.roomAt(t.x, t.z);
       if (tRoom && !tRoom.door.broken) {
@@ -758,9 +1162,9 @@ export class Monster {
         if (!this.path || this.repathTimer <= 0) {
           this.repathTimer = 0.75;
           this._repath({ x: tRoom.door.approachX, z: tRoom.door.approachZ });
-          if (!this.path) this._moveTowards(tRoom.door.approachX, tRoom.door.approachZ, dt);
+          if (!this.path) this._moveTowards(tRoom.door.approachX, tRoom.door.approachZ, dt, 1.1);
         } else {
-          this._followPath(dt);
+          this._followPath(dt, 1.1);
         }
         // If we reached the door approach, switch to breaking.
         if (dist(tRoom.door.approachX, tRoom.door.approachZ, this.x, this.z) < 1.7) {
@@ -771,11 +1175,11 @@ export class Monster {
       }
 
       if (!this.path || this.repathTimer <= 0) {
-        this.repathTimer = 0.7;
+        this.repathTimer = this.isZombie ? 1.0 + ((this._zid || 0) % 5) * 0.14 : 0.7;
         this._repath({ x: t.x, z: t.z });
-        if (!this.path) this._moveTowards(t.x, t.z, dt);
+        if (!this.path) this._moveTowards(t.x, t.z, dt, 1.1);
       }
-      this._followPath(dt);
+      this._followPath(dt, 1.1);
       return;
     }
 
@@ -853,7 +1257,8 @@ export class Monster {
     this.facing = Math.atan2(room.door.x - this.x, room.door.z - this.z);
     this.rig.anim = 'attack';
     if (this.attackCd > 0) return;
-    this.attackCd = 1.0;
+    // Predators batter doors fast: about 9 hits for a base door.
+    this.attackCd = 0.7;
     if (this._attemptRoom !== room) {
       this._attemptRoom = room;
       const e = this._intelFor(room);
@@ -888,18 +1293,24 @@ export class Monster {
     this.rig.anim = 'attack';
     if (this.attackCd > 0) return;
     this.attackCd = 1.05 * (this.attackCdMult || 1);
-    const dmg = this.def.stats.damage * (this.damageScale || 1) * (this.damageMult || 1);
-    target.takeDamage(dmg, 'monster');
+    let dmg = this.def.stats.damage * (this.damageScale || 1) * (this.damageMult || 1);
+    if (this.auraUntil && this.game.time < this.auraUntil) dmg *= 1.15;
+    const guard = target.isPlayer ? this.game.helperIntercept?.(target, dmg) : null;
+    if (!guard) target.takeDamage(dmg, 'monster', this);
     this.damageDealt += dmg;
-    this.game.audio.play('hit');
+    this.game.audio.play(this.isZombie ? 'zombieBite' : 'hit');
     this.game.emitNoise(this.x, this.z, 16, 'combat');
     if (!target.alive) {
       this.kills++;
       if (this.feast) this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25);
-      this.game.onSurvivorDied(target);
+      this.game.onSurvivorDied(target, this);
       this.target = null;
-      this.state = STATE.PATROL;
+      this.prey = null;
+      this.patrolGoal = null;
+      this.patrolRoom = null;
       this.path = null;
+      this.repathTimer = 0;
+      this.state = STATE.PATROL;
     }
   }
 
@@ -907,11 +1318,12 @@ export class Monster {
   _updateControlled(dt) {
     const input = this.game.input;
     if (!input) { this.rig.anim = 'idle'; return; }
-    let dx = input.x, dz = input.z;
+    const move = input.readMove ? input.readMove() : { x: input.x, z: input.z, sprint: input.sprint };
+    let dx = move.x, dz = move.z;
     const mag = Math.hypot(dx, dz);
     if (mag > 1) { dx /= mag; dz /= mag; }
     if (mag > 0.05) {
-      const sprint = input.sprint && this.stamina > 1 && !this.disguised;
+      const sprint = (move.sprint || input.sprint) && this.stamina > 1 && !this.disguised;
       if (sprint) this.stamina = Math.max(0, this.stamina - 16 * dt);
       this._moveTowards(this.x + dx * 3, this.z + dz * 3, dt, sprint ? 1.5 : 1);
     } else {
@@ -935,10 +1347,58 @@ export class Monster {
     const doorDmg = this.def.stats.doorDamage * (this.damageMult || 1);
     this.rig.anim = 'attack';
     this.game.audio.play('roar', { volume: 0.35 });
-    const room = this.game.world.doorRoomNear(this.x, this.z, 3.2);
+    const world = this.game.world;
+    const visible = (s) => !world.lineOfSightBlockingDoors || world.lineOfSightBlockingDoors(this.x, this.z, s.x, s.z);
+    const survivors = this.game.allSurvivors().filter((s) => s && s.alive);
+    const myRoom = world.roomAt?.(this.x, this.z) || null;
+    const sameRoom = (s) => myRoom && world.roomAt?.(s.x, s.z) === myRoom;
+    const canReach = (s) => {
+      if (visible(s) || sameRoom(s)) return true;
+      const sRoom = world.roomAt?.(s.x, s.z);
+      return Boolean(sRoom?.door?.broken);
+    };
+
+    // Survivors in reach come first. A broken door must not block an attack on the NPC in that room.
+    let target = null, td = 2.6;
+    for (const s of survivors) {
+      const d = dist(s.x, s.z, this.x, this.z);
+      if (d > td || !canReach(s)) continue;
+      target = s; td = d;
+    }
+    if (!target) {
+      // Walk toward a survivor inside a room with a broken door, or one sharing this room.
+      // Move in small collision-safe steps (no long teleports) and never chase hall survivors from afar.
+      let best = null, bd = 12;
+      for (const s of survivors) {
+        const d = dist(s.x, s.z, this.x, this.z);
+        if (d > bd) continue;
+        const sRoom = world.roomAt?.(s.x, s.z);
+        if (sRoom && sRoom !== myRoom && !sRoom.door?.broken) continue;
+        if (!sRoom && (d > 4.5 || !visible(s))) continue;
+        best = s; bd = d;
+      }
+      if (best) {
+        this._stepTowardSurvivor(best, 1.5);
+        if (dist(best.x, best.z, this.x, this.z) <= 2.6 && canReach(best)) target = best;
+      }
+    }
+    if (target) {
+      this.facing = Math.atan2(target.x - this.x, target.z - this.z);
+      target.takeDamage(dmg, 'monster');
+      this.game.audio.play('hit');
+      this.damageDealt += dmg;
+      if (!target.alive) {
+        this.kills++;
+        if (this.feast) this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25);
+        this.game.onSurvivorDied(target);
+      }
+      return;
+    }
+
+    const room = world.doorRoomNear(this.x, this.z, 3.2);
     if (room && !room.door.broken) {
       const shielded = room.door.shieldHp > 0;
-      const broke = this.game.world.attackDoor(room, doorDmg);
+      const broke = world.attackDoor(room, doorDmg);
       this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, shielded ? '#6fd6e8' : '#8a6a42', 10, 2.4);
       this.game.audio.play('doorHit');
       this.game.shake(0.22);
@@ -947,27 +1407,40 @@ export class Monster {
         this.game.audio.play('doorBreak');
         this.game.onDoorBroken(room, this);
       }
-      return;
     }
-    for (const s of this.game.allSurvivors()) {
-      if (!s.alive) continue;
-      if (dist(s.x, s.z, this.x, this.z) < 2.2) {
-        s.takeDamage(dmg, 'monster');
-        this.game.audio.play('hit');
-        this.damageDealt += dmg;
-        if (!s.alive) {
-          this.kills++;
-          if (this.feast) this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.25);
-          this.game.onSurvivorDied(s);
-        }
-        break;
+  }
+
+  /** Walk toward a survivor in small collision-safe steps, following a path through broken doors. */
+  _stepTowardSurvivor(target, budget = 1.5) {
+    const world = this.game.world;
+    if (!world?.moveWithCollision) return;
+    let remaining = budget;
+    let points = null;
+    if (world.path && !(world.lineOfSightBlockingDoors?.(this.x, this.z, target.x, target.z) ?? true)) {
+      points = world.path({ x: this.x, z: this.z }, { x: target.x, z: target.z }, true);
+    }
+    const goals = points && points.length ? points : [{ x: target.x, z: target.z }];
+    for (const wp of goals) {
+      while (remaining > 0.001) {
+        const dx = wp.x - this.x, dz = wp.z - this.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.2) break;
+        const step = Math.min(remaining, d, 0.25);
+        const res = world.moveWithCollision(this.x, this.z, (dx / d) * step, (dz / d) * step, this.radius, true);
+        const moved = Math.hypot(res.x - this.x, res.z - this.z);
+        this.x = res.x; this.z = res.z;
+        remaining -= step;
+        if (moved < 0.02) { remaining = 0; break; }
+        if (dist(wp.x, wp.z, this.x, this.z) < 0.2) break;
       }
+      if (remaining <= 0.001) break;
     }
   }
 
   die(silent = false) {
     this.pinned = false;
     this.bleedDps = 0;
+    this.burnDps = 0;
     if (this.disguised) {
       this.disguised = false;
       if (this.disguiseRig) this.disguiseRig.group.visible = false;
@@ -979,15 +1452,21 @@ export class Monster {
       this.mesh.visible = false;
       this.game.effects.spawnBurst(this.x, 1.0, this.z, '#7fe0ff', 10, 2);
     } else {
-      this.game.audio.play('death');
+      this.game.audio.play(this.isZombie ? 'zombieDeath' : 'death');
       this.game.effects.spawnBurst(this.x, 1.2, this.z, this.def.colors.glow, 22, 3.4);
+      this.game.effects.blood?.(this.x, 1.0, this.z, 20, null);
       this.game.onMonsterKilled(this);
     }
     const remove = () => {
       if (this.mesh.parent) this.mesh.parent.remove(this.mesh);
       if (this.disguiseRig?.group.parent) this.disguiseRig.group.parent.remove(this.disguiseRig.group);
     };
-    setTimeout(remove, silent ? 60 : 2600);
+    if (silent || this.isClone) {
+      // Clones and expiring fakes fade out. Real monsters leave a body on the floor.
+      setTimeout(remove, silent ? 60 : 2600);
+    } else {
+      this.game.addCorpse?.(this);
+    }
   }
 }
 

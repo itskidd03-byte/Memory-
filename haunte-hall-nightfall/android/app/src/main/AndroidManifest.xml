@@ -3,6 +3,8 @@
 
     <!-- Internet is only used by the optional PLAY ONLINE features. Solo play is bundled and offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app update: downloads the new APK and opens the Android installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="true"
@@ -17,7 +19,7 @@
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="unspecified"
             android:launchMode="singleTask"
             android:exported="true">
 

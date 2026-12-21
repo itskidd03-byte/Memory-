@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   OnlineClient, buildCoopSnapshot, cleanCode, cleanInput, cleanCommand, cleanBackupCode, roomFromSearch, buildInviteLink,
-  DEFAULT_API, PUBLIC_SITE, STATE_LIMIT
+  DEFAULT_API, PUBLIC_SITE, STATE_LIMIT, STRUCT_IDS
 } from '../src/net/Online.js';
 
 function mockFetch(handler) {
@@ -28,6 +28,8 @@ test('online helpers: code cleaning, input and command cleaning, default API', (
   assert.deepEqual(cleanCommand({ act: 'build', kind: 'turret', slot: '3.7', extra: 'x' }), { act: 'build', kind: 'turret', slot: 3 });
   assert.deepEqual(cleanCommand({ act: 'attack' }), { act: 'attack' });
   assert.deepEqual(cleanCommand({ act: 'upgrade', slot: -5 }), { act: 'upgrade', slot: 0 });
+  assert.deepEqual(cleanCommand({ act: 'toggleSwitch', slot: '1.9', on: 1, extra: 'x' }), { act: 'toggleSwitch', slot: 1, on: 1 });
+  assert.deepEqual(cleanCommand({ act: 'build', kind: 'diamondSwitch', slot: 2, prestige: '3' }), { act: 'build', kind: 'diamondSwitch', slot: 2, prestige: 3 });
 });
 
 test('invite links and backup codes', () => {
@@ -98,13 +100,15 @@ test('co-op snapshot carries shared dorm state and trims to the API limit', () =
   assert.equal(snap.xp, 0);
   assert.equal(snap.echoes, 0);
   assert.equal(snap.rooms.length, 1);
-  assert.deepEqual(snap.rooms[0], [0, 2, 121, 200, 2, 0, 0]);
+  assert.deepEqual(snap.rooms[0], [0, 2, 121, 200, 2, 0, 0, 0, 0, 0]);
+  assert.deepEqual(snap.adjoining, []);
   assert.equal(snap.structs.length, 1);
   assert.equal(snap.structs[0][0], 0);
   assert.equal(snap.structs[0][1], 0);
   assert.equal(snap.structs[0][4], 1);
   assert.equal(snap.structs[0][5], 50);
   assert.equal(snap.structs[0][6], 1);
+  assert.equal(snap.structs[0][7], 0);
   assert.equal(snap.monsters.length, 1);
   assert.equal(snap.monsters[0][1], 12.3);
   assert.equal(snap.monsters[0][4], 50);
@@ -144,6 +148,41 @@ test('co-op snapshot carries shared dorm state and trims to the API limit', () =
   const trimmed = buildCoopSnapshot(big);
   assert.ok(JSON.stringify(trimmed).length <= STATE_LIMIT);
   assert.ok(trimmed.structs.length > 0);
+});
+
+test('co-op snapshot syncs the Toggle Switch state and its Diamond Doors', () => {
+  const game = fakeGame();
+  const room = game.playerRoom;
+  const slot = { x: 6, z: 4, structure: null };
+  room.slots.push(slot);
+  const sw = {
+    kind: 'diamondSwitch', level: 1, hp: 140, maxHp: 140, built: true, dead: false,
+    disabledUntil: 0, on: true, slot
+  };
+  slot.structure = sw;
+  room.structures.push(sw);
+  room.door.diamond = true;
+  const switchIdx = STRUCT_IDS.indexOf('diamondSwitch');
+  assert.ok(switchIdx >= 0, 'Toggle Switch has a snapshot kind index');
+
+  const snap = buildCoopSnapshot(game);
+  const row = snap.structs.find((s) => s[2] === switchIdx);
+  assert.ok(row, 'snapshot carries the Toggle Switch row');
+  assert.equal(row[4], 1, 'built');
+  assert.equal(row[7], 1, 'on');
+  assert.equal(snap.rooms[0][9], 1, 'owned room door is a Diamond Door');
+
+  // Turning the switch off clears both the structure flag and the door flag.
+  sw.on = false;
+  room.door.diamond = false;
+  const off = buildCoopSnapshot(game);
+  const rowOff = off.structs.find((s) => s[2] === switchIdx);
+  assert.equal(rowOff[7], 0);
+  assert.equal(off.rooms[0][9], 0);
+
+  // Guest toggle commands keep only the slot and an on/off flag.
+  assert.deepEqual(cleanCommand({ act: 'toggleSwitch', slot: 4.8, on: 1, kind: 'bed' }), { act: 'toggleSwitch', slot: 4, on: 1 });
+  assert.deepEqual(cleanCommand({ act: 'toggleSwitch', slot: -3, on: 0 }), { act: 'toggleSwitch', slot: 0, on: 0 });
 });
 
 test('online rooms: create, join, poll, guest input/commands and live state', async () => {
@@ -392,4 +431,178 @@ test('joining a playing room emits live state for drop-in guests', async () => {
   assert.equal(got.status, 'live');
   assert.equal(got.state.v, 3);
   assert.equal(got.state.guests[0].id, 'pguest');
+});
+
+test('live co-op sync batches state, input and events in one request', async () => {
+  const base = { code: 'ABC234', hostName: 'Host', mode: 'solo', mapId: 'chapel', status: 'playing' };
+  let serverSeq = 0;
+  let serverState = { v: 3, night: 1, at: 0, guests: [] };
+  const { fetch, calls } = mockFetch((action, body) => {
+    if (action === 'room.create') {
+      return { you: { id: 'phost', name: 'Host', role: 'host' }, room: { ...base, status: 'lobby', seq: 0, state: {} }, players: [] };
+    }
+    if (action === 'room.join') {
+      return {
+        you: { id: 'pguest', name: 'Guest', role: 'guest' },
+        room: { ...base, seq: serverSeq, state: serverState },
+        players: [{ id: 'phost', name: 'Host', role: 'host', online: true }, { id: 'pguest', name: 'Guest', role: 'guest', online: true }]
+      };
+    }
+    if (action === 'room.sync') {
+      if (body.state) {
+        serverState = body.state;
+        serverSeq += 1;
+        return { ok: true, room: { ...base, seq: serverSeq }, players: [], events: [] };
+      }
+      return {
+        ok: true,
+        room: { ...base, seq: serverSeq, ...(Number(body.seq) !== serverSeq ? { state: serverState } : {}) },
+        players: [], events: []
+      };
+    }
+    return { ok: true };
+  });
+
+  // Host: one sync sends the snapshot and takes the new sequence without an echoed state.
+  const host = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  host.game = { ...fakeGame(), coop: true, state: 'playing' };
+  await host.createRoom({ mapId: 'chapel' });
+  host.room.status = 'playing';
+  await host.syncCoop();
+  const hostCall = calls.at(-1);
+  assert.equal(hostCall.action, 'room.sync');
+  assert.equal(hostCall.body.state.v, 3);
+  assert.equal(host.room.seq, 1);
+  assert.equal(host.room.state.v, 3);
+  assert.equal(await host.publishState({ v: 3, night: 2 }), true);
+
+  // Guest: input rides in room.sync; unchanged sequence keeps the cached state.
+  const guest = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  const guestGame = { coopGuest: true, state: 'playing' };
+  guest.game = guestGame;
+  const states = [];
+  guest.onState = (st, status) => states.push([st, status]);
+  guest.onChange = () => {};
+  await guest.joinRoom('ABC234');
+  assert.equal(guest.room.seq, 1);
+  states.length = 0;
+  const cached = guest.room.state;
+  const beforeInputCalls = calls.length;
+  guest.sendInput({ mx: 0.5, mz: 0, sprint: true });
+  await guest.syncCoop();
+  const guestCall = calls.slice(beforeInputCalls).find((c) => c.action === 'room.sync');
+  assert.ok(guestCall);
+  assert.deepEqual(guestCall.body.input, { mx: 0.5, mz: 0, sp: 1 });
+  assert.equal(guest.room.seq, 1);
+  assert.equal(guest.room.state, cached);
+  assert.equal(states.length, 0);
+  assert.ok(!calls.slice(beforeInputCalls).some((c) => c.action === 'room.event' || c.action === 'room.poll'));
+
+  // Host publishes a new snapshot (seq 2), then the guest sync brings the state and input.
+  host.game.resources.cash = 999;
+  await host.syncCoop();
+  assert.equal(serverSeq, 2);
+  guest.sendInput({ mx: 0, mz: 0, sprint: false });
+  await guest.syncCoop();
+  assert.equal(guest.room.seq, 2);
+  assert.equal(guest.room.state.res[0], 999);
+  assert.equal(states.length, 1);
+  assert.equal(states[0][1], 'live');
+
+  // Tick routes live co-op to sync only.
+  const beforeTick = calls.length;
+  guest.tick(0.25);
+  await new Promise((r) => setTimeout(r, 10));
+  const tickCalls = calls.slice(beforeTick);
+  assert.ok(tickCalls.some((c) => c.action === 'room.sync'));
+  assert.ok(!tickCalls.some((c) => c.action === 'room.poll' || c.action === 'room.event'));
+});
+
+test('co-op sync falls back to the separate calls on an older API', async () => {
+  const base = { code: 'ABC234', hostName: 'Host', mode: 'solo', mapId: 'chapel', status: 'playing' };
+  const { fetch, calls } = mockFetch((action, body) => {
+    if (action === 'room.sync') return { status: 404, data: { error: 'Unknown action.' } };
+    if (action === 'room.create') {
+      return { you: { id: 'phost', name: 'Host', role: 'host' }, room: { ...base, status: 'lobby', seq: 0, state: {} }, players: [] };
+    }
+    if (action === 'room.update') return { ok: true, room: { ...base, seq: 1, state: body.state } };
+    if (action === 'room.poll') return { you: { name: 'Host', role: 'host' }, room: { ...base, seq: 1, state: body.state || { at: 0 } }, players: [], events: [] };
+    if (action === 'room.event') return { ok: true, id: 1 };
+    return { ok: true };
+  });
+  const host = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  host.game = { coop: true, state: 'playing' };
+  await host.createRoom({ mapId: 'chapel' });
+  host.room.status = 'playing';
+  await host.syncCoop();
+  assert.equal(host._syncUnsupported, true);
+  const n = calls.length;
+  for (let i = 0; i < 5; i++) host.tick(0.1);
+  await new Promise((r) => setTimeout(r, 10));
+  const tickCalls = calls.slice(n);
+  assert.ok(!tickCalls.some((c) => c.action === 'room.sync'));
+  assert.ok(tickCalls.some((c) => c.action === 'room.poll'));
+  assert.ok(tickCalls.some((c) => c.action === 'room.update'));
+
+  // Guests on the old API send input events again.
+  const guest = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+  guest.room = { ...base, seq: 1, state: { at: 0 } };
+  guest.game = { coopGuest: true, state: 'playing' };
+  guest._syncUnsupported = true;
+  guest.sendInput({ mx: 1, mz: 0, sprint: false });
+  await new Promise((r) => setTimeout(r, 10));
+  const inputCall = calls.find((c) => c.action === 'room.event' && c.body.kind === 'input');
+  assert.ok(inputCall);
+  assert.equal(inputCall.body.payload.mx, 1);
+});
+
+test('a second tab in the host browser joins with its own guest key', async () => {
+  const local = new Map();
+  const session = new Map();
+  const fake = (m) => ({
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k)
+  });
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+  globalThis.localStorage = fake(local);
+  globalThis.sessionStorage = fake(session);
+  try {
+    local.set('hauntehall.hostroom.v1', JSON.stringify({ code: 'ABC234', at: Date.now() }));
+    const joins = [];
+    const { fetch } = mockFetch((action, body) => {
+      if (action === 'room.join') {
+        joins.push(body.playerKey);
+        return {
+          you: { id: 'p-guest', name: 'Guest', role: 'guest' },
+          room: { code: 'ABC234', hostName: 'Host', status: 'lobby', state: {}, seq: 1 },
+          players: [{ name: 'Host', role: 'host' }, { name: 'Guest', role: 'guest' }]
+        };
+      }
+      return { ok: true };
+    });
+    const c = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    await c.joinRoom('ABC234');
+    assert.notEqual(joins[0], c._basePlayerKey);
+    assert.notEqual(joins[0], local.get('hauntehall.player.v1'));
+    assert.equal(c._savedRoom().key, joins[0]);
+    assert.equal(c.you.role, 'guest');
+    // A new tab has an empty sessionStorage, so it gets a different guest key.
+    session.clear();
+    const c2 = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    await c2.joinRoom('ABC234');
+    assert.notEqual(joins[1], joins[0]);
+    // Reload resume uses the saved tab key.
+    const c3 = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    c3.joinRoom = c3.joinRoom;
+    const res = await c3.resumeRoom();
+    assert.equal(res.ok, true);
+    assert.equal(c3.you.role, 'guest');
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+    if (prevSS === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = prevSS;
+  }
 });

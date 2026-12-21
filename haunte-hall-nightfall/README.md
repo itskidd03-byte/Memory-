@@ -8,6 +8,10 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
+Play the live web build (version 1.6.20) at
+https://haunte-hall-nightfall-zgibll.freebuff.site (preview:
+https://haunte-hall-nightfall-zgibll-preview.freebuff.site).
+
 ## Run it
 
 ```bash
@@ -19,6 +23,11 @@ npm run preview    # serve the build on :3001
 
 Open it on a phone in landscape, or in a desktop browser. Add it to the home
 screen for a full-screen app (web app manifest included).
+
+The UI adapts to the phone that runs it. Portrait phones use a compact single
+menu column, sideways phones put the play buttons beside the title, and any
+menu that is taller than the screen scrolls from the top. Safe-area padding
+keeps content clear of notches and cutouts.
 
 Checks: `npm test` runs the logic tests; `npm run verify` checks the built
 `dist/` files; `node scripts/smoke.mjs <url>` runs the browser smoke test in a
@@ -41,7 +50,21 @@ local Playwright setup (needs `npm i -D playwright` and a Chromium install).
 | Pause | II button | Esc (remappable) |
 
 Pause → **REARRANGE ROOM** pauses a solo match and lets you move built
-structures to other free slots in your room.
+structures to other free slots in your room. Owned hall doors have a **LOCK**
+button that blocks passage until unlocked or broken by monsters. Build a **Vent**
+in two owned rooms (max 2) and press USE at one to travel to the other.
+
+In Solo and Endless, closing the app or backing out without leaving the match
+saves the run. Press **CONTINUE** on the home screen to resume at the same night,
+rooms, doors and structures. Shop abilities appear in the HUD and use keys 1–9
+and 0 (skill tree abilities first, then owned SHOP abilities).
+
+Tap the round minimap to enlarge it, and tap it again to shrink it. Notifications
+show in a small box on the left side under the health bar. The structure panel
+has x1, x10, x100 and MAX upgrade buttons. When every monster of a night is dead,
+the night ends and the preparation stage starts. Prep starts at 70 seconds and
+gets 10 seconds shorter each night, down to 3 seconds. Dead monsters stay on the
+floor until you win or lose.
 
 Keys can be remapped in Settings. Gamepads work: left stick to move, A attack,
 X use, B build, Y hide, Start pause. Settings also has sound captions,
@@ -49,12 +72,49 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
 
 ## What is playable now
 
-- **Solo survival:** 4–5 nights per match, escalating waves, boss on the final night.
+- **Solo survival:** 10 nights per match, escalating waves, boss on the final night.
 - **Wayne (level 1):** a cursed survivor for Solo Survival and Endless Run only.
   His card lists only his curses: louder footsteps and only 1 health. He cannot
-  join co-op or monster mode, and AI survivors never play as him. The rest of
+  play a shared co-op dorm or monster mode, and AI survivors never play as him.
+  In online rooms with friends he plays his own separate game like everyone else. The rest of
   his kit (2× speed, an unbreakable Diamond Door and his hidden Impaler
   structure) is not listed on his card.
+- **Secret Chapter 6 — THE ONES WHO MADE HIM:** locked until all 10 nights of
+  Wayne's cursed Story campaign are complete. The Story screen then shows the
+  hidden notice "THE HUNT WAS NEVER OVER." and the hero select (Wayne, Tiff,
+  Jess and Shawn, each with their own weapon, stats, passive and special). The
+  objective is "BRING THEM ALL TO THE PLACE THAT MADE HIM." Five targets
+  (Bram, Sable, Ellis, Theo and Kestrel) each hold a barricaded room with
+  guards, traps or turrets. Break the barricade, unlock the door, subdue the
+  target, then grab and drag them through the halls to their own medical table
+  in the east-wing bay. Every death adds a permanent curse stack (more damage,
+  health, resistance, faster recovery and stronger specials) and makes the
+  defenders bolder. When all five tables are secured, the final cutscene plays,
+  the chapter saves as complete, and PLAY AGAIN or the Story screen can replay
+  it as any hunter. A living defender can pull a downed target back up (30%
+  health) unless you grab the target and drag them away first.
+- **Animation system:** all survivor rigs share one state machine
+  (`src/core/AnimationSystem.js`) with 129 states, about 60 pose tables and an
+  alias for every name in the animation brief. It blends idle, walk, run,
+  limp, injured run, crouch, crawl, dragging and downed states, adds
+  directional hit reactions by body part, lays characters down for sleep,
+  death and the medical tables, and syncs footsteps and weapon sounds to
+  animation events. It uses the existing four GLB clips (idle, walk, run,
+  grasp), so it stays light on Android. Both survivor rigs are supported
+  (the older `LeftArm` / `LeftUpLeg` bones and the newer `UpperArm_L` /
+  `UpperLeg_L` bones).
+- **Unlockable attire and model detail:** character outfits are real clothes,
+  not only a colour change. Gothic, Tactical, Demonic, Heavenly and Mastery
+  add coats, plate carriers, pouches, backpacks, pauldrons, capes, tabards,
+  halos and boots built from textured cloth, leather, chain and metal
+  (`src/core/Attire.js`). They follow the body when the character crouches,
+  falls or lies down. Survivors also wear a belt, pouches and role gear; the
+  Chapter 6 turret is a full gun turret (deck plate, outrigger legs, armoured
+  housing, twin shrouded barrels, ammo box, sensor, antenna), traps are
+  toothed spring traps, and bay machines, lockers, tables and barricades use
+  real detail and cached canvas textures. The Story screen has both CONTINUE
+  and RESTART CHAPTER buttons (restart returns to wave 1 and keeps saved best
+  progress).
 - **Shawn, Tiff and Jess (level 1):** Shawn earns 2× cash, scrap, electric, gold
   and research. Tiff deals 2× damage with melee attacks, turrets, missiles, the
   Impaler (hit and bleed) and electric traps. Jess gets a 300 health shield
@@ -99,8 +159,14 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   blackout, thick fog, blood rush or horde.
 - **Room traits:** bedrooms can be Standard, Rich (+25% sleep income), Quiet
   (monsters look there less) or Cursed (-20% door health, +15% income).
-- **Difficulty:** Story, Standard and Hard change monster health and damage,
-  preparation time and XP.
+- **Difficulty:** Story, Standard, Hard and Nightmare have separate monster
+  scaling for health, damage, speed, door damage and wave size, plus their own
+  preparation time and XP. Story is the easiest. Hard adds one extra monster
+  each night. Nightmare adds two extra monsters each night, doubles monster
+  health and damage (100% stronger), makes them faster and stronger against
+  doors, and each monster death makes that monster 15% stronger in health and
+  strength, with no cap. Traps are allowed on every tier; difficulty does not
+  ban turrets.
 - **Haunt List:** eight fixed challenges reuse the maps, monsters and modifiers:
   Blackout Dorm, Hospital Fog, The Horde, Blood Rush, Empty Pockets, No Power,
   Four Minute Hunt, Chapel Vigil. The menu shows the next unlock and the XP
@@ -117,19 +183,25 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   (Builder, Engineer, Fighter, Coward, Medic, Scavenger, Leader). They claim
   rooms, sleep for money, build, repair, scavenge, flee and hide.
 - **AI monsters:** perception through real line of sight and real noise events,
-  memory of last-seen positions, investigation, door breaking, target switching,
-  retreat at low health, and abilities. No wall-hacks.
+  memory of last-seen positions, door breaking, target switching and abilities.
+  No wall-hacks. Every monster picks the easiest living survivor (weak door, low
+  health, close), breaks the door in the way, attacks the person in the room,
+  then moves to the next survivor until only one remains. Predators never
+  retreat at low health, never cower at a door and never stop to smash gear
+  while people live. This applies on every difficulty.
 - **Monster defense brain:** each match keeps a shared memory of every room.
   Monsters score rooms by door health, live turrets/traps/alarms, generators and
   ores, and what they remember (broken doors they know, failed assaults, pain).
-  They walk to the easiest door, back off from a defended door when structures
-  hurt them, avoid that room for a while, and after breaking in they smash its
-  structures when no survivor is in sight. The HUD tells you when they learn
-  something ("Monsters learned that Room 101 is defended.").
+  The HUD tells you when they learn something ("Monsters learned that Room 101
+  is defended."). Survivor bots cannot repair a door while a monster is bashing
+  it.
 - **Construction:** 17 structures: bed, barricade, gun turret, missile
   battery, electric trap, slow trap, generator, four ore buildings, security
   camera, repair station, medical station, research station, alarm system and
-  **Expansion Gear**, plus door upgrades. Expansion Gear costs 10000 cash, one
+  **Expansion Gear**, plus door upgrades. The BUILD drawer has category tabs:
+  ROOM, TURRETS, TRAPS, ORE, SECURITY and GUARD. Turrets, Traps, Ore, Security
+  and Guard tabs appear only when you have unlocked at least one structure in
+  that group, and shop unlocks and helpers go to their own tab. Expansion Gear costs 10000 cash, one
   per room, and doubles the room: the walls move outward to make the room twice
   as deep, and the build spots become 2× (for example 12 → 24). The old half
   keeps its spots, so built structures stay in place, and the new half repeats
@@ -161,7 +233,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   Hollow Creek Hospital (16 bedrooms, a ring corridor and many small rooms),
   Ashwood Academy (20 bedrooms, two room rows, back halls, a spine hall and the
   largest rooms), and Mourning Chapel (14 bedrooms, a stone wing with a ring of
-  back halls, tight cells, five nights and The Warden in its monster pool).
+  back halls, tight cells, ten nights and The Warden in its monster pool).
   Each has a cafeteria, security office, electrical room, corridors and 14
   scrap piles.
 - **Comfort and testers:** the menu shows INSTALL APP in browsers when the PWA
@@ -174,24 +246,53 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   Settings has **Share anonymous usage data**, which is off by default. Error
   logs and game details go with feedback only when you press SEND FEEDBACK and
   leave the include-details box checked.
-- **Progression:** account levels 1–100, XP, 13 achievements, survivor and
-  monster unlocks, statistics, local save with validation, a backup copy,
-  corrupt-save recovery and a storage-full warning.
-  Permanent progression unlocks variety, not raw power.
+- **Progression:** account levels 1–100, XP, survivor and monster unlocks,
+  home-page skill tree tab with a full tree (12 branches, 10 ranks each, 120 nodes,
+  100,000 research each), 107 achievements that each grant a permanent buff
+  (harder tiers give stronger buffs), 12 badges ranked Bronze to Platinum for
+  kills, survivor wins and ten more stats, statistics, local save with
+  validation, a backup copy, corrupt-save recovery and a storage-full warning.
+- **Story difficulties:** Story Mode has three selectable difficulties. Easy
+  adds +25% enemy health and damage each chapter (Wayne: every 2 nights).
+  Novice adds +25% enemy health and damage on wave 5 and wave 10 of each
+  chapter. Hell keeps the classic +50% health and +20% damage every wave.
+  Beat all 5 chapters with every survivor and Wayne on Easy to earn an
+  achievement; on Novice to earn an achievement and +20% permanent stats to
+  all stats; on Hell to earn an achievement, +1000% permanent stats to all
+  stats, the mythic Wayne's Revenge turret (red lasers, 10,000,000 damage to
+  bosses and mini bosses, other zombies become ally NPCs) and the mythic
+  Wayne's Revenge Pistol (homing bullets, 500,000,000 damage to   bosses and mini bosses, other zombies become ally NPCs). Old completed campaigns count
+  as Hell clears. In every mode, converted ally NPCs never run away: they claim
+  free rooms of their own on your side, build a bed, barricade, generator,
+  turrets and traps there, and fight zombies, bosses and mini bosses. When no
+  free room is left, they hunt enemies anywhere. The stat buffs stack: Novice (+20%) and Hell (+1000%) together
+  give ×13.2. Using Bram's Computer Station grants all three Story rewards at
+  once, stacked, including Wayne's Revenge and the buffs. Every Story reward
+  works for all characters.
+- **Turret-free chain and Genie Bottle:** survive 1, 5 or 10 nights without
+  building a single turret to earn Bronze Unplugged, Silver Trap Master and
+  Gold No Turrets Needed (traps are allowed). Platinum Genie's Favour needs
+  ten 10-night turret-free runs. Platinum unlocks the Genie Bottle: press GENIE in
+  the HUD for 3 free drops per run. Each drop is a random weapon carried for
+  the run, or a free random trap, ore or structure placed in a free slot of
+  your room. If no slot is free, the drop becomes cash.
 - **Presentation:** imported GLB art with procedural fallbacks — all 14
   survivors use skinned figures with skeletal clips. The ten original survivors
-  use Grab3D figures (CC0). Shawn, Tiff, Jess and Wayne use original skinned
-  low-poly models built for Haunte Hall (CC0): each has its own mesh, rig,
-  clips and silhouette (hat and coat tails, wraps and ponytail, shield and
-  pauldrons, hood and ragged cloak). The earlier tinted/scaled Grab3D rigs and
-  the procedural low-poly rigs remain as fallbacks. Articulated monsters, the skinned flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
+  use Grab3D figures (CC0). Shawn and Tiff have their own Grab3D figures too
+  (navy pinstripe suit, indigo shinobi gi), Wayne's techwear figure is its own
+  model (`char:cursed`), and Jess keeps the tinted Sable figure. Kestrel Vane
+  has a grey-haired lab-coat figure of her own. The original low-poly models
+  built for Haunte Hall stay as fallbacks. Articulated monsters, the skinned flayed-flesh Butcher, the new horned Nightmare boss (from a user-supplied
   sculpt, with vertex-colour mottling), a real gothic bed, a user-supplied
   sci-fi turret and missile battery, portable generator, real ores, library
   stations and door leaves that change at every upgrade (nine more library
   door models from level 6), PBR wood / tile floors, plaster / brick walls,
   grass ground, and imported trees, rocks, ferns and grass tufts outside.
+  The trimmed imported CC0 set ships only used models: 35 GLBs (18 melee
+  weapons, 3 helper guns, 5 turrets and 9 room props, 20 MB) and 19 shop
+  preview images (248 KB). Unused downloads were removed.
   Torch lighting, flickering lamps, fog, particles, tracer fire, procedural
-  sound effects and a streamed soundtrack of 23 tracks by crazykidd.
+  sound effects and a streamed soundtrack of 29 tracks by crazykidd.
   Players can change the song with PREV and NEXT on the main menu or in Settings.
 - **Dorm interiors:** real wall, window, doorway, floor and furniture pieces from
   four imported interiors dress the playable dorm on top of the tile grid —
@@ -200,8 +301,8 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   jukebox in the cafeteria and a half-timbered outbuilding. Two distance tiers (lean floor + window wall;
   full detail when inside) keep the cost low; the grid still drives collision,
   doors, Nav and building.
-- **Performance:** 52 core models preload at boot (17.4 MiB), 68 library models
-  load on demand, 17 LOD1 levels swap in by distance, instanced walls, shared
+- **Performance:** 61 core models preload at boot (19.2 MiB), 98 library models
+  load on demand (36.8 MiB), 17 LOD1 levels swap in by distance, instanced walls, shared
   geometry/material caches, merged interior dressing meshes, one-draw-call
   particle pool, capped lights, reduced update rate for distant AI, quality
   settings (Low / Medium / High). Weak phones (2 GB RAM or 2 CPU cores) start
@@ -250,7 +351,10 @@ Generator, Copper Ore, Silver Ore, Gold Ore, Crystal Ore, Security Camera,
 Repair Station, Medical Station, Research Station, Alarm System, Expansion Gear.
 The Impaler fires through walls, pins one monster in place (it cannot move or
 attack) and bleeds it to death. Each upgrade adds damage, bleed, fire rate and
-range. Wayne's Diamond Door never loses health and cannot break.
+range. Wayne's Diamond Door never loses health and cannot break. It unlocks when
+a built Repair Station in one of his rooms reaches level 3, and stays unlocked
+for the rest of the run. Upgrading, disabling, destroying or salvaging the
+Repair Station does not remove it.
 Rooms come in different sizes and hold 10–16 build spots (smallest 10, biggest
 16). Expansion Gear (10000 cash, one per room) doubles the room depth and
 makes 2× build spots, so 10–16 spots become 20–32 with the same clean spacing. The door has unlimited upgrade
@@ -270,6 +374,12 @@ src/main.js              boot
 src/core/Game.js         match flow, night cycle, spawning, economy, camera, loop
 src/core/Input.js        touch stick, buttons, keyboard, camera gestures
 src/core/Assets.js       procedural geometry fallbacks, GLB character/monster rigs, props
+src/core/AnimationSystem.js animation states, pose tables, brief-name aliases and the character state machine
+src/core/Attire.js        unlockable outfits and structure skins as textured clothing meshes
+src/core/Chapter6.js     secret Chapter 6 mode: rooms, targets, dragging, bay tables, cutscene
+src/data/chapter6.js     Chapter 6 heroes, targets, curse rules, cutscene timeline and save helpers
+src/ui/Chapter6UI.js     Chapter 6 HUD, overlays, cutscene text and Story screen panel
+src/chapter6.css         Chapter 6 HUD, overlay and Story panel styles
 src/core/ModelLibrary.js GLB asset registry, preload, clone, LOD1, fit, tint
 src/core/MaterialLibrary.js ambientCG PBR material sets for floors, walls, ground
 src/core/utils.js        math, seeded RNG, helpers
@@ -308,24 +418,21 @@ scripts/live-check.mjs   live API health, smoke test and live site version check
 separate `hauntehall_*` tables (rooms, players, events, saves, runs, run tokens,
 feedback and usage reports); existing tables and functions are not touched.
 
-- **Real co-op rooms:** host a room (6-letter code, up to 4 players: host and
-up to 3 guests) and friends join on other devices with the code or a shared
-invite link (`?room=CODE`). When the host presses START CO-OP MATCH, each guest
-enters the host's dorm as their own survivor. A match has up to 9 survivors, so
-AI fills open spots: with 2 real players there are 7 AI survivors and the
-hunter. Monster Mode (player as hunter) has 8 AI survivors. All share one room,
-door, cash, scrap, electric, monsters and build slots. Guests move, attack, hide, claim
-the room, repair doors and build, upgrade, repair or salvage structures with
-the shared cash. A friend can also drop in with the room code while a match is
-playing and arrives as their own survivor. The host owns the simulation and
-sends a compact snapshot about every 0.3 s; each guest sends move input and
-action commands. A downed guest gets back up next to the host after 4 s. Each
-guest earns their own XP, echoes, stats, achievements and Endless / Daily board
-rows from their own device. If a guest leaves the match, their survivor leaves
-the dorm. If the host leaves the lobby, the oldest guest becomes host. If the
-host leaves during a match, the match ends, so the pause screen warns the host
-first. A guest who drops or switches app rejoins the same room automatically;
-CHEER and HELP pings are still there in the lobby.
+- **Online rooms with friends (separate games):** host a room (6-letter code,
+up to 4 players: host and up to 3 guests) and friends join on other devices
+with the code or a shared invite link (`?room=CODE`). When the host presses
+START ONLINE SESSION, every player starts their own separate game on their own
+device. Each player enters their own dorm, claims their own room and keeps
+their own cash, scrap, electric, door, structures, monsters, nights and
+rewards. Players do not share a room or a simulation; the online room is used
+for the lobby, the player list and CHEER / HELP pings. Each player uses their
+own selected survivor (Wayne works in solo and endless rooms). A friend can
+join with the room code while the session is already running and starts their
+own game at once. Results, XP, echoes, stats, achievements and Endless / Daily
+board rows are worked out and saved on each player's own device. If the host
+ends the session or closes the room, a guest's own run keeps going offline. If
+the host leaves the lobby, the oldest guest becomes host. A guest who drops or
+switches app rejoins the same online room automatically.
 - **Cloud save:** upload or download this profile JSON under a random backup
 code stored in the browser (max 200 KB). Show or copy the backup code, then
 **RESTORE WITH BACKUP CODE** on another device to load that save there.
@@ -356,8 +463,8 @@ The build is a static web app, so it runs in any modern WebView.
 **PWA / offline:** `npm run build`, serve `dist/` over HTTPS, open in Chrome on
 Android and choose "Add to home screen". The manifest requests landscape,
 fullscreen and a 192/512 icon. The build writes `dist/sw.js`, a service worker
-that caches the whole app shell (about 45 MB: script, styles, model library and
-texture sets) during install, then caches the 23 music tracks (about 61 MB)
+that caches the whole app shell (about 66 MB: script, styles, shop previews,
+model library and texture sets) during install, then caches the 29 music tracks (about 76 MB)
 in the background. The menu shows "Saving files for offline play… N%" and then
 "Offline ready · play without internet". After that the game starts and plays
 with no network. The Android app skips the worker: all files are inside the app
@@ -383,13 +490,22 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app.
+copies `dist/` into the Android app. The current 1.6.20 release files are
+`builds/android/HaunteHall-1.6.20-release.aab` and
+`builds/android/HaunteHall-1.6.20-release.apk` (`versionCode 49`).
+
+The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
+`update.json` from the live site, downloads the new APK in parts, checks
+SHA-256 and opens the Android installer. The same signing key updates the app
+in place and keeps saves. `npm run publish:update` splits the release APK into
+`dist/updates/` and writes `dist/update.json`; run it after the Android build
+and before the Sites deploy (never before `npx cap sync android`).
 
 Release helpers:
 
 ```bash
 npm run release:check            # tests, production build and dist check
-npm run version:bump -- 1.4.0    # updates package.json, package-lock, build.gradle (versionCode +1) and STORE.md
+npm run version:bump -- 1.4.0    # updates package.json, package-lock, build.gradle (versionCode +1) and index.html labels
 npm run release:aab              # release check + signed AAB
 npm run api:deploy               # deploy hauntehall-api and force verify_jwt false (needs SUPABASE_ACCESS_TOKEN)
 npm run live:check               # live API v4 health, self-cleaning smoke test and live site version
@@ -414,39 +530,62 @@ the same key for every update. To make a new key, run `keytool -genkeypair
 -keysize 4096 -validity 10000` and write the four values into the properties
 file. A release build stops with an error when the properties file is missing.
 
-Target Android 8+ and set landscape orientation in the manifest. Use Low quality
+Target Android 8+. The Android app follows the in-game PORTRAIT or LANDSCAPE setting
+(the manifest uses `unspecified` and the native AppOrientation plugin rotates the
+activity at once). Use Low quality
 on 4 GB devices; the game targets 30 FPS minimum and 60 FPS where the hardware
 allows.
 
 ## Known limitations
 
 - The 1.3.0 release was tested on an Android 15 emulator only (boot online
-  and offline). The 1.4.1 APK/AAB was built and signature-checked here, but it
-  has not been installed on a phone or emulator. Real-phone and Play Console
-  closed-test checks remain: touch size, frame rate, heat, audio start, saves
-  after a full restart and the back button on a phone.
+  and offline). The 1.6.13 APK was installed on an Android 15 x86_64 emulator
+  and checked for boot, Standard and Endless Gladiator start, Academy opening
+  and save persistence after a full reboot. The 1.6.14 APK installed over it,
+  booted to the menu without an Academy button and kept the saved profile; the
+  Academy structure flow was checked on the live web build. On the emulator,
+  touch input claimed Room 201, built and powered the Generator, Bed, Copper
+  Ore and Academy, opened the Academy structure panel, and opened the Academy
+  upgrade screen by touch (radial USE near the Academy). The 1.6.15 APK adds
+  pending Gladiator research: unspent run research is saved mid-run and banks
+  on load after a full restart, and still banks once at run end; both were
+  checked on the emulator (26 pending research banked after a force-stop, then
+  26 banked at run end). The 1.6.16 APK fixes taps on structures restored from
+  a saved Solo or Endless run. The 1.6.17 APK adds the cash-converting ore
+  station, smoother Horde waves, the small on-screen minimap and the on-screen
+  USE button. The 1.6.18 APK adds Prestige, the Prestige Lab and the five mythic
+  reward sets. The 1.6.19 APK adds the Toggle Switch structure, which unlocks
+  after Prestige 1 and a level 3 Repair Station and turns owned room doors into
+  Diamond Doors for any character and mode. The 1.6.20 APK puts the player
+  weapon in the character hand and makes it follow walk, run and fire poses.
+  It also adds fresh page reloads after a web deploy and keeps remote co-op
+  weapons in the hand. The 1.6.18, 1.6.19 and 1.6.20 changes have logic tests
+  but were not tested on a real phone.
+  Real-phone and Play Console closed-test checks remain: touch size,
+  frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They
   need the owner's Play Console account, app signing and product IDs. Cloud
   save uses the backup code instead.
-- Online co-op is host-authoritative: the guest controls a real second
-  survivor in the host's dorm with shared room, door, cash, scrap, electric,
-  monsters and building. Building, combat and shared state run on the host, so
-  they are not server-validated; the host must stay in the match and guests
-  need a working connection. A guest can drop in while a match is playing. A
-  host who leaves a lobby promotes the oldest guest; a host who leaves during a
-  match ends it. Guest XP, echoes, stats, achievements and Endless/Daily board
-  rows are worked out and saved on the guest's own device, so they are not
-  server-verified. Offline play is unaffected.
+- Online rooms with friends run separate games: each player has their own
+  local simulation, room, resources, monsters and rewards. The server only
+  keeps the room, player list, pings and the session status; match results are
+  worked out on each player's own device and are not server-verified. Guests
+  need a connection to see the room and start their game; if the host closes
+  the room, a guest's own run keeps going offline. A friend can join while a
+  session is running. A host who leaves a lobby promotes the oldest guest.
+  Offline play is unaffected.
 - All 14 survivors are skinned meshes with skeletal clips (idle, walk, run,
   grasp). The ten original survivors are 8k–11.5k triangle Grab3D figures
   (AI-assisted) reduced from ~300k source meshes, so fine facial detail is
-  limited. Shawn, Tiff, Jess and Wayne are original 1.5k–2k triangle low-poly
-  figures with their own 24–26 bone rigs and silhouettes; they use vertex
-  colours and flat low-poly shapes instead of painted textures. Their earlier
-  tinted/scaled Grab3D rigs stay as fallback when a new GLB is missing.
+  limited. Shawn, Tiff, Kestrel Vane and Wayne also use ~8k triangle Grab3D
+  figures with painted textures (suit, shinobi gi, lab coat, techwear); Jess
+  keeps the teal-tinted Sable figure. Their original 1.5k–2k triangle low-poly
+  figures (vertex colours, 24–26 bone rigs) stay as fallback when a human GLB
+  is missing.
   Most monsters are articulated figures driven by node-transform clips
   plus code tilt / bob. The Butcher is a skinned 67-bone mesh with five baked
-  clips. The 68 library-only models (older survivor figures, extra weapons, doors, buildings,
+  clips. The 98 library-only models (older survivor figures, extra weapons,
+  imported melee weapons, helper guns and room props, doors, buildings,
   weather effects, resources, the jukebox, the earlier Butcher and Nightmare
   figures) load on demand; many are wired into doors, ores, stations, room
   dressing and wildlife.

@@ -7,12 +7,12 @@ const SURVIVOR_STEPS = [
   { id: 'build', text: 'Press BUILD, choose a Bed and tap a glowing slot.' },
   { id: 'sleep', text: 'Stand at the bed and press USE to sleep for cash.' },
   { id: 'defend', text: 'Buy a barricade or turret before the night timer ends.' },
-  { id: 'survive', text: 'Survive the first night. Repair your door with USE or the REPAIR button.' }
+  { id: 'survive', text: 'Survive the first night. Repair your door with USE or the REPAIR action in the action wheel.' }
 ];
 
 const MONSTER_STEPS = [
   { id: 'door', text: 'Find a bedroom and break its door with ATK.' },
-  { id: 'ability', text: 'Use an ability with the buttons or keys 1–6.' },
+  { id: 'ability', text: 'Use an ability from the action wheel or with keys 1–0.' },
   { id: 'kill', text: 'Attack a survivor until they fall.' },
   { id: 'evolve', text: 'Open EVOLVE (M) and spend blood on a mutation. Doors and equipment give blood; survivors give a lot more. Chains can be upgraded again and again.' }
 ];
@@ -57,7 +57,7 @@ export class Tutorial {
       if (next.id === 'survive') return 'Hold your door until dawn. Repair it with USE or REPAIR.';
     } else {
       if (next.id === 'door') return 'Find a room door and break it with ATK';
-      if (next.id === 'ability') return 'Use a monster ability with the buttons or keys 1–6';
+      if (next.id === 'ability') return 'Use a monster ability from the action wheel or with keys 1–0';
       if (next.id === 'kill') return 'Attack a survivor until they fall';
       if (next.id === 'evolve') return 'Break doors and gear for blood, then press EVOLVE (M) to buy a mutation';
     }

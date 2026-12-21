@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const API = (process.env.ONLINE_API || 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api').replace(/\/$/, '');
-const SITE = process.env.LIVE_SITE || 'https://itskidd03-byte.github.io/Memory-/';
+const SITE = process.env.LIVE_SITE || 'https://haunte-hall-nightfall-zgibll.freebuff.site/';
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 const expectedVersion = process.env.LIVE_EXPECT_VERSION || pkg.version;
 

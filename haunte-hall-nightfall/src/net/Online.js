@@ -12,10 +12,13 @@ export const PUBLIC_SITE = 'https://itskidd03-byte.github.io/Memory-/';
 const KEY_SLOT = 'hauntehall.player.v1';
 const NAME_SLOT = 'hauntehall.playername.v1';
 const ROOM_SLOT = 'hauntehall.room.v1';
+const HOST_SLOT = 'hauntehall.hostroom.v1';
+const TAB_KEY_SLOT = 'hauntehall.tabkey.v1';
 const POLL_EVERY = 1.5;
 const COOP_POLL_EVERY = 0.3;
 const PUBLISH_EVERY = 1.25;
 const COOP_PUBLISH_EVERY = 0.3;
+const COOP_SYNC_EVERY = 0.2;
 const INPUT_EVERY = 0.18;
 export const STATE_LIMIT = 15000;
 
@@ -99,7 +102,8 @@ export function buildCoopSnapshot(game) {
       const owner = r.owner === 'player' ? 2 : r.owner === 'bot' ? 1 : 0;
       rooms.push([
         r.index, owner, Math.round(r.door.hp), Math.round(r.door.maxHp),
-        r.door.level || 1, r.door.broken ? 1 : 0, r.expanded ? 1 : 0
+        r.door.level || 1, r.door.broken ? 1 : 0, r.expanded ? 1 : 0,
+        Number(r.expandLevel) || (r.expanded ? 1 : 0), r.ownerDead ? 1 : 0, r.door.diamond ? 1 : 0
       ]);
       for (const s of r.structures || []) {
         if (s.dead) continue;
@@ -108,7 +112,8 @@ export function buildCoopSnapshot(game) {
         structs.push([
           r.index, slotIdx, idxOf(STRUCT_IDS, s.kind), s.level || 1,
           s.built ? 1 : 0, pct(s.hp, s.maxHp),
-          game.time < (s.disabledUntil || 0) ? 1 : 0
+          game.time < (s.disabledUntil || 0) ? 1 : 0,
+          s.on ? 1 : 0
         ]);
       }
     }
@@ -161,6 +166,7 @@ export function buildCoopSnapshot(game) {
       ? { hp: Math.round(room.door.hp), maxHp: Math.round(room.door.maxHp || 1), level: room.door.level || 1 }
       : null,
     res: [Math.round(res.cash || 0), Math.round(res.scrap || 0), Math.round(res.power || 0), Math.round(res.gold || 0), Math.round(res.research || 0)],
+    research: Math.round(res.research || 0),
     host: {
       name: game?.online?.you?.name || 'Host',
       survivorId: game?.survivorDef?.id || '',
@@ -172,6 +178,9 @@ export function buildCoopSnapshot(game) {
     guest: guests[0] || null,
     sharedRoom: room ? world?.rooms?.indexOf(room) ?? -1 : -1,
     rooms,
+    adjoining: (world?.adjoiningDoors || [])
+      .map((d) => [world.rooms.indexOf(d.a), world.rooms.indexOf(d.b)])
+      .filter(([a, b]) => a >= 0 && b >= 0),
     structs,
     monsters,
     bots,
@@ -207,8 +216,12 @@ export function cleanCommand(payload) {
   if (act === 'build') {
     out.kind = String(p.kind || '').slice(0, 24);
     out.slot = Math.max(0, Math.min(999, Math.floor(Number(p.slot) || 0)));
+    if (p.prestige !== undefined) out.prestige = Math.max(0, Math.min(9999, Math.floor(Number(p.prestige) || 0)));
   } else if (act === 'upgrade' || act === 'repair' || act === 'salvage') {
     out.slot = Math.max(0, Math.min(999, Math.floor(Number(p.slot) || 0)));
+  } else if (act === 'toggleSwitch') {
+    out.slot = Math.max(0, Math.min(999, Math.floor(Number(p.slot) || 0)));
+    out.on = p.on ? 1 : 0;
   }
   return out;
 }
@@ -218,7 +231,8 @@ export class OnlineClient {
     this.game = game;
     this.api = opts.api || globalThis.__ONLINE_API__ || DEFAULT_API;
     this._fetch = opts.fetch || ((...args) => fetch(...args));
-    this.playerKey = this._load(KEY_SLOT) || makePlayerKey();
+    this._basePlayerKey = this._load(KEY_SLOT) || makePlayerKey();
+    this.playerKey = this._basePlayerKey;
     this._store(KEY_SLOT, this.playerKey);
     this.name = this._load(NAME_SLOT) || game?.save?.data?.profile?.name || 'Survivor';
     this.room = null;
@@ -243,6 +257,13 @@ export class OnlineClient {
     this._inputBusy = false;
     this._pendingInput = null;
     this._lastInputAt = 0;
+    this._inputTimer = 0;
+    // Combined co-op sync state: one request per tick carries state + input + events.
+    this._syncIn = 0;
+    this._syncBusy = false;
+    this._syncUnsupported = false;
+    this._pendingMove = null;
+    this._syncInputMoving = false;
     this._seq = -1;
     this._leaveToken = 0;
     this._fails = 0;
@@ -269,6 +290,12 @@ export class OnlineClient {
   _remove(key) {
     try { globalThis.localStorage?.removeItem(key); } catch { /* private mode */ }
   }
+  _loadSession(key) {
+    try { return globalThis.sessionStorage?.getItem(key) || ''; } catch { return ''; }
+  }
+  _storeSession(key, value) {
+    try { globalThis.sessionStorage?.setItem(key, value); } catch { /* private mode */ }
+  }
   _savedRoom() {
     try {
       const raw = globalThis.localStorage?.getItem(ROOM_SLOT);
@@ -276,15 +303,44 @@ export class OnlineClient {
       const data = JSON.parse(raw);
       const code = cleanCode(data?.code);
       if (code.length !== 6 || data?.role !== 'guest') return null;
-      return { code, role: 'guest' };
+      const key = String(data?.key || '');
+      return key ? { code, role: 'guest', key } : { code, role: 'guest' };
     } catch { return null; }
   }
-  _saveRoom(code, role = 'guest') {
+  _saveRoom(code, role = 'guest', key = '') {
     try {
-      if (role === 'guest') this._store(ROOM_SLOT, JSON.stringify({ code: cleanCode(code), role: 'guest' }));
+      if (role === 'guest') this._store(ROOM_SLOT, JSON.stringify({ code: cleanCode(code), role: 'guest', key: String(key || '') }));
     } catch { /* private mode */ }
   }
   _clearSavedRoom() { this._remove(ROOM_SLOT); }
+  _markHost(code) {
+    try { this._store(HOST_SLOT, JSON.stringify({ code: cleanCode(code), at: Date.now() })); } catch { /* private mode */ }
+  }
+  _clearHost(code = '') {
+    try {
+      const raw = this._load(HOST_SLOT);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (!code || cleanCode(data?.code) === cleanCode(code)) this._remove(HOST_SLOT);
+    } catch { /* private mode */ }
+  }
+  _hostHere(code) {
+    try {
+      const raw = this._load(HOST_SLOT);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      return cleanCode(data?.code) === cleanCode(code) && Date.now() - Number(data?.at || 0) < 6 * 3600 * 1000;
+    } catch { return false; }
+  }
+  _tabGuestKey(fresh = false) {
+    if (!fresh) {
+      const saved = this._loadSession(TAB_KEY_SLOT);
+      if (saved) return saved;
+    }
+    const key = makePlayerKey();
+    this._storeSession(TAB_KEY_SLOT, key);
+    return key;
+  }
 
   _wake() {
     if (!this.room || this._closed || this._polling) return;
@@ -335,8 +391,11 @@ export class OnlineClient {
   }
 
   _syncRoom(room) {
+    const prevState = this.room?.state;
     this.room = room || null;
     if (!this.room) return;
+    // A light room row has no state when the sequence did not change. Keep the cached snapshot.
+    if (this.room.state === undefined && prevState !== undefined) this.room.state = prevState;
     this.status = room.status === 'lobby' ? 'lobby' : room.status === 'playing' ? 'live' : 'ended';
   }
 
@@ -355,6 +414,8 @@ export class OnlineClient {
   }
 
   async createRoom({ mapId = 'blackwood', mode = 'solo' } = {}) {
+    // A host always uses the profile key, never a tab guest key.
+    if (this._basePlayerKey) this.playerKey = this._basePlayerKey;
     const res = await this.call('room.create', { playerKey: this.playerKey, name: this.name || 'Survivor', mapId, mode });
     this.you = res.you;
     this.players = res.players || [];
@@ -368,6 +429,7 @@ export class OnlineClient {
     this._pollIn = 0.4;
     this._syncRoom(res.room);
     this._seq = Number(res.room?.seq || 0);
+    if (this.room?.code) this._markHost(this.room.code);
     this._changed();
     return res;
   }
@@ -375,7 +437,17 @@ export class OnlineClient {
   async joinRoom(code) {
     const clean = cleanCode(code);
     if (clean.length !== 6) throw new Error('Enter a 6-letter room code.');
-    const res = await this.call('room.join', { playerKey: this.playerKey, name: this.name || 'Guest', code: clean });
+    // A second tab in the same browser shares localStorage with the host tab.
+    // Give that guest its own tab key so it never overwrites the host player row.
+    let key = this._hostHere(clean) ? this._tabGuestKey() : this.playerKey;
+    let res = await this.call('room.join', { playerKey: key, name: this.name || 'Guest', code: clean });
+    const conflict = res?.you?.role !== 'guest'
+      || ((res?.players || []).length > 0 && !(res.players || []).some((p) => p.role === 'host'));
+    if (conflict) {
+      key = this._tabGuestKey(true);
+      res = await this.call('room.join', { playerKey: key, name: this.name || 'Guest', code: clean });
+    }
+    this.playerKey = key;
     this.you = res.you;
     this.players = res.players || [];
     this.feed = [];
@@ -388,7 +460,7 @@ export class OnlineClient {
     this._pollIn = 0.4;
     this._syncRoom(res.room);
     this._seq = Number(res.room?.seq || 0);
-    this._saveRoom(clean, 'guest');
+    this._saveRoom(clean, 'guest', key === this._basePlayerKey ? '' : key);
     if (this.status === 'live') this._emitState();
     this._changed();
     return res;
@@ -403,6 +475,7 @@ export class OnlineClient {
     if (this.busy) return { ok: false };
     const saved = this._savedRoom();
     if (!saved) return { ok: false };
+    if (saved.key) this.playerKey = saved.key;
     this.busy = true;
     try {
       const res = await this.call('room.join', { playerKey: this.playerKey, name: this.name || 'Guest', code: saved.code });
@@ -422,7 +495,7 @@ export class OnlineClient {
       this._pollIn = 0.3;
       this._syncRoom(res.room);
       this._seq = Number(res.room?.seq || 0);
-      this._saveRoom(saved.code, 'guest');
+      this._saveRoom(saved.code, 'guest', this.playerKey);
       this._changed();
       if (this.status === 'live') this._emitState();
       return { ok: true, status: this.status, room: this.room };
@@ -439,11 +512,16 @@ export class OnlineClient {
     this._pubIn = 0;
     this._polling = false;
     this._pubBusy = false;
+    this._syncBusy = false;
     this._pendingInput = null;
+    this._pendingMove = null;
+    this._syncInputMoving = false;
+    if (this._inputTimer) { clearTimeout(this._inputTimer); this._inputTimer = 0; }
   }
 
   async leaveRoom() {
     const room = this.room;
+    const leaveKey = this.playerKey;
     this._leaveToken++;
     this.stop();
     this._inputBusy = false;
@@ -460,8 +538,10 @@ export class OnlineClient {
     this._seq = -1;
     this._clearSavedRoom();
     if (room) {
-      try { await this.call('room.leave', { code: room.code, playerKey: this.playerKey }); } catch { /* room may already be gone */ }
+      try { await this.call('room.leave', { code: room.code, playerKey: leaveKey }); } catch { /* room may already be gone */ }
+      this._clearHost(room.code);
     }
+    if (this._basePlayerKey) this.playerKey = this._basePlayerKey;
     this._changed();
   }
 
@@ -469,18 +549,30 @@ export class OnlineClient {
   tick(dt) {
     if (!this.room || this._closed) return;
     const d = Math.min(Number(dt) || 0, 0.1);
-    const coop = Boolean(this.game?.coop || this.game?.coopGuest);
+    const inMatch = Boolean(this.game?.coop || this.game?.coopGuest);
     const playing = this.room.status === 'playing';
-    const pollEvery = coop ? COOP_POLL_EVERY : playing ? 0.7 : POLL_EVERY;
+    // Live co-op: one combined room.sync request replaces poll + publish + input events.
+    if (inMatch && playing && this.game?.state === 'playing' && !this._syncUnsupported) {
+      this._syncIn -= d;
+      if (this._syncIn <= 0 && !this._syncBusy) {
+        this._syncIn = COOP_SYNC_EVERY;
+        this._syncBusy = true;
+        this.syncCoop().finally(() => { this._syncBusy = false; });
+      }
+      return;
+    }
+    const pollEvery = inMatch ? 1.0 : playing ? 0.7 : POLL_EVERY;
     this._pollIn -= d;
     if (this._pollIn <= 0) {
       this._pollIn = pollEvery;
       this.poll();
     }
-    if (this.isHost && playing && this.game?.state === 'playing' && !this._pubBusy) {
+    // Only the legacy shared-dorm co-op publishes live snapshots. Online rooms
+    // with friends now run separate games, so the host sends no match state.
+    if (inMatch && this.isHost && playing && this.game?.state === 'playing' && !this._pubBusy) {
       this._pubIn -= d;
       if (this._pubIn <= 0) {
-        this._pubIn = coop ? COOP_PUBLISH_EVERY : PUBLISH_EVERY;
+        this._pubIn = COOP_PUBLISH_EVERY;
         this._pubBusy = true;
         this.publishState(buildCoopSnapshot(this.game)).finally(() => { this._pubBusy = false; });
       }
@@ -503,65 +595,144 @@ export class OnlineClient {
     const prevStatus = this.room?.status;
     const token = this._leaveToken;
     try {
-      const res = await this.call('room.poll', { code: this.room.code, playerKey: this.playerKey, after: this.lastEventId });
+      const body = {
+        code: this.room.code, playerKey: this.playerKey, after: this.lastEventId,
+        seq: Number(this.room.seq || 0),
+      };
+      if (this.isHost) body.noState = 1;
+      const res = await this.call('room.poll', body);
       // The player left while this poll was in flight: ignore the stale answer.
       if (token !== this._leaveToken || !this.room) return;
-      if (res.you) this.you = res.you;
-      if (res.players) this.players = res.players;
-      this._syncRoom(res.room);
-      this._fails = 0;
-      if (this._offline) {
-        this._offline = false;
-        try { this.onReconnect?.(false); } catch { /* ignore */ }
-      }
-      for (const ev of res.events || []) {
-        this.lastEventId = Math.max(this.lastEventId, ev.id || 0);
-        if (ev.mine) continue;
-        if (ev.kind === 'input') {
-          try { this.onInput?.(ev.payload || {}, ev); } catch (err) { console.warn('online input', err); }
-          continue;
-        }
-        if (ev.kind === 'cmd') {
-          try { this.onCommand?.(ev.payload || {}, ev); } catch (err) { console.warn('online cmd', err); }
-          continue;
-        }
-        this.feed = [...this.feed.slice(-11), ev];
-        try { this.onEvent?.(ev); } catch (err) { console.warn('online event', err); }
-      }
-      if (this._sig() !== before) this._changed();
-      const seq = Number(this.room?.seq || 0);
-      if (this.room && (seq !== prevSeq || this.room.status !== prevStatus)) this._emitState();
+      this._applyResponse(res, { before, prevSeq, prevStatus, emitState: !this.isHost });
     } catch (err) {
       if (token !== this._leaveToken) return;
-      if (err.status === 403 || err.status === 404) {
-        this._closed = true;
-        this.stop();
-        this._clearSavedRoom();
-        this.room = null;
-        this.players = [];
-        this.status = 'closed';
-        this.notice = this.you?.role === 'guest' ? 'The host closed the room.' : 'The room closed.';
-        this._changed();
-        try { this.onState?.(null, 'closed'); } catch { /* ignore */ }
-      } else {
-        this._fails++;
-        this.notice = err.message || 'The online API is not reachable.';
-        if (!this._offline) {
-          this._offline = true;
-          try { this.onReconnect?.(true, err); } catch { /* ignore */ }
-          this._changed();
-        }
-      }
+      this._handlePollError(err);
     } finally {
       if (token === this._leaveToken) this._polling = false;
     }
+  }
+
+  /** Apply a poll or sync answer: room, players, events and state change signal. */
+  _applyResponse(res, { before, prevSeq, prevStatus, emitState = true }) {
+    if (res.you) this.you = res.you;
+    if (res.players) this.players = res.players;
+    this._syncRoom(res.room);
+    if (!this.room) return;
+    this._fails = 0;
+    if (this._offline) {
+      this._offline = false;
+      try { this.onReconnect?.(false); } catch { /* ignore */ }
+    }
+    for (const ev of res.events || []) {
+      this.lastEventId = Math.max(this.lastEventId, ev.id || 0);
+      if (ev.mine) continue;
+      if (ev.kind === 'input') {
+        try { this.onInput?.(ev.payload || {}, ev); } catch (err) { console.warn('online input', err); }
+        continue;
+      }
+      if (ev.kind === 'cmd') {
+        try { this.onCommand?.(ev.payload || {}, ev); } catch (err) { console.warn('online cmd', err); }
+        continue;
+      }
+      this.feed = [...this.feed.slice(-11), ev];
+      try { this.onEvent?.(ev); } catch (err) { console.warn('online event', err); }
+    }
+    if (this._sig() !== before) this._changed();
+    const seq = Number(this.room?.seq || 0);
+    if (emitState && (seq !== prevSeq || this.room.status !== prevStatus)) this._emitState();
+  }
+
+  _handlePollError(err) {
+    if (err?.status === 403 || err?.status === 404) {
+      this._closed = true;
+      this.stop();
+      this._clearSavedRoom();
+      this.room = null;
+      this.players = [];
+      this.status = 'closed';
+      this.notice = this.you?.role === 'guest' ? 'The host closed the room.' : 'The room closed.';
+      this._changed();
+      try { this.onState?.(null, 'closed'); } catch { /* ignore */ }
+    } else {
+      this._fails++;
+      this.notice = err?.message || 'The online API is not reachable.';
+      if (!this._offline) {
+        this._offline = true;
+        try { this.onReconnect?.(true, err); } catch { /* ignore */ }
+        this._changed();
+      }
+    }
+  }
+
+  /**
+   * One combined live co-op request. Hosts send the snapshot and get events/players back.
+   * Guests send their latest stick input and get the new state only when the sequence changed.
+   */
+  async syncCoop() {
+    if (!this.room || this._closed) return;
+    const isHost = this.isHost;
+    const body = {
+      code: this.room.code, playerKey: this.playerKey,
+      after: this.lastEventId, seq: Number(this.room.seq || 0),
+    };
+    let sentInput = null;
+    if (isHost) {
+      body.state = buildCoopSnapshot(this.game);
+    } else {
+      sentInput = this._peekSyncInput();
+      if (sentInput) body.input = sentInput;
+    }
+    const before = this._sig();
+    const prevSeq = this._seq;
+    const prevStatus = this.room?.status;
+    const token = this._leaveToken;
+    try {
+      const res = await this.call('room.sync', body);
+      if (token !== this._leaveToken || !this.room) return;
+      if (sentInput) this._markSyncInputSent(sentInput);
+      this._applyResponse(res, { before, prevSeq, prevStatus, emitState: !isHost });
+      if (isHost && res.room) {
+        this.room.seq = Number(res.room.seq || this.room.seq || 0);
+        if (body.state) this.room.state = body.state;
+      }
+    } catch (err) {
+      if (token !== this._leaveToken) return;
+      const unknown = Number(err?.status) === 404 && /unknown action/i.test(err?.message || '');
+      if (unknown) {
+        // Older API without room.sync: use the separate poll, update and input event calls.
+        this._syncUnsupported = true;
+        this._syncBusy = false;
+        return;
+      }
+      this._handlePollError(err);
+    }
+  }
+
+  _peekSyncInput() {
+    const inp = this._pendingMove;
+    if (!inp) return null;
+    const moving = Boolean(inp.mx || inp.mz || inp.sp);
+    if (!moving && !this._syncInputMoving) {
+      this._pendingMove = null;
+      return null;
+    }
+    return inp;
+  }
+
+  _markSyncInputSent(inp) {
+    const moving = Boolean(inp.mx || inp.mz || inp.sp);
+    this._syncInputMoving = moving;
+    if (!moving && this._pendingMove === inp) this._pendingMove = null;
   }
 
   async publishState(state) {
     if (!this.room || !this.isHost) return false;
     try {
       const res = await this.call('room.update', { code: this.room.code, playerKey: this.playerKey, state });
-      if (res.room) this.room.state = res.room.state;
+      if (this.room) {
+        this.room.state = state;
+        if (res.room?.seq !== undefined) this.room.seq = Number(res.room.seq) || this.room.seq;
+      }
       this._fails = 0;
       return true;
     } catch (err) {
@@ -576,7 +747,10 @@ export class OnlineClient {
     const body = { code: this.room.code, playerKey: this.playerKey, status };
     if (state) body.state = state;
     const res = await this.call('room.update', body);
-    if (res.room) this._syncRoom({ ...this.room, ...res.room });
+    if (res.room) {
+      this._syncRoom({ ...this.room, ...res.room, ...(state ? { state } : {}) });
+      if (res.room.seq !== undefined) this.room.seq = Number(res.room.seq) || this.room.seq;
+    }
     this._changed();
     return res.room;
   }
@@ -589,13 +763,27 @@ export class OnlineClient {
     return res;
   }
 
-  /** Guest move input. Only the newest input is kept; older ones are replaced on the server. */
+  /** Guest move input. In live co-op it rides on the next room.sync request; otherwise it uses an input event. */
   sendInput(input) {
     if (!this.room || this._closed) return;
-    const now = Date.now();
-    if (now - this._lastInputAt < INPUT_EVERY * 500) return;
-    this._pendingInput = cleanInput(input);
+    const clean = cleanInput(input);
+    if (this.game?.coopGuest && this.room.status === 'playing' && !this._syncUnsupported) {
+      this._pendingMove = clean;
+      return;
+    }
+    this._pendingInput = clean;
     if (this._inputBusy) return;
+    const now = Date.now();
+    const wait = INPUT_EVERY * 1000 - (now - this._lastInputAt);
+    if (wait > 0) {
+      if (!this._inputTimer) {
+        this._inputTimer = setTimeout(() => {
+          this._inputTimer = 0;
+          if (this._pendingInput && !this._inputBusy && this.room && !this._closed) this._flushInput();
+        }, wait);
+      }
+      return;
+    }
     this._flushInput();
   }
 

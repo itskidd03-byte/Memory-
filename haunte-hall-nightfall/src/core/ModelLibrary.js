@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 import { appUrl } from './paths.js';
+import { GOTHIC_ASSETS } from '../data/gothicAssets.js';
 
 const BASE = appUrl('assets/models/');
 const gltfLoader = new GLTFLoader();
@@ -30,6 +31,10 @@ const CORE = [
   ['char:nia', 'characters/survivor_nia.glb'],
   ['char:kestrel', 'characters/survivor_kestrel.glb'],
   ['char:ellis', 'characters/survivor_ellis.glb'],
+  // dedicated human figures for Shawn (broker), Tiff (bruiser) and Wayne (cursed)
+  ['char:broker', 'characters/survivor_broker.glb'],
+  ['char:bruiser', 'characters/survivor_bruiser.glb'],
+  ['char:cursed', 'characters/survivor_cursed.glb'],
   // original survivor models (1.4.x): unique mesh, rig and clips each
   ['char:shawn', 'characters/survivor_shawn.glb'],
   ['char:tiff', 'characters/survivor_tiff.glb'],
@@ -46,6 +51,12 @@ const CORE = [
   ['struct:bed', 'buildings/furniture/gothic_bed.glb', { lod: 'buildings/furniture/gothic_bed.lod1.glb', lodDistance: 14 }],
   ['struct:turret', 'military/turret_turel.glb'],
   ['struct:missile', 'military/missile_turret.glb'],
+  // imported CC0 turret guns (Quaternius Turret Pack)
+  ['mw:turret_gun', 'imported/qturret_gun.glb'],
+  ['mw:turret_cannon', 'imported/qturret_cannon.glb'],
+  ['mw:turret_laser', 'imported/qturret_laser.glb'],
+  ['mw:turret_long', 'imported/qturret_long.glb'],
+  ['mw:turret_gear', 'imported/qturret_gear.glb'],
   ['struct:generator', 'buildings/props/portable_generator.glb', { lod: 'buildings/props/portable_generator.lod1.glb', lodDistance: 14 }],
   ['struct:ore', 'resources/ore_chunk.glb'],
   // doors (one model per upgrade tier)
@@ -81,7 +92,9 @@ const CORE = [
   ['env:undergrowth', 'environment/plants/forest_undergrowth.glb'],
   ['env:nettle', 'environment/plants/nettle_plant.glb', { lod: 'environment/plants/nettle_plant.lod1.glb', lodDistance: 12 }],
   ['env:rock', 'environment/rocks/rock.glb', { lod: 'environment/rocks/rock.lod1.glb', lodDistance: 10 }],
-  ['env:mossy_log', 'environment/plants/fallen_mossy_log.glb']
+  ['env:mossy_log', 'environment/plants/fallen_mossy_log.glb'],
+  // original generated gothic arsenal: 32 non-CC0 melee nodes + 20 gun nodes (preloaded)
+  ['ars:gothic_arsenal', 'gothic/gothic_arsenal.glb']
 ];
 
 // Models kept in the library and loaded only when requested (window.__models.load).
@@ -95,6 +108,21 @@ const LIBRARY = [
   ['lib:char_trader', 'characters/outpost_trader.glb'],
   ['lib:char_hazmat', 'characters/hazmat_researcher.glb'],
   ['lib:char_gorgehold_hero', 'characters/gorgehold_scout.glb', { lod: 'characters/gorgehold_scout.lod1.glb', lodDistance: 14 }],
+  // original generated zombie models (v1.6.28): one skinned GLB per zombie kind (lazy)
+  ['zombie:rotter', 'creatures/zombie_rotter.glb'],
+  ['zombie:orderly', 'creatures/zombie_orderly.glb'],
+  ['zombie:guard', 'creatures/zombie_guard.glb'],
+  ['zombie:crawler', 'creatures/zombie_crawler.glb'],
+  ['zombie:heavy', 'creatures/zombie_heavy.glb'],
+  ['zombie:feral', 'creatures/zombie_feral.glb'],
+  ['zombie:burned', 'creatures/zombie_burned.glb'],
+  ['zombie:toxic', 'creatures/zombie_toxic.glb'],
+  ['zombie:ancient', 'creatures/zombie_ancient.glb'],
+  ['zombie:cursed', 'creatures/zombie_cursed.glb'],
+  ['zombie:brute', 'creatures/zombie_brute.glb'],
+  ['zombie:stalker', 'creatures/zombie_stalker.glb'],
+  ['zombie:abomination', 'creatures/zombie_abomination.glb'],
+  ['zombie:commander', 'creatures/zombie_commander.glb'],
   // military — weapons and turrets
   ['lib:heavy_tripod_mg', 'military/heavy_tripod_mg.glb'],
   ['lib:mounted_twin_mg', 'military/mounted_twin_mg.glb'],
@@ -125,6 +153,8 @@ const LIBRARY = [
   ['lib:cathedral_nave_crypt', 'buildings/interiors/cathedral_nave_crypt.glb'],
   ['lib:house_staircase', 'buildings/interiors/house_staircase.glb'],
   ['lib:jukebox', 'buildings/props/jukebox.glb'],
+  // original generated modular gothic architecture kit (lazy, merged by GothicArchitecture.js)
+  ['lib:gothic_kit', 'gothic/gothic_kit.glb'],
   ['lib:single_bed', 'buildings/furniture/single_bed.glb'],
   ['lib:bunk_bed', 'buildings/furniture/bunk_bed.glb'],
   ['lib:wardrobe', 'buildings/furniture/wardrobe.glb'],
@@ -159,7 +189,40 @@ const LIBRARY = [
   ['lib:ration_tin_stack', 'resources/ration_tin_stack.glb'],
   ['lib:bandage_bundle', 'resources/bandage_bundle.glb'],
   ['lib:fuel_drum_pair', 'resources/fuel_drum_pair.glb'],
-  ['lib:diesel_generator', 'resources/diesel_generator.glb']
+  ['lib:diesel_generator', 'resources/diesel_generator.glb'],
+  // imported CC0 melee weapons (Mint library and Quaternius Medieval Weapons)
+  ['mw:weapon_fireAxe', 'imported/qweapon_axe.glb'],
+  ['mw:weapon_sledge', 'imported/weapon_sledge.glb'],
+  ['mw:weapon_runeBlade', 'imported/weapon_rune_blade.glb'],
+  ['mw:weapon_hatchet', 'imported/weapon_hatchet.glb'],
+  ['mw:weapon_katana', 'imported/weapon_katana.glb'],
+  ['mw:weapon_boneSaw', 'imported/weapon_bone_saw.glb'],
+  ['mw:weapon_rebarSpear', 'imported/weapon_rebar_spear.glb'],
+  ['mw:weapon_warHammer', 'imported/weapon_war_hammer.glb'],
+  ['mw:weapon_cleaver', 'imported/weapon_cleaver.glb'],
+  ['mw:weapon_pitchfork', 'imported/weapon_pitchfork.glb'],
+  ['mw:weapon_combatKnife', 'imported/weapon_combat_knife.glb'],
+  ['mw:weapon_shovel', 'imported/qprop_shovel.glb'],
+  ['mw:weapon_barbedBat', 'imported/weapon_barbed_bat.glb'],
+  ['mw:weapon_boneAxe', 'imported/weapon_bone_axe.glb'],
+  ['mw:weapon_plasmaBlade', 'imported/weapon_plasma_blade.glb'],
+  ['mw:weapon_voidScythe', 'imported/qweapon_scythe.glb'],
+  ['mw:weapon_dragonMaul', 'imported/weapon_dragon_maul.glb'],
+  ['mw:weapon_googolBlade', 'imported/weapon_googol_blade.glb'],
+  // imported CC0 guns (Quaternius Survival and Animated Guns)
+  ['mw:gun_pistol', 'imported/qgun_pistol.glb'],
+  ['mw:gun_p90', 'imported/qgun_p90.glb'],
+  ['mw:gun_rifle', 'imported/qgun_rifle.glb'],
+  // imported CC0 room props (Quaternius Furniture and Medieval Dungeon)
+  ['mw:prop_bookcase', 'imported/qfurn_bookcase.glb'],
+  ['mw:prop_chair', 'imported/qfurn_chair.glb'],
+  ['mw:prop_table', 'imported/qfurn_table.glb'],
+  ['mw:prop_plant', 'imported/qfurn_plant.glb'],
+  ['mw:prop_barrel', 'imported/qprop_barrel.glb'],
+  ['mw:prop_candelabrum', 'imported/qprop_candelabrum.glb'],
+  ['mw:prop_chest', 'imported/qprop_chest.glb'],
+  ['mw:prop_crate', 'imported/qprop_crate.glb'],
+  ['mw:prop_first_aid', 'imported/qprop_first_aid.glb']
 ];
 
 function sanitizeMaterial(m) {
@@ -184,6 +247,9 @@ class ModelLibraryClass {
     this.failed = 0;
     for (const [key, path, opts = {}] of CORE) this._add(key, path, { ...opts, core: true });
     for (const [key, path, opts = {}] of LIBRARY) this._add(key, path, { ...opts, core: false });
+    // Gothic Expansion packs (302 CC0 / CC BY models). Library-only: each model
+    // loads on demand through ModelLibrary.load('goth:<id>').
+    for (const asset of GOTHIC_ASSETS) this._add(asset.key, asset.path, { core: false });
   }
 
   _add(key, path, opts) {
@@ -350,13 +416,41 @@ class ModelLibraryClass {
   }
 
   /**
+   * World-space bounds. With opts.tight, skinned meshes are measured from their
+   * posed vertices instead of their raw geometry box (avoids oversized bounds
+   * from bones or rest-pose offsets).
+   */
+  bounds(root, tight = false) {
+    root.updateMatrixWorld(true);
+    if (!tight) {
+      const box = new THREE.Box3().setFromObject(root);
+      return box.isEmpty() ? null : box;
+    }
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    let any = false;
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry?.attributes?.position;
+      if (!pos) return;
+      for (let i = 0; i < pos.count; i++) {
+        if (o.isSkinnedMesh && o.getVertexPosition) o.getVertexPosition(i, v);
+        else v.fromBufferAttribute(pos, i);
+        v.applyMatrix4(o.matrixWorld);
+        box.expandByPoint(v);
+      }
+      any = true;
+    });
+    return any && !box.isEmpty() ? box : null;
+  }
+
+  /**
    * Uniformly (or per axis) scale a model returned by get()/extract() into a
    * size box in metres, centre it on X/Z and rest its base at y = 0.
    */
   fit(root, dims = {}, opts = {}) {
-    root.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(root);
-    if (box.isEmpty()) return null;
+    const box = this.bounds(root, Boolean(opts.tight));
+    if (!box) return null;
     const size = box.getSize(new THREE.Vector3());
     const safe = (v) => Math.max(v, 1e-4);
     const tw = dims.w ?? Infinity, th = dims.h ?? Infinity, td = dims.d ?? Infinity;

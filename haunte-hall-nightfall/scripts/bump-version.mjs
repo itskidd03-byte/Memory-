@@ -1,7 +1,9 @@
 /**
  * Bump the app version everywhere at once.
  * Usage: node scripts/bump-version.mjs <new-version> [--code <versionCode>]
- * Updates package.json, package-lock.json, android/app/build.gradle and docs/STORE.md.
+ * Updates package.json, package-lock.json, android/app/build.gradle and the
+ * version labels in index.html. docs/STORE.md keeps the history of every
+ * release, so it is never rewritten here.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -56,9 +58,13 @@ edit('android/app/build.gradle', (text) => {
     .replace(/versionName\s+"[^"]+"/, `versionName "${version}"`);
 });
 
-// docs/STORE.md: version names and version codes in the guide.
-edit('docs/STORE.md', (text) => text
-  .replaceAll(oldVersion, version)
-  .replace(/`?versionCode\s+\d+`?/g, (m) => (m.startsWith('`') ? `\`versionCode ${code}\`` : `versionCode ${code}`)));
+// index.html: the version labels in the HUD and the main menu.
+edit('index.html', (text) => text
+  .replace(/(<span id="hud-version">)v[^<]*(<\/span>)/, `$1v${version}$2`)
+  .replace(/(<p class="menu-version" id="menu-version">)HAUNTE HALL v[^<]*(<\/p>)/, `$1HAUNTE HALL v${version}$2`));
+
+// docs/STORE.md holds the notes of every past release. Do not replace text
+// across it: old notes keep their own version and versionCode.
+console.log('docs/STORE.md is unchanged; add the new release notes by hand.');
 
 console.log(`version ${oldVersion} -> ${version}, versionCode -> ${code}`);

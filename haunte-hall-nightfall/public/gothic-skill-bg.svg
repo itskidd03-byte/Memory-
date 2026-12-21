@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#19141d"/>
+      <stop offset=".55" stop-color="#0d0b11"/>
+      <stop offset="1" stop-color="#050407"/>
+    </linearGradient>
+    <radialGradient id="crimson" cx="50%" cy="30%" r="64%">
+      <stop offset="0" stop-color="#8a1c25" stop-opacity=".48"/>
+      <stop offset=".42" stop-color="#3a0b12" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pillar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#07060a"/>
+      <stop offset=".42" stop-color="#211c27"/>
+      <stop offset=".56" stop-color="#2c2534"/>
+      <stop offset="1" stop-color="#060508"/>
+    </linearGradient>
+    <pattern id="stone" width="220" height="96" patternUnits="userSpaceOnUse">
+      <path d="M0 0H220M0 48H220M0 96H220M55 0V48M165 48V96M0 48V96M220 0V48" stroke="#2b2632" stroke-width="1.5" fill="none" opacity=".55"/>
+      <path d="M40 26l16 8-5 12M170 70l14-8M112 14l-8 10M190 20l8 4M25 78l12-3M82 60l9 5" stroke="#36303e" stroke-width="1" fill="none" opacity=".45"/>
+    </pattern>
+    <pattern id="chain" width="16" height="26" patternUnits="userSpaceOnUse">
+      <ellipse cx="8" cy="8" rx="4.2" ry="6.5" fill="none" stroke="#655c6e" stroke-width="2"/>
+      <path d="M1 18c0 5 14 5 14 0" fill="none" stroke="#514958" stroke-width="2"/>
+      <circle cx="8" cy="13" r="1.6" fill="#8a7f92" opacity=".7"/>
+    </pattern>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#wall)"/>
+  <rect width="1600" height="1000" fill="url(#stone)"/>
+  <rect width="1600" height="1000" fill="url(#crimson)"/>
+
+  <!-- Cathedral rose window -->
+  <g transform="translate(800 258)" fill="none" stroke="#a42d30" opacity=".23">
+    <circle r="228" stroke-width="5"/>
+    <circle r="190" stroke-width="2"/>
+    <circle r="116" stroke-width="3"/>
+    <circle r="44" stroke-width="3"/>
+    <g stroke-width="2">
+      <path d="M0-228V228M-228 0H228M-161-161L161 161M161-161L-161 161"/>
+      <path d="M0-116C64-92 92-38 116 0 92 38 64 92 0 116-64 92-92 38-116 0-92-38-64-92 0-116Z"/>
+      <path d="M-58-100C-20-88-20-42-44-20-70-44-84-76-58-100ZM58 100C20 88 20 42 44 20 70 44 84 76 58 100Z"/>
+      <path d="M100-58C88-20 42-20 20-44 44-70 76-84 100-58ZM-100 58C-88 20-42 20-20 44-44 70-76 84-100 58Z"/>
+    </g>
+  </g>
+
+  <!-- Pointed stone arches and pillars -->
+  <g opacity=".9">
+    <rect x="-12" y="0" width="152" height="1000" fill="url(#pillar)"/>
+    <rect x="1460" y="0" width="152" height="1000" fill="url(#pillar)"/>
+    <rect x="128" y="0" width="24" height="1000" fill="#1e1924" opacity=".75"/>
+    <rect x="1448" y="0" width="24" height="1000" fill="#1e1924" opacity=".75"/>
+    <path d="M152 0H1380V40c-150 70-236 190-284 338-46-148-132-268-282-338H152Z" fill="none" stroke="#3a3340" stroke-width="6" opacity=".7"/>
+    <path d="M152 72c366 10 1014 10 1228 0" fill="none" stroke="#4a4050" stroke-width="2" opacity=".5"/>
+    <rect x="0" y="0" width="1600" height="52" fill="#09070c" opacity=".72"/>
+    <path d="M0 52H1600" stroke="#4c3d49" stroke-width="2" opacity=".55"/>
+    <rect x="0" y="966" width="1600" height="34" fill="#07060a" opacity=".85"/>
+    <path d="M0 966H1600" stroke="#4c3d49" stroke-width="2" opacity=".45"/>
+  </g>
+
+  <!-- Hanging chains -->
+  <g opacity=".4">
+    <rect x="232" y="0" width="16" height="305" fill="url(#chain)"/>
+    <rect x="322" y="0" width="16" height="220" fill="url(#chain)"/>
+    <rect x="1264" y="0" width="16" height="252" fill="url(#chain)"/>
+    <rect x="1352" y="0" width="16" height="338" fill="url(#chain)"/>
+    <circle cx="240" cy="312" r="8" fill="none" stroke="#7d7285" stroke-width="3"/>
+    <circle cx="1272" cy="260" r="8" fill="none" stroke="#7d7285" stroke-width="3"/>
+  </g>
+
+  <!-- Faint carved skull reliefs in the lower corners -->
+  <g fill="#1b131b" opacity=".7">
+    <path d="M112 930c-34-20-54-64-38-100 14-32 52-48 88-36 38 12 58 54 44 92-7 19-21 34-40 44l-4 34h-46z"/>
+    <path d="M118 912c14-5 44-5 58 0M124 900c4-9 12-9 14 0M150 900c4-9 12-9 14 0M114 934v18M130 934v20M146 934v20M162 934v18" fill="none" stroke="#352a36" stroke-width="4" stroke-linecap="round"/>
+    <path d="M1488 930c34-20 54-64 38-100-14-32-52-48-88-36-38 12-58 54-44 92 7 19 21 34 40 44l4 34h46z"/>
+    <path d="M1482 912c-14-5-44-5-58 0M1476 900c-4-9-12-9-14 0M1450 900c-4-9-12-9-14 0M1486 934v18M1470 934v20M1454 934v20M1438 934v18" fill="none" stroke="#352a36" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Candle sconces -->
+  <g opacity=".55">
+    <path d="M196 520h32v12h-32zM204 532v20h16v-20zM208 552c0 12 8 12 8 0" fill="#2b222e" stroke="#5a4b57" stroke-width="2"/>
+    <path d="M214 498c-8 10-3 18 0 22 3-4 8-12 0-22z" fill="#ffad5b"/>
+    <path d="M1388 520h32v12h-32zM1380 532v20h16v-20zM1384 552c0 12 8 12 8 0" fill="#2b222e" stroke="#5a4b57" stroke-width="2"/>
+    <path d="M1390 498c-8 10-3 18 0 22 3-4 8-12 0-22z" fill="#ffad5b"/>
+  </g>
+</svg>

@@ -10,6 +10,10 @@
   <link rel="apple-touch-icon" href="icon-192.png" />
   <title>HAUNTE HALL — Nightfall</title>
   <link rel="stylesheet" href="/src/styles.css" />
+  <link rel="stylesheet" href="/src/gothic.css" />
+  <link rel="stylesheet" href="/src/story.css" />
+  <link rel="stylesheet" href="/src/chapter6.css" />
+  <link rel="stylesheet" href="/src/expansion.css" />
 </head>
 <body>
   <div id="app">
@@ -17,6 +21,26 @@
 
     <!-- ======================= HUD ======================= -->
     <div id="hud" class="hidden">
+      <!-- Chapter 6 hunt HUD (only visible while hud.c6-active) -->
+      <div id="chapter6-hud" class="c6-hud hidden" aria-label="Chapter 6 hunt status">
+        <div class="c6-head">
+          <span class="c6-kicker">SECRET CHAPTER 6</span>
+          <b class="c6-title">THE ONES WHO MADE HIM</b>
+          <span class="c6-hero" id="c6-hero">WAYNE · THE CURSED</span>
+        </div>
+        <div class="c6-objective" id="c6-objective">BRING THEM ALL TO THE PLACE THAT MADE HIM.</div>
+        <div class="c6-targets" id="c6-targets"></div>
+        <div class="c6-row">
+          <span class="c6-stat">SECURED <b id="c6-secured">0 / 5</b></span>
+          <span class="c6-stat c6-curse">CURSE STACKS <b id="c6-stacks">0</b></span>
+          <span class="c6-stat">DMG <b id="c6-dmg">×1.00</b></span>
+          <span class="c6-stat">HP <b id="c6-hp">×1.00</b></span>
+        </div>
+        <div id="c6-drag" class="c6-bar-wrap hidden"><span class="c6-bar-label" id="c6-drag-label">DRAGGING</span><div class="c6-bar"><i id="c6-drag-fill"></i></div></div>
+        <div id="c6-busy" class="c6-bar-wrap hidden"><span class="c6-bar-label" id="c6-busy-label">WORKING</span><div class="c6-bar amber"><i id="c6-busy-fill"></i></div></div>
+        <div id="c6-table" class="c6-table-seq hidden"><span class="c6-table-kicker" id="c6-table-kicker">MEDICAL TABLE</span><b id="c6-table-label">—</b><div class="c6-bar curse"><i id="c6-table-fill"></i></div></div>
+        <div id="c6-hint" class="c6-hint"></div>
+      </div>
       <div class="hud-top">
         <div class="vitals">
           <div class="stat"><span class="label">HEALTH</span>
@@ -31,8 +55,10 @@
             <span class="res power"><b id="res-power">0</b><small>electric</small></span>
             <span class="res gold"><b id="res-gold">0</b><small>gold</small></span>
             <span class="res research"><b id="res-research">0</b><small>research</small></span>
+            <span class="res ore"><b id="res-ore">0</b><small>ore</small></span>
             <span class="res blood"><b id="res-blood">0</b><small>blood</small></span>
           </div>
+          <div id="toasts" class="toasts"></div>
         </div>
         <div class="night-panel">
           <div class="night" id="txt-night">NIGHT 1</div>
@@ -43,15 +69,6 @@
         </div>
         <div class="right-top">
           <canvas id="minimap" width="196" height="196"></canvas>
-          <div class="door-widget" id="door-widget">
-            <span class="label">DOOR</span>
-            <div class="bar door"><i id="bar-door"></i></div>
-            <button id="btn-repair-door" class="mini">REPAIR</button>
-          </div>
-          <div class="icon-buttons">
-            <button id="btn-pause" class="icon-btn" title="Pause">II</button>
-            <button id="btn-fullscreen" class="icon-btn" title="Fullscreen">⛶</button>
-          </div>
         </div>
       </div>
 
@@ -61,22 +78,51 @@
       </div>
 
       <div class="hud-bottom-right">
+        <button class="act c6-special-act" id="btn-c6-special" type="button"><b id="c6-special-name">SPECIAL</b><small id="c6-special-cd">READY</small><span class="c6-special-cdbar" id="c6-special-bar"></span></button>
         <div class="action-grid">
-          <button class="act primary" id="btn-interact">E<small>USE</small></button>
+          <button class="act" id="btn-interact">USE<small>E</small></button>
           <button class="act" id="btn-attack">ATK<small>SPACE</small></button>
-          <button class="act" id="btn-build">BUILD<small>B</small></button>
-          <button class="act" id="btn-evolve">EVOLVE<small>M</small></button>
-          <button class="act" id="btn-hide">HIDE<small>H</small></button>
         </div>
-        <div class="abilities" id="abilities"></div>
+      </div>
+
+      <!-- Every remaining HUD button stays here as the single event source for the radial action menu. -->
+      <div id="action-sources" class="radial-sources" aria-hidden="true">
+        <button id="btn-build">BUILD</button>
+        <button id="btn-evolve">EVOLVE</button>
+        <button id="btn-genie" style="display:none">GENIE<small id="genie-count">3 · FREE</small></button>
+        <button id="btn-hide">HIDE</button>
+        <div id="abilities"></div>
+        <div class="door-widget" id="door-widget">
+          <span class="label">DOOR</span>
+          <div class="bar door"><i id="bar-door"></i></div>
+          <button id="btn-repair-door" class="mini">REPAIR</button>
+          <button id="btn-lock-door" class="mini">LOCK</button>
+        </div>
+        <button id="btn-mute-hud" title="Mute music" aria-label="Mute music" aria-pressed="false">♪</button>
+        <button id="btn-pause" title="Pause">II</button>
+        <button id="btn-fullscreen" title="Fullscreen">⛶</button>
+      </div>
+
+      <!-- Expandable radial action menu: the way to reach every control except USE and ATTACK. -->
+      <div id="radial-backdrop" class="radial-backdrop" aria-hidden="true"></div>
+      <div id="radial-menu" class="radial-menu">
+        <button type="button" id="radial-hub" class="radial-hub" aria-label="Open action menu" aria-expanded="false" aria-controls="radial-wheel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="2.1"/><path d="M12 1.6v3.9M12 18.5v3.9M1.6 12h3.9M18.5 12h3.9M4.65 4.65l2.75 2.75M16.6 16.6l2.75 2.75M19.35 4.65l-2.75 2.75M7.4 16.6l-2.75 2.75"/></svg>
+        </button>
+        <div id="radial-wheel" class="radial-wheel" role="menu" aria-label="Actions" aria-hidden="true"></div>
       </div>
 
       <div id="arrange-bar" class="arrange-bar hidden">
         <span>REARRANGE · Game is paused. Tap a structure, then a glowing free slot.</span>
         <button id="btn-arrange-done">DONE</button>
       </div>
+      <div id="layout-bar" class="layout-bar hidden">
+        <span>TOUCH CONTROLS · Drag every control where you want it.</span>
+        <button id="btn-layout-reset">RESET</button>
+        <button id="btn-layout-cancel" class="ghost">CANCEL</button>
+        <button id="btn-layout-save" class="primary">SAVE</button>
+      </div>
       <div id="prompt" class="prompt hidden"></div>
-      <div id="toasts" class="toasts"></div>
       <div id="warning" class="warning hidden">SOMETHING IS AT YOUR DOOR</div>
       <div id="tutorial" class="tutorial hidden">
         <div class="tutorial-head"><b id="tutorial-title">FIRST NIGHT</b><button id="btn-tutorial-skip" class="mini">SKIP</button></div>
@@ -86,6 +132,78 @@
       <div id="boss-bar" class="boss-bar hidden">
         <span id="boss-name">THE NIGHTMARE</span>
         <div class="bar"><i id="bar-boss"></i></div>
+      </div>
+      <div id="horde-hud" class="horde-hud hidden" aria-label="Zombie Horde status">
+        <div class="horde-head">
+          <span class="horde-kicker">ENDLESS · ZOMBIE HORDE</span>
+          <b id="horde-wave">WAVE 1</b>
+          <span id="horde-status" class="horde-status">HORDE ASSAULT</span>
+        </div>
+        <div class="horde-grid">
+          <div><small>ZOMBIES</small><b id="horde-zombies">0</b></div>
+          <div><small>MONSTERS</small><b id="horde-monsters">0</b></div>
+          <div><small>BOSS</small><b id="horde-boss">NONE</b></div>
+          <div><small>STRENGTH</small><b id="horde-mult">×1.00</b></div>
+          <div><small>KILLS</small><b id="horde-kills">0</b></div>
+          <div><small>SURVIVED</small><b id="horde-time">0:00</b></div>
+        </div>
+        <div id="horde-prep" class="horde-prep hidden">
+          <span class="horde-cleared">WAVE CLEARED</span>
+          <b id="horde-prep-count">10</b>
+          <span id="horde-next">NEXT: WAVE 2</span>
+        </div>
+      </div>
+      <div id="gladiator-hud" class="horde-hud gladiator-hud hidden" aria-label="Gladiator status">
+        <div class="horde-head">
+          <span class="horde-kicker" id="glad-variant">STANDARD GLADIATOR</span>
+          <b id="glad-wave">WAVE 1</b>
+          <span id="glad-status" class="horde-status">ENTER THE ARENA</span>
+        </div>
+        <div class="horde-grid">
+          <div><small>ENEMIES</small><b id="glad-enemies">0</b></div>
+          <div><small>KILLS</small><b id="glad-kills">0</b></div>
+          <div><small>BEST</small><b id="glad-best">0</b></div>
+          <div><small>QUARTER</small><b id="glad-room">STONE CELL</b></div>
+          <div><small>ORE</small><b id="glad-ore">0 / 80</b></div>
+          <div><small>RESEARCH</small><b id="glad-research">0</b></div>
+          <div><small>CASH EARNED</small><b id="glad-cash">0</b></div>
+          <div><small>NEXT IN</small><b id="glad-prep">—</b></div>
+        </div>
+      </div>
+      <div id="story-hud" class="story-hud hidden" aria-label="Story Mode status">
+        <div class="horde-head">
+          <span class="horde-kicker" id="story-kicker">STORY MODE</span>
+          <b id="story-title">MARAVANCE</b>
+          <span id="story-status" class="horde-status">PREPARE</span>
+        </div>
+        <div id="story-wave-stats" class="horde-grid">
+          <div><small>ZOMBIES</small><b id="story-zombies">0</b></div>
+          <div><small>MONSTERS</small><b id="story-monsters">0</b></div>
+          <div><small>BOSS</small><b id="story-wave-boss">NONE</b></div>
+          <div><small>STRENGTH</small><b id="story-mult">×1.00</b></div>
+          <div><small>KILLS</small><b id="story-kills">0</b></div>
+          <div><small>SURVIVED</small><b id="story-time">0:00</b></div>
+        </div>
+        <div id="story-objectives" class="horde-grid story-hud-grid hidden">
+          <div><small>CURSED NODES</small><b id="story-nodes-count">0</b></div>
+          <div><small>RAIDERS</small><b id="story-raiders">0</b></div>
+          <div><small>ALERT</small><b id="story-alert">0</b></div>
+          <div><small>BOSS</small><b id="story-boss">NONE</b></div>
+          <div><small>GUARDIAN</small><b id="story-guardian">READY</b></div>
+          <div><small>CONVERT</small><b id="story-convert">READY</b></div>
+        </div>
+        <div id="story-nodes" class="story-nodes"></div>
+        <div id="story-perks" class="story-perks"></div>
+      </div>
+      <div id="expansion-hud" class="expansion-hud hidden" aria-label="Expansion mode status">
+        <span class="exp-hud-kicker" id="exp-hud-kicker">EXPEDITION</span>
+        <b id="exp-hud-title">NOVICE EXPEDITION</b>
+        <span class="exp-hud-line" id="exp-hud-line">DEPTH 0</span>
+        <span class="exp-hud-detail" id="exp-hud-detail">PREPARE</span>
+      </div>
+      <div id="hud-meta" class="hud-meta" aria-label="Version and volume">
+        <span id="hud-version">v1.6.33</span>
+        <span id="hud-vol">VOL 55% · SFX 80%</span>
       </div>
     </div>
 
@@ -108,58 +226,196 @@
       <div class="menu-bg"></div>
       <div class="menu-wrap">
         <header class="brand">
-          <p class="kicker">LOW-POLY HORROR SURVIVAL</p>
-          <h1>HAUNTE HALL</h1>
-          <p class="tagline">Claim a room. Build the doors. Live until dawn.</p>
-          <p class="music-credit">Music credits: crazykidd</p>
-          <div class="menu-music" aria-label="Soundtrack">
-            <button id="btn-song-prev" title="Previous song" aria-label="Previous song">‹ PREV</button>
-            <span id="menu-track-title" class="menu-track" data-track-title>Under These Streetlights</span>
-            <button id="btn-song-next" title="Next song" aria-label="Next song">NEXT ›</button>
+          <div class="brand-top">
+            <div class="brand-title">
+              <p class="kicker">LOW-POLY HORROR SURVIVAL</p>
+              <h1>HAUNTE HALL</h1>
+              <p class="tagline">Claim a room. Build the doors. Live until dawn.</p>
+            </div>
+            <div class="brand-audio">
+              <p class="music-credit">Music credits: crazykidd</p>
+              <div class="menu-music" aria-label="Soundtrack">
+                <button id="btn-song-prev" title="Previous song" aria-label="Previous song">‹ PREV</button>
+                <span id="menu-track-title" class="menu-track" data-track-title>Under These Streetlights</span>
+                <button id="btn-song-next" title="Next song" aria-label="Next song">NEXT ›</button>
+                <button id="btn-music-mute" data-mute-label title="Mute music">MUTE MUSIC</button>
+              </div>
+            </div>
           </div>
         </header>
-        <nav class="menu-nav">
+
+        <section class="menu-section menu-play" aria-label="Play">
+          <div class="menu-section-head"><h2>PLAY</h2><span>One door to every mode</span></div>
+          <nav class="menu-nav menu-nav-primary" aria-label="Play">
+            <button class="menu-item primary hidden" id="btn-continue">
+              <b>CONTINUE</b><span id="btn-continue-sub">Resume your run</span>
+            </button>
+            <button class="menu-item primary gothic-cta" id="btn-play-modes">
+              <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/></svg></span>
+              <b>PLAY MODES</b><span>Story, Solo, Endless Run, Zombie Horde, Gladiator, Monster, Expedition, Boss Rush, Corruption and Online</span>
+            </button>
+          </nav>
+        </section>
+
+        <div class="menu-columns">
+          <section class="menu-section menu-progress" aria-label="Progress">
+            <div class="menu-section-head"><h2>PROGRESS</h2><span>Spend research, echoes and gear</span></div>
+            <nav id="home-skill" class="home-skill home-tabs" aria-label="Skill tree, equipment and shop tabs">
+              <button id="home-tab-upgrades" class="skill-tab active" data-open-skill="upgrades">SKILL TREE</button>
+              <button id="home-tab-equipment" class="skill-tab" data-open-skill="equipment">EQUIPMENT</button>
+              <button id="home-tab-shop" class="skill-tab" data-open-skill="shop">SHOP</button>
+            </nav>
+            <nav class="menu-row menu-row-tools" aria-label="Events and tools">
+              <button id="btn-daily">DAILY RUN</button>
+              <button id="btn-weekly">WEEKLY HAUNT</button>
+              <button id="btn-haunt">HAUNT LIST</button>
+              <button id="btn-profile">PROFILE</button>
+              <button id="btn-achievements">ACHIEVEMENTS</button>
+              <button id="btn-settings">SETTINGS</button>
+              <button id="btn-help">HOW TO PLAY</button>
+              <button id="btn-install" class="hidden">INSTALL APP</button>
+            </nav>
+          </section>
+          <section class="menu-section menu-collection" aria-label="Endgame and collection">
+            <div class="menu-section-head"><h2>ENDGAME &amp; COLLECTION</h2><span>Lore, research, contracts and cosmetics</span></div>
+            <nav class="menu-row expansion-row" aria-label="Expansion systems">
+              <button id="btn-lore" class="hidden">LORE ARCHIVE</button>
+              <button id="btn-quest">CURSE ORIGINS</button>
+              <button id="btn-research">RESEARCH LAB</button>
+              <button id="btn-codex">MONSTER CODEX</button>
+              <button id="btn-contracts">CONTRACTS</button>
+              <button id="btn-mastery">MASTERY</button>
+              <button id="btn-equipment-collection">RELIC GEAR</button>
+              <button id="btn-assets">GOTHIC ASSETS</button>
+              <button id="btn-cosmetics">COSMETICS</button>
+              <button id="btn-titles">TITLES</button>
+              <button id="btn-relationships">RELATIONSHIPS</button>
+              <button id="btn-exp-records">ENDGAME RECORDS</button>
+              <button id="btn-exp-achievements">EXPANSION ACHIEVEMENTS</button>
+            </nav>
+          </section>
+        </div>
+
+        <footer class="menu-footer">
+          <p class="version" id="menu-profile-line">Level 1 · 0 XP</p>
+          <div class="home-badges-row"><span class="home-badges-label">BADGES</span><div id="home-badges" class="badge-strip" aria-label="Player badges"></div></div>
+          <p class="goal" id="menu-goal"></p>
+          <p class="offline" id="offline-status" aria-live="polite"></p>
+          <p class="menu-version" id="menu-version">HAUNTE HALL v1.6.33</p>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ======================= Play modes ======================= -->
+    <div id="mode-select" class="screen gothic-screen hidden">
+      <div class="gothic-atmos" aria-hidden="true">
+        <span class="gothic-fog fog-one"></span>
+        <span class="gothic-fog fog-two"></span>
+        <span class="gothic-candle c1"></span>
+        <span class="gothic-candle c2"></span>
+        <span class="gothic-candle c3"></span>
+      </div>
+      <div class="panel wide gothic-panel mode-panel">
+        <span class="frame-corner corner-tl" aria-hidden="true"></span>
+        <span class="frame-corner corner-tr" aria-hidden="true"></span>
+        <span class="frame-corner corner-bl" aria-hidden="true"></span>
+        <span class="frame-corner corner-br" aria-hidden="true"></span>
+        <div class="gothic-head">
+          <div class="gothic-title-banner">
+            <span class="title-orn" aria-hidden="true">✦</span>
+            <div><p class="gothic-kicker">CHOOSE HOW TO SURVIVE</p><h2>PLAY MODES</h2></div>
+            <span class="title-orn" aria-hidden="true">✦</span>
+          </div>
+          <button id="btn-modes-back" class="ghost">BACK TO MENU</button>
+        </div>
+        <div id="mode-grid" class="mode-grid">
+          <button class="menu-item primary story-entry" id="btn-story">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/></svg></span>
+            <b>STORY MODE</b><span>11 campaigns · 10 survivors × 50 waves · Wayne's 10 cursed nights</span>
+          </button>
           <button class="menu-item primary" data-mode="solo">
-            <b>SOLO SURVIVAL</b><span>Survive four nights against the dark</span>
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20c.6-3.7 3.1-5.7 6.5-5.7s5.9 2 6.5 5.7"/></svg></span>
+            <b>SOLO SURVIVAL</b><span>Survive ten nights against the dark</span>
           </button>
           <button class="menu-item" data-mode="endless">
-            <b>ENDLESS RUN</b><span>No final dawn — survive night after night</span>
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7.2 15.5a3.6 3.6 0 1 1 2.6-6.1c1.6 1.5 2.8 3.2 4.4 4.7a3.6 3.6 0 1 0 2.6-6.1"/></svg></span>
+            <b>ENDLESS RUN</b><span>No final dawn. Survive night after night.</span>
+          </button>
+          <button class="menu-item" data-mode="horde">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5c-4.1 0-7 2.9-7 6.8 0 2.2 1 3.7 2.4 4.6V18h9.2v-3.1c1.4-.9 2.4-2.4 2.4-4.6 0-3.9-2.9-6.8-7-6.8z"/><circle cx="9.3" cy="10.4" r="1.2"/><circle cx="14.7" cy="10.4" r="1.2"/><path d="M9.5 20.4v-2.2M12 20.8v-2.6M14.5 20.4v-2.2"/></svg></span>
+            <b>ENDLESS: ZOMBIE HORDE</b><span>Escalating zombie hordes and bosses. Dead NPCs rise as undead. No time limit.</span>
+          </button>
+          <button class="menu-item" data-mode="gladiator">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4l12 12M19 4L7 16M5 4l2.5.6L6 6.5zM19 4l-2.5.6L18 6.5zM7 16l2 4M17 16l-2 4M9 18h6"/></svg></span>
+            <b>STANDARD GLADIATOR</b><span>Fight 20 waves in the Crimson Colosseum. Grow your quarter and champion.</span>
+          </button>
+          <button class="menu-item" data-mode="gladiator-endless">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4l12 12M19 4L7 16M7 16l2 4M17 16l-2 4M9 18h6M12 2.4l.8 1.8 2 .3-1.4 1.4.3 2-1.7-.9-1.7.9.3-2-1.4-1.4 2-.3z"/></svg></span>
+            <b>ENDLESS GLADIATOR</b><span>Fight the dome until you fall. Records save to your profile.</span>
           </button>
           <button class="menu-item" data-mode="monster">
-            <b>MONSTER MODE</b><span>Hunt 8 AI survivors as the creature</span>
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4c2.2 4.8 2.2 11.2 0 16M11 4c2.2 4.8 2.2 11.2 0 16M16 4c2.2 4.8 2.2 11.2 0 16"/></svg></span>
+            <b>MONSTER MODE</b><span>Hunt 8 AI survivors as the creature.</span>
+          </button>
+          <button class="menu-item exp-mode" id="btn-expedition">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M15.2 8.8l-1.8 4.6-4.6 1.8 1.8-4.6z"/></svg></span>
+            <b>ROGUELIKE EXPEDITION</b><span>Random rooms, hazards and upgrades. Go deeper or extract.</span>
+          </button>
+          <button class="menu-item exp-mode" id="btn-bossrush">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17l-1-9 5 4 4-7 4 7 5-4-1 9zM5 20h14"/></svg></span>
+            <b>BOSS RUSH</b><span>Five tiers of back-to-back bosses and a leaderboard.</span>
+          </button>
+          <button class="menu-item exp-mode" id="btn-corruption">
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3c3.6 3.4 6 6.4 6 10a6 6 0 0 1-12 0c0-2.3 1.2-4.2 3-6 .2 2 1.2 3 2.4 3.4C11 8.4 11.2 5.6 12 3z"/></svg></span>
+            <b>CORRUPTION MODE</b><span>Play as Wayne. Claim rooms, raise cursed nodes, convert survivors.</span>
           </button>
           <button class="menu-item" id="btn-online">
-            <b>PLAY ONLINE</b><span>Real co-op rooms, cloud save and leaderboards</span>
+            <span class="mode-sigil" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="2.7"/><circle cx="16.6" cy="10" r="2.1"/><path d="M3.8 19c.5-3 2.7-4.7 5.2-4.7s4.7 1.7 5.2 4.7M14.4 19c.2-1.9 1.2-3 2.5-3.2 1.3 0 2.6.9 3.1 3.2"/></svg></span>
+            <b>PLAY ONLINE</b><span>Real co-op rooms, cloud save and leaderboards.</span>
           </button>
-        </nav>
-        <div class="menu-row">
-          <button id="btn-profile">PROFILE</button>
-          <button id="btn-achievements">ACHIEVEMENTS</button>
-          <button id="btn-settings">SETTINGS</button>
-          <button id="btn-help">HOW TO PLAY</button>
-          <button id="btn-daily">DAILY RUN</button>
-          <button id="btn-weekly">WEEKLY HAUNT</button>
-          <button id="btn-haunt">HAUNT LIST</button>
-          <button id="btn-install" class="hidden">INSTALL APP</button>
         </div>
-        <p class="version" id="menu-profile-line">Level 1 · 0 XP</p>
-        <p class="goal" id="menu-goal"></p>
-        <p class="offline" id="offline-status" aria-live="polite"></p>
       </div>
-      <aside class="menu-side">
-        <h3>THE DORM</h3>
-        <p>Blackwood Dormitory. Lights out at midnight. The things in the halls hear every step you take.</p>
-        <ul>
-          <li>4 dorms, 12–20 bedrooms per map, with 10–16 build spots</li>
-          <li>7 monsters, including The Warden, each with its own hunt</li>
-          <li>18 structures, from beds to wall-piercing turrets, Expansion Gear and electric-bought ores</li>
-          <li>14 survivors with different roles, including Wayne for Solo and Endless runs
-          <li>AI survivors with their own plans, and monsters that learn your defenses</li>
-          <li>Blood mutations: upgrade Tank, Shadow, Mimic, Infiltrator and Reaver chains again and again</li>
-          <li>Endless Run with growing waves</li>
-        </ul>
-        <p class="credit">Art direction: enhanced low-poly. Built with Three.js. Packs and asset links in ASSETS.md.<br>Music credits: crazykidd (see docs/CREDITS.md).</p>
-      </aside>
+    </div>
+
+    <!-- ======================= Story Mode ======================= -->
+    <div id="story-screen" class="screen hidden">
+      <div class="story-wrap">
+        <div class="story-top">
+          <div>
+            <h2 class="story-heading">HAUNTE HALLS <em>STORY MODE</em></h2>
+            <p class="muted small">Ten Holloway coworkers. Five chapters. Ten waves each. Then Wayne's ten cursed nights. Chapter bosses are Wayne's hunters: civilians reshaped to find the real coworkers. Campaigns unlock in order.</p>
+          </div>
+          <button id="btn-story-back" class="ghost">BACK TO MENU</button>
+        </div>
+        <div id="story-difficulty" class="story-difficulty" aria-label="Story difficulty"></div>
+        <div id="story-continue-bar" class="story-continue-bar hidden"></div>
+        <div class="story-layout">
+          <div id="story-list" class="story-list" aria-label="Story campaigns"></div>
+          <div id="story-detail" class="story-detail"></div>
+        </div>
+        <!-- Secret Chapter 6 panel: locked until Wayne's full campaign is complete. -->
+        <div id="story-chapter6" class="story-chapter6"></div>
+      </div>
+    </div>
+
+    <!-- ======================= Chapter 6 overlays ======================= -->
+    <div id="chapter6-fade" class="c6-fade hidden" aria-hidden="true"></div>
+    <div id="chapter6-cutscene" class="c6-cutscene hidden" aria-live="polite"></div>
+    <div id="chapter6-dialogue" class="c6-dialogue hidden" aria-live="polite"></div>
+    <div id="chapter6-banner" class="c6-banner hidden" aria-live="polite"></div>
+    <div id="chapter6-complete" class="c6-overlay hidden" role="dialog" aria-modal="true"></div>
+    <div id="chapter6-unlock" class="c6-overlay hidden" role="dialog" aria-modal="true"></div>
+
+    <!-- ======================= Story note (wave end) ======================= -->
+    <div id="story-note" class="story-note hidden" role="dialog" aria-modal="true" aria-labelledby="story-note-title">
+      <div class="story-note-panel">
+        <span id="story-note-kicker" class="story-note-kicker">STORY NOTE</span>
+        <h3 id="story-note-title">Story note</h3>
+        <p id="story-note-chapter" class="story-note-chapter"></p>
+        <p id="story-note-text" class="story-note-text"></p>
+        <p id="story-note-unlock" class="story-note-unlock"></p>
+        <button id="btn-story-note-continue" class="primary">CONTINUE</button>
+      </div>
     </div>
 
     <!-- ======================= Character select ======================= -->
@@ -167,7 +423,9 @@
       <div class="panel wide">
         <h2 id="char-title">CHOOSE YOUR SURVIVOR</h2>
         <p class="muted" id="char-sub">Each survivor has a perk. Your choices in the dorm decide the night.</p>
+        <div id="look-panel" class="look-panel"></div>
         <div class="card-grid" id="char-grid"></div>
+        <div id="char-cosmetics" class="char-cosmetics"></div>
         <div class="panel-actions">
           <button id="btn-char-back" class="ghost">BACK</button>
           <button id="btn-char-next" class="primary">NEXT</button>
@@ -184,11 +442,32 @@
           <div class="difficulty-buttons" id="difficulty-buttons"></div>
           <p class="muted small" id="difficulty-desc"></p>
         </div>
+        <div id="theme-panel" class="theme-panel"></div>
         <div class="card-grid maps" id="map-grid"></div>
         <div class="panel-actions">
           <button id="btn-map-back" class="ghost">BACK</button>
           <button id="btn-raid" class="ghost hidden">RAID SAVED DORM</button>
           <button id="btn-map-next" class="primary">ENTER THE DORM</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Gothic asset library ======================= -->
+    <div id="asset-library" class="screen hidden">
+      <div class="panel wide asset-lib">
+        <div class="asset-lib-head">
+          <div>
+            <h2>GOTHIC ASSET LIBRARY</h2>
+            <p class="muted small" id="asset-count">Imported models</p>
+          </div>
+          <button id="btn-assets-close" class="ghost">BACK</button>
+        </div>
+        <input id="asset-search" type="search" placeholder="Search models, packs, tags…" autocomplete="off" aria-label="Search gothic assets">
+        <div id="asset-cats" class="asset-chips" aria-label="Asset categories"></div>
+        <div id="asset-packs" class="asset-chips" aria-label="Asset packs"></div>
+        <div class="asset-lib-body">
+          <div id="asset-grid" class="asset-grid"></div>
+          <aside id="asset-detail" class="asset-detail"></aside>
         </div>
       </div>
     </div>
@@ -228,8 +507,9 @@
       </div>
       <p class="muted" id="build-room-name">No room claimed</p>
       <p class="build-res" id="build-res"></p>
+      <div class="build-tabs" id="build-tabs" aria-label="Build categories"></div>
       <div class="build-grid" id="build-grid"></div>
-      <p class="muted small">Select a structure, then tap a build slot in your room. Slots glow when free. Tap any structure to upgrade or repair it. Upgrades have no cap and cost double each level. Scrap is only for repairs and Repair Station upgrades. Ores cost electric and pay cash every second; Gold Ore also pays gold, and its upgrades double both outputs. Generators double their electric and scrap output at each upgrade. Resources cap at 999t. Turrets and missile batteries need electric from a generator and fire through walls. Tap a turret or choose one here to see its range circle. Scrap piles in the halls give free scrap. Collect them with USE.</p>
+      <p class="muted small" id="build-help">Select a structure, then tap a build slot in your room. Slots glow when free. Tap any structure to upgrade or repair it. Upgrades have no cap and cost double each level. Scrap is only for repairs and Repair Station upgrades. Ores cost electric and pay cash every second; Gold Ore also pays gold, and its upgrades double both outputs. Generators double their electric and scrap output at each upgrade. Resources cap at 999t. Turrets and missile batteries need electric from a generator and fire through walls. Tap a turret or choose one here to see its range circle. Scrap piles in the halls give free scrap. Collect them with USE.</p>
     </div>
 
     <!-- ======================= Structure panel ======================= -->
@@ -240,10 +520,170 @@
       </div>
       <p class="muted" id="struct-desc"></p>
       <div class="stats-list compact" id="struct-stats"></div>
+      <div id="armory-mode" class="armory-mode hidden">
+        <p class="muted small">Helper order</p>
+        <div class="mode-btns">
+          <button id="btn-mode-hunt">HUNT</button>
+          <button id="btn-mode-defend">DEFEND</button>
+        </div>
+        <p class="muted small" id="armory-mode-desc"></p>
+      </div>
+      <div class="bulk-row" id="struct-bulk" role="group" aria-label="Upgrade amount">
+        <button type="button" data-bulk="1" class="active">x1</button>
+        <button type="button" data-bulk="10">x10</button>
+        <button type="button" data-bulk="100">x100</button>
+        <button type="button" data-bulk="max">MAX</button>
+      </div>
       <div class="panel-actions column">
+        <button class="primary hidden" id="btn-struct-toggle">TURN ON</button>
+        <button class="primary hidden" id="btn-struct-academy">OPEN ACADEMY</button>
         <button class="primary" id="btn-struct-upgrade">UPGRADE</button>
         <button id="btn-struct-repair">REPAIR</button>
         <button class="danger" id="btn-struct-destroy">SALVAGE</button>
+      </div>
+    </div>
+
+    <!-- ======================= Universal Academy ======================= -->
+    <div id="academy-screen" class="screen hidden">
+      <div class="gothic-atmos" aria-hidden="true">
+        <span class="gothic-fog fog-one"></span>
+        <span class="gothic-fog fog-two"></span>
+        <span class="gothic-candle c1"></span>
+        <span class="gothic-candle c2"></span>
+        <span class="gothic-candle c3"></span>
+      </div>
+      <div class="panel wide academy-panel">
+        <div class="drawer-head">
+          <div>
+            <p class="kicker">PERMANENT PROGRESSION · ALL MODES</p>
+            <h2>ACADEMY</h2>
+          </div>
+          <button id="btn-academy-close" class="icon-btn">✕</button>
+        </div>
+        <p class="muted" id="academy-intro">Spend run research on upgrades for this run. Build and power an Academy in your room to open this screen. Run upgrades reset on a new run. At Prestige 3 and above, run Academy levels join a permanent base at run end, and each new run can buy Academy again on top of that base.</p>
+        <div class="academy-top">
+          <div class="academy-balance"><small>RESEARCH POINTS</small><b id="academy-balance">0</b></div>
+          <div class="academy-stats" id="academy-stats"></div>
+        </div>
+        <div class="academy-grid" id="academy-list"></div>
+        <div id="academy-confirm" class="academy-confirm hidden">
+          <p id="academy-confirm-text"></p>
+          <div class="panel-actions">
+            <button class="primary" id="btn-academy-confirm">CONFIRM UPGRADE</button>
+            <button id="btn-academy-cancel">CANCEL</button>
+          </div>
+        </div>
+        <p class="muted small" id="academy-msg"></p>
+      </div>
+    </div>
+
+    <!-- ======================= Skill tree, equipment and shop ======================= -->
+    <div id="skill-screen" class="screen hidden">
+      <div class="gothic-atmos" aria-hidden="true">
+        <span class="gothic-fog fog-one"></span>
+        <span class="gothic-fog fog-two"></span>
+        <span class="gothic-candle c1"></span>
+        <span class="gothic-candle c2"></span>
+        <span class="gothic-candle c3"></span>
+      </div>
+      <div class="panel wide skill-panel">
+        <span class="frame-corner corner-tl" aria-hidden="true"></span>
+        <span class="frame-corner corner-tr" aria-hidden="true"></span>
+        <span class="frame-corner corner-bl" aria-hidden="true"></span>
+        <span class="frame-corner corner-br" aria-hidden="true"></span>
+        <div class="skill-screen-head">
+          <div class="gothic-title-banner">
+            <span class="title-orn" aria-hidden="true">✦</span>
+            <h2 id="skill-screen-title">SKILL TREE</h2>
+            <span class="title-orn" aria-hidden="true">✦</span>
+          </div>
+          <div class="gothic-balance-wrap">
+            <span class="balance-label">CURSED WEALTH</span>
+            <span class="skill-balance" id="skill-balance"></span>
+          </div>
+        </div>
+        <div class="skill-tabs" role="tablist" aria-label="Skill tree tabs">
+          <button id="skill-tab-upgrades" class="skill-tab active" role="tab" aria-selected="true" data-skill-tab="upgrades">SKILL TREE</button>
+          <button id="skill-tab-equipment" class="skill-tab" role="tab" aria-selected="false" data-skill-tab="equipment">EQUIPMENT</button>
+          <button id="skill-tab-shop" class="skill-tab" role="tab" aria-selected="false" data-skill-tab="shop">SHOP</button>
+        </div>
+        <div id="skill-tree-view" class="skill-view">
+          <div class="skill-sub-row">
+            <p class="muted small" id="skill-sub"></p>
+            <button type="button" id="btn-prestige-open" title="Prestige: spend 10 trillion research to reset progress and gain permanent buffs and mythic rewards.">PRESTIGE</button>
+            <button type="button" id="btn-skill-reset-view" title="Scroll back to the Survivor Core. Ranks stay saved.">RESET VIEW</button>
+          </div>
+          <div class="skill-tree-layout">
+            <div id="skill-tree" class="skill-tree"></div>
+            <aside id="skill-detail" class="skill-detail" aria-live="polite"></aside>
+          </div>
+        </div>
+        <div id="skill-equipment" class="skill-equipment skill-view hidden">
+          <h4>MELEE WEAPONS, GUNS AND ARMOR</h4>
+          <p class="muted small">Pick the weapon your survivor carries. Buy better melee weapons, guns and armor kits in SHOP.</p>
+          <div id="skill-weapons" class="skill-weapons"></div>
+          <h4>BADGES</h4>
+          <p class="muted small">Kills, Survivor and ten more badges rank from Bronze to Silver, Gold and Platinum.</p>
+          <div id="skill-badges" class="badge-grid"></div>
+        </div>
+        <div id="skill-shop" class="skill-shop skill-view hidden"></div>
+        <div class="skill-footer">
+          <p class="small" id="skill-msg"></p>
+          <div class="panel-actions">
+            <button class="primary" id="btn-skill-close">BACK</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= Expansion hub ======================= -->
+    <div id="expansion-screen" class="screen hidden">
+      <div class="panel wide expansion-panel">
+        <div class="expansion-head">
+          <h2 id="expansion-title">ENDGAME &amp; LORE</h2>
+          <button id="btn-expansion-back" class="ghost">BACK TO MENU</button>
+        </div>
+        <div id="expansion-tabs" class="expansion-tabs" role="tablist"></div>
+        <div id="expansion-msg" class="expansion-msg small"></div>
+        <div id="expansion-body" class="expansion-body"></div>
+      </div>
+    </div>
+
+    <div id="expansion-modal" class="expansion-modal hidden" role="dialog" aria-modal="true">
+      <div class="expansion-modal-card">
+        <h3 id="expansion-modal-title"></h3>
+        <p id="expansion-modal-text"></p>
+        <div id="expansion-modal-options"></div>
+      </div>
+    </div>
+
+    <!-- Collectible lore page reader (aged parchment, readable text) -->
+    <div id="lore-reader" class="lore-reader hidden" role="dialog" aria-modal="true" aria-labelledby="lore-page-title">
+      <div class="lore-reader-frame">
+        <div class="lore-reader-bar">
+          <span id="lore-page-count"></span>
+          <div class="lore-reader-tools">
+            <button type="button" id="lore-prev" title="Previous discovered page">‹ PREV</button>
+            <button type="button" id="lore-next" title="Next discovered page">NEXT ›</button>
+            <button type="button" id="lore-zoom" aria-pressed="false" title="Make the page text larger">ZOOM IN</button>
+            <button type="button" id="lore-close" title="Close the page">CLOSE</button>
+          </div>
+        </div>
+        <article class="lore-page" id="lore-page" data-kind="haunted">
+          <div class="lore-page-bg" aria-hidden="true"></div>
+          <div class="lore-page-inner">
+            <div class="lore-page-crest" aria-hidden="true">✦ ❦ ✦</div>
+            <p class="lore-page-kicker" id="lore-page-kicker"></p>
+            <h3 class="lore-page-title" id="lore-page-title"></h3>
+            <p class="lore-page-meta" id="lore-page-meta"></p>
+            <div class="lore-page-rule" aria-hidden="true"></div>
+            <div class="lore-page-body" id="lore-page-body" tabindex="0"></div>
+            <div class="lore-page-foot">
+              <span id="lore-page-status"></span>
+              <span class="lore-page-seal" aria-hidden="true">H.H.</span>
+            </div>
+          </div>
+        </article>
       </div>
     </div>
 

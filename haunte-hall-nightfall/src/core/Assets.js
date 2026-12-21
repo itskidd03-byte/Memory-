@@ -7,7 +7,47 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/utils.js';
 import { ModelLibrary } from './ModelLibrary.js';
+import { armoryGunFor, HELPER_ARMOR_MODEL, helperModelKey, ARMORY_GUN_LEVEL } from './Shop.js';
+import { STRUCTURES } from '../data/content.js';
+import { lookFor } from '../data/gothicLooks.js';
+import { CharacterAnimator, POSES, ANIM_STATES, stateRig, hitRigTilt, resolveAnimName } from './AnimationSystem.js';
 
+/** Bone names used by the procedural pose layer (all GLB survivors share this rig). */
+const POSE_BONE_NAMES = [
+  'Spine', 'Spine01', 'Spine02', 'neck', 'Head',
+  'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand',
+  'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand',
+  'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'
+];
+// Two survivor rigs exist: the first survivors use LeftArm / LeftUpLeg names,
+// the newer survivors (Mara, Ellis, Tiff, Wayne...) use UpperArm_L / UpperLeg_L.
+// Map each canonical pose bone to the names it can have, in order of preference.
+const POSE_BONE_ALIASES = {
+  Spine01: ['Spine01', 'Chest', 'Spine02'],
+  neck: ['neck', 'Neck'],
+  LeftArm: ['LeftArm', 'UpperArm_L'],
+  LeftForeArm: ['LeftForeArm', 'LowerArm_L'],
+  LeftHand: ['LeftHand', 'Hand_L'],
+  RightArm: ['RightArm', 'UpperArm_R'],
+  RightForeArm: ['RightForeArm', 'LowerArm_R'],
+  RightHand: ['RightHand', 'Hand_R'],
+  LeftUpLeg: ['LeftUpLeg', 'UpperLeg_L'],
+  LeftLeg: ['LeftLeg', 'LowerLeg_L'],
+  LeftFoot: ['LeftFoot', 'Foot_L'],
+  RightUpLeg: ['RightUpLeg', 'UpperLeg_R'],
+  RightLeg: ['RightLeg', 'LowerLeg_R'],
+  RightFoot: ['RightFoot', 'Foot_R']
+};
+
+/** Old animation names used across the game, mapped to animator states. */
+const LEGACY_ANIM = {
+  idle: 'idle', walk: 'walk', run: 'run', attack: 'swing_light', dead: 'death', death: 'death',
+  sleep: 'sleep', hide: 'hide', build: 'repair', repair: 'repair', collect: 'work', injured: 'idle_injured'
+};
+const _tmpPoseQ = new THREE.Quaternion();
+/** Locomotion base states that drive the walk / run clips. */
+const MOVE_CLIP_STATES = new Set(['walk_slow', 'walk', 'walk_fast', 'run', 'sprint', 'limp', 'injured_run', 'backpedal', 'sneak', 'drag', 'drag_injured', 'drag_resist']);
+const RUN_CLIP_STATES = new Set(['run', 'sprint', 'injured_run']);
 const geoCache = new Map();
 const matCache = new Map();
 
@@ -97,6 +137,172 @@ export function floorTexture(palette, tilesX, tilesZ) {
   return tex;
 }
 
+/* ---------------- cached surface textures (detail layer) ---------------- */
+const surfaceTexCache = new Map();
+const texMatCache = new Map();
+
+/** Repeatable pseudo-random in [0,1): every surface pattern is identical on each load. */
+function surfRand(i) {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/**
+ * Small tiling surface texture, cached per kind and repeat.
+ * Kinds: metal (brushed steel), rust (pitted iron), wood (grain), cloth (weave),
+ * leather (grain), stone (mottled), hazard (yellow/black stripes), grate (vent slots).
+ * The maps are painted in light neutral tones so the material colour tints them.
+ * Returns null when there is no DOM canvas (Node tests), so builders still work.
+ */
+export function surfaceTexture(kind = 'metal', rx = 1, ry = 1) {
+  if (typeof document === 'undefined') return null;
+  const key = `${kind}|${rx}|${ry}`;
+  if (surfaceTexCache.has(key)) return surfaceTexCache.get(key);
+  let tex = null;
+  if (kind === 'metal') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#f1f1f1'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 52; i++) {
+        const y = Math.floor(surfRand(i) * s), w = 8 + Math.floor(surfRand(i + 40) * 28), x = Math.floor(surfRand(i + 80) * s);
+        ctx.fillStyle = i % 2 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.22)';
+        ctx.fillRect(x, y, w, 1); ctx.fillRect(x - s, y, w, 1);
+      }
+      for (let i = 0; i < 30; i++) {
+        ctx.fillStyle = `rgba(0,0,0,${(0.05 + surfRand(i + 130) * 0.10).toFixed(3)})`;
+        ctx.fillRect(Math.floor(surfRand(i + 170) * s), Math.floor(surfRand(i + 210) * s), 1 + Math.floor(surfRand(i + 250) * 5), 1);
+      }
+      for (let i = 0; i < 18; i++) {
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(Math.floor(surfRand(i + 310) * s), Math.floor(surfRand(i + 350) * s), 1, 1);
+      }
+    }, rx, ry);
+  } else if (kind === 'rust') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#efe7df'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 34; i++) {
+        const x = surfRand(i) * s, y = surfRand(i + 50) * s, r = 2 + surfRand(i + 90) * 7;
+        ctx.fillStyle = `rgba(122,72,36,${(0.12 + surfRand(i + 130) * 0.22).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = `rgba(60,34,18,${(0.10 + surfRand(i + 200) * 0.15).toFixed(3)})`;
+        ctx.fillRect(surfRand(i + 230) * s, surfRand(i + 260) * s, 1 + surfRand(i + 290) * 3, 1 + surfRand(i + 330) * 2);
+      }
+      ctx.fillStyle = 'rgba(150,90,45,0.16)';
+      for (let i = 0; i < 7; i++) ctx.fillRect(0, Math.floor(surfRand(i + 400) * s), s, 1);
+    }, rx, ry);
+  } else if (kind === 'wood') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#f3ecdf'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 30; i++) {
+        const y = Math.floor(surfRand(i) * s);
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.20)' : `rgba(74,48,22,${(0.10 + surfRand(i + 40) * 0.20).toFixed(3)})`;
+        ctx.fillRect(0, y, s, 1);
+      }
+      for (let i = 0; i < 6; i++) {
+        const x = surfRand(i + 90) * s, y = surfRand(i + 110) * s;
+        ctx.strokeStyle = 'rgba(70,44,20,0.32)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.ellipse(x, y, 4 + surfRand(i + 130) * 3, 1.6, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      for (let i = 0; i < 10; i++) { // plank seams
+        ctx.fillStyle = 'rgba(40,26,12,0.28)';
+        ctx.fillRect(Math.floor(surfRand(i + 160) * s), 0, 1, s);
+      }
+    }, rx, ry);
+  } else if (kind === 'cloth') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#f2f2f2'; ctx.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) { ctx.fillStyle = 'rgba(0,0,0,0.085)'; ctx.fillRect(0, y, s, 1); }
+      for (let x = 0; x < s; x += 4) { ctx.fillStyle = 'rgba(0,0,0,0.060)'; ctx.fillRect(x, 0, 1, s); }
+      for (let i = 0; i < 70; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(Math.floor(surfRand(i) * s), Math.floor(surfRand(i + 70) * s), 2, 2);
+      }
+      // stitched hem line near the top edge
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      for (let x = 0; x < s; x += 6) ctx.fillRect(x, 3, 3, 1);
+    }, rx, ry);
+  } else if (kind === 'leather') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#f0f0f0'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 90; i++) {
+        ctx.fillStyle = `rgba(0,0,0,${(0.05 + surfRand(i) * 0.12).toFixed(3)})`;
+        ctx.fillRect(Math.floor(surfRand(i + 100) * s), Math.floor(surfRand(i + 200) * s), 1 + Math.floor(surfRand(i + 300) * 2), 1 + Math.floor(surfRand(i + 400) * 2));
+      }
+      for (let i = 0; i < 14; i++) { // creases
+        const x = surfRand(i + 500) * s, y = surfRand(i + 540) * s;
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 5 + surfRand(i + 580) * 7, y + surfRand(i + 620) * 4 - 2); ctx.stroke();
+      }
+      for (let i = 0; i < 4; i++) { // larger soft patches
+        ctx.fillStyle = 'rgba(0,0,0,0.07)';
+        ctx.fillRect(surfRand(i + 660) * s, surfRand(i + 680) * s, 10 + surfRand(i + 700) * 14, 8 + surfRand(i + 720) * 10);
+      }
+    }, rx, ry);
+  } else if (kind === 'stone') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#f0f0f0'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 26; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.18)';
+        ctx.fillRect(surfRand(i) * s, surfRand(i + 30) * s, 6 + surfRand(i + 60) * 16, 4 + surfRand(i + 90) * 12);
+      }
+      for (let i = 0; i < 7; i++) { // cracks
+        let x = surfRand(i + 120) * s, y = surfRand(i + 150) * s;
+        ctx.strokeStyle = 'rgba(0,0,0,0.30)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, y);
+        for (let k = 0; k < 5; k++) { x += surfRand(i * 9 + k + 180) * 8 - 4; y += surfRand(i * 9 + k + 220) * 8 - 1; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+    }, rx, ry);
+  } else if (kind === 'grate') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#e9e9e9'; ctx.fillRect(0, 0, s, s);
+      for (let y = 5; y < s; y += 10) {
+        ctx.fillStyle = 'rgba(0,0,0,0.68)'; ctx.fillRect(5, y, s - 10, 5);
+        ctx.fillStyle = 'rgba(255,255,255,0.30)'; ctx.fillRect(5, y + 5, s - 10, 1);
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, 3, s); ctx.fillRect(s - 3, 0, 3, s);
+    }, rx, ry);
+  } else if (kind === 'hazard') {
+    tex = canvasTexture(64, (ctx, s) => {
+      ctx.fillStyle = '#d9a51f'; ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = '#17151a'; ctx.lineWidth = 12;
+      for (let x = -s; x < s * 2; x += 28) { ctx.beginPath(); ctx.moveTo(x, s); ctx.lineTo(x + s, 0); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, s, 4); ctx.fillRect(0, s - 4, s, 4);
+      for (let i = 0; i < 24; i++) { // chips and wear
+        ctx.fillStyle = `rgba(40,30,20,${(0.15 + surfRand(i) * 0.25).toFixed(3)})`;
+        ctx.fillRect(Math.floor(surfRand(i + 30) * s), Math.floor(surfRand(i + 60) * s), 1 + Math.floor(surfRand(i + 90) * 4), 1 + Math.floor(surfRand(i + 120) * 2));
+      }
+    }, rx, ry);
+  }
+  surfaceTexCache.set(key, tex);
+  return tex;
+}
+
+/** Cached Lambert material with a surface texture. The texture multiplies with color. */
+export function texturedMat(color, kind = 'metal', opts = {}) {
+  const repeat = opts.repeat ?? 1;
+  const repeatY = opts.repeatY ?? repeat;
+  const key = `${color}|${kind}|${opts.emissive || ''}|${opts.emissiveIntensity ?? 1}|${repeat}|${repeatY}|${opts.opacity ?? 1}|${opts.side || 0}`;
+  if (texMatCache.has(key)) return texMatCache.get(key);
+  const map = surfaceTexture(kind, repeat, repeatY);
+  const m = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(color),
+    flatShading: opts.flat !== false,
+    emissive: new THREE.Color(opts.emissive || '#000000'),
+    emissiveIntensity: opts.emissiveIntensity ?? 1,
+    transparent: (opts.opacity ?? 1) < 1,
+    opacity: opts.opacity ?? 1,
+    side: opts.side || THREE.FrontSide,
+    depthWrite: (opts.opacity ?? 1) >= 0.92,
+    map
+  });
+  // The tiling surface canvas also acts as a height map, so cloth, leather and metal show real relief.
+  if (map) { m.bumpMap = map; m.bumpScale = 0.02; }
+  texMatCache.set(key, m);
+  return m;
+}
+
 export function posterTexture(kind) {
   return canvasTexture(128, (ctx, s) => {
     if (kind === 'map') {
@@ -142,6 +348,19 @@ function shade(hex, factor = 0.8) {
 /* =========================================================================
  * Character rig
  * ========================================================================= */
+
+/** Find the right and left hand bones in a survivor model. Handles both rig styles. */
+export function findHandBones(root) {
+  const hands = { R: null, L: null };
+  root.traverse((o) => {
+    if (!o.isBone || !o.name) return;
+    const n = o.name.toLowerCase();
+    if (!hands.R && /^(?:.+[_:])?(?:righthand|handr|hand_r|r_hand)$/.test(n)) hands.R = o;
+    else if (!hands.L && /^(?:.+[_:])?(?:lefthand|handl|hand_l|l_hand)$/.test(n)) hands.L = o;
+  });
+  return hands;
+}
+
 export class Character {
   constructor(opts) {
     this.opts = opts;
@@ -156,18 +375,19 @@ export class Character {
     this.scaleY = opts.scale || 1;
     this.group.scale.setScalar(opts.scale || 1);
     this._build();
+    this.hands = { R: this.parts.armR.hand, L: this.parts.armL.hand };
   }
 
   _build() {
     const o = this.opts;
     const skin = mat(o.skin);
-    const shirt = mat(o.shirt);
-    const shirtDark = mat(shade(o.shirt, 0.8));
-    const pants = mat(o.pants);
+    const shirt = texturedMat(o.shirt, 'cloth');
+    const shirtDark = texturedMat(shade(o.shirt, 0.8), 'cloth');
+    const pants = texturedMat(o.pants, 'cloth');
     const hair = mat(o.hair);
-    const leather = mat('#3a2a1c');
-    const metal = mat('#70777e');
-    const straw = mat('#c9a45c');
+    const leather = texturedMat('#3a2a1c', 'leather');
+    const metal = texturedMat('#70777e', 'metal');
+    const straw = texturedMat('#c9a45c', 'wood');
     const cream = mat('#e4dcc8');
     const accent = mat(o.accent || '#e8a743', { emissive: o.accentGlow ? o.accent : '#000000', emissiveIntensity: 0.5 });
     const dark = mat('#15141a');
@@ -414,6 +634,16 @@ export class Character {
   }
 
   setAnim(name) { this.anim = name; }
+  // Animation state machine compatibility for the low-poly fallback figure.
+  setState(name) { this.setAnim(name === 'walk' || name === 'run' ? name : 'idle'); return true; }
+  setBase(name) { this.setAnim(name === 'walk' || name === 'run' ? name : 'idle'); return true; }
+  releaseBase() {}
+  trigger() { return false; }
+  clearOverlay() { return false; }
+  setInjured() { return false; }
+  hurt() { return null; }
+  resetDeath() {}
+  consumeEvents() { return []; }
 
   update(dt) {
     this.phase += dt * (2.6 + this.speed * 2.4);
@@ -517,7 +747,188 @@ export class Character {
 /* =========================================================================
  * Survivor and monster factories
  * ========================================================================= */
+/* ---------- survivor clothing and gear detail ---------- */
+function measureGroupBox(group, obj) {
+  group.updateMatrixWorld(true);
+  obj.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const m4 = new THREE.Matrix4();
+  const tmp = new THREE.Box3();
+  const out = new THREE.Box3();
+  // Skinned meshes ignore their raw geometry bounds (bones move and scale them),
+  // so use the skinned bounds or the whole figure measures as a tiny dot.
+  obj.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    if (o.isSkinnedMesh && typeof o.computeBoundingBox === 'function') {
+      o.computeBoundingBox();
+      if (!o.boundingBox || o.boundingBox.isEmpty()) return;
+      tmp.copy(o.boundingBox).applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld));
+      out.union(tmp);
+      return;
+    }
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    if (!o.geometry.boundingBox) return;
+    tmp.copy(o.geometry.boundingBox).applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld));
+    out.union(tmp);
+  });
+  if (!out.isEmpty()) return out;
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return null;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(inv);
+    out.expandByPoint(v);
+  }
+  return out;
+}
+
+/**
+ * Layer cloth, leather and metal clothing detail over a GLB survivor:
+ * belt with buckle and pouches, shoulder strap, back loop and one role accessory.
+ * Every size comes from the fitted model box, so each figure keeps its proportions
+ * and the pieces travel with the character group.
+ */
+function attachBodyDetail(ch, def) {
+  const box = measureGroupBox(ch.group, ch.rig);
+  if (!box || box.max.y - box.min.y < 0.6) return;
+  const H = box.max.y - box.min.y;
+  const b = box.min.y;
+  const ww = 0.108 * H;   // waist half width
+  const tb = 0.074 * H;   // torso half depth
+  const beltY = b + 0.545 * H;
+  const chestY = b + 0.69 * H;
+  const gear = new THREE.Group();
+  gear.name = 'bodyDetail';
+  const leather = texturedMat('#4a3626', 'leather');
+  const leatherDark = texturedMat('#2b2018', 'leather');
+  const accentCloth = texturedMat(def.accent || '#b8934a', 'cloth');
+  const steel = texturedMat('#8d949c', 'metal');
+  const darkSteel = texturedMat('#4c525a', 'metal');
+  const brass = texturedMat('#c9a45a', 'metal');
+  const paper = mat('#e6dcc4');
+  const add = (geo, material, x, y, z) => { const m = mesh(geo, material, x, y, z); gear.add(m); return m; };
+  // Belt band, brass buckle and prong.
+  const belt = add(CYL(ww * 1.07, ww * 1.11, H * 0.05, 10), leather, 0, beltY, 0);
+  belt.scale.z = (tb / ww) * 0.96;
+  add(BOX(H * 0.05, H * 0.042, H * 0.016), brass, 0, beltY, tb * 1.02);
+  add(BOX(H * 0.022, H * 0.022, H * 0.018), leatherDark, 0, beltY, tb * 1.03);
+  // Side pouches with flaps and brass studs.
+  for (const side of [-1, 1]) {
+    const px = side * ww * 0.8, pz = tb * 0.66;
+    add(BOX(H * 0.064, H * 0.075, H * 0.045), leather, px, beltY - H * 0.05, pz).rotation.y = side * 0.5;
+    add(BOX(H * 0.068, H * 0.03, H * 0.049), leatherDark, px, beltY - H * 0.024, pz).rotation.y = side * 0.5;
+    add(BOX(H * 0.014, H * 0.014, H * 0.012), brass, px + side * 0.012, beltY - H * 0.036, pz + H * 0.03);
+  }
+  // Shoulder strap from the left shoulder to the right hip, front and back.
+  for (const zs of [1, -1]) {
+    add(BOX(H * 0.032, H * 0.3, H * 0.012), leather, 0, beltY + H * 0.105, zs * tb).rotation.z = zs > 0 ? 0.62 : -0.62;
+  }
+  add(BOX(H * 0.04, H * 0.03, H * 0.016), brass, H * 0.035, chestY - H * 0.02, tb * 1.03).rotation.z = 0.62;
+  // Back belt loop common to every survivor.
+  add(BOX(H * 0.05, H * 0.06, H * 0.03), leatherDark, ww * 0.4, beltY - H * 0.02, -tb).rotation.y = 0.3;
+  // Role accessory.
+  const role = def.role || '';
+  if (role === 'Medic' || role === 'Guardian' || role === 'Researcher' || role === 'Broker' || role === 'Cursed') {
+    // Hip satchel with a flap, buckle and a role patch.
+    const sx = -ww * 1.14, sz = tb * 0.12;
+    add(BOX(H * 0.085, H * 0.105, H * 0.058), leather, sx, beltY - H * 0.066, sz).rotation.y = -0.22;
+    add(BOX(H * 0.09, H * 0.045, H * 0.064), leatherDark, sx, beltY - H * 0.026, sz).rotation.y = -0.22;
+    add(BOX(H * 0.02, H * 0.02, H * 0.018), brass, sx - H * 0.004, beltY - H * 0.054, sz + H * 0.042);
+    if (role === 'Medic' || role === 'Guardian') {
+      add(BOX(H * 0.05, H * 0.016, H * 0.012), mat('#c8382f'), sx - H * 0.007, beltY - H * 0.07, sz + H * 0.036).rotation.y = -0.22;
+      add(BOX(H * 0.016, H * 0.05, H * 0.012), mat('#c8382f'), sx - H * 0.007, beltY - H * 0.07, sz + H * 0.036).rotation.y = -0.22;
+    } else if (role === 'Researcher' || role === 'Broker') {
+      for (const k of [-1, 1]) {
+        add(CYL(H * 0.014, H * 0.014, H * 0.11, 6), paper, sx - H * 0.006 + k * H * 0.022, beltY + H * 0.012, sz - H * 0.024).rotation.x = 0.22;
+      }
+    }
+  } else if (role === 'Builder' || role === 'Engineer') {
+    // Tool loop: hammer and wrench hanging from the belt.
+    const hx = ww * 0.9, hz = -tb * 0.55;
+    add(CYL(H * 0.011, H * 0.013, H * 0.13, 6), texturedMat('#7a5a34', 'wood'), hx, beltY - H * 0.08, hz);
+    add(BOX(H * 0.062, H * 0.03, H * 0.03), steel, hx, beltY - H * 0.016, hz);
+    add(BOX(H * 0.022, H * 0.12, H * 0.014), darkSteel, -hx * 0.9, beltY - H * 0.075, -tb * 0.3).rotation.z = 0.16;
+    add(BOX(H * 0.045, H * 0.028, H * 0.018), darkSteel, -hx * 0.9 - H * 0.01, beltY - H * 0.016, -tb * 0.3).rotation.z = 0.16;
+    if (role === 'Builder') add(BOX(H * 0.04, H * 0.05, H * 0.03), texturedMat('#d9a51f', 'metal'), ww * 0.55, beltY - H * 0.036, tb * 0.82).rotation.y = 0.4;
+  } else if (role === 'Scavenger') {
+    // Bedroll backpack: pack, rolled blanket and two leather straps.
+    add(BOX(H * 0.16, H * 0.17, H * 0.075), texturedMat('#5a4a32', 'cloth'), 0, chestY + H * 0.02, -tb * 1.22);
+    add(CYL(H * 0.038, H * 0.038, H * 0.19, 8), accentCloth, 0, chestY + H * 0.118, -tb * 1.22).rotation.z = Math.PI / 2;
+    for (const side of [-1, 1]) add(BOX(H * 0.03, H * 0.19, H * 0.02), leatherDark, side * H * 0.05, chestY + H * 0.01, -tb * 1.28);
+  } else if (role === 'Fighter' || role === 'Bruiser') {
+    // Shoulder guard on the left shoulder with a strap and brass boss.
+    add(SPH(H * 0.058, 7, 4), darkSteel, -H * 0.125, chestY + H * 0.118, 0).scale.set(1.15, 0.8, 1.05);
+    add(BOX(H * 0.045, H * 0.022, H * 0.09), steel, -H * 0.14, chestY + H * 0.086, 0);
+    add(BOX(H * 0.05, H * 0.03, H * 0.018), brass, -H * 0.12, chestY + H * 0.134, tb * 0.66);
+  } else if (role === 'Runner' || role === 'Nighter Porter') {
+    // Light runner pouch, steel flask and (for the porter) a brass key ring.
+    add(BOX(H * 0.07, H * 0.06, H * 0.04), leather, ww * 0.7, beltY - H * 0.042, -tb * 0.55).rotation.y = -0.5;
+    add(CYL(H * 0.028, H * 0.028, H * 0.085, 8), steel, -ww * 0.95, beltY - H * 0.048, -tb * 0.3).scale.z = 0.72;
+    add(CYL(H * 0.012, H * 0.012, H * 0.03, 6), brass, -ww * 0.95, beltY + H * 0.012, -tb * 0.3);
+    if (role === 'Nighter Porter') add(TORUS(H * 0.024, H * 0.006, 8), brass, ww * 0.55, beltY - H * 0.034, tb * 0.84).rotation.y = 0.5;
+  } else if (role === 'Leader') {
+    // Command sash across the chest with a short fringe.
+    add(BOX(H * 0.055, H * 0.36, H * 0.014), accentCloth, 0, chestY, tb * 1.02).rotation.z = -0.62;
+    for (let k = 0; k < 3; k++) add(BOX(H * 0.012, H * 0.07, H * 0.012), accentCloth, H * 0.1 + k * H * 0.012, beltY - H * 0.02, tb * 0.96 - k * H * 0.012).rotation.z = -0.2;
+  } else if (role === 'The Quiet One') {
+    // Hidden dagger sheath at the back with a brass collar.
+    add(BOX(H * 0.025, H * 0.13, H * 0.02), darkSteel, -ww * 1.12, beltY - H * 0.065, -tb * 0.2).rotation.z = 0.25;
+    add(BOX(H * 0.04, H * 0.02, H * 0.03), brass, -ww * 1.02, beltY + H * 0.008, -tb * 0.2);
+  }
+  // Real kit every survivor carries into the hall: a muted neck scarf, cartridge
+  // loops, canteen and a bedroll. Sizes stay close to the body so nothing looks bulky.
+  const scarfC = new THREE.Color(def.accent || '#b8934a').multiplyScalar(0.62);
+  const scarfMat = texturedMat('#' + scarfC.getHexString(), 'cloth');
+  const scarf = add(TORUS(H * 0.054, H * 0.017, 12, 5), scarfMat, 0, chestY + H * 0.195, 0);
+  scarf.rotation.x = Math.PI / 2; scarf.scale.z = 0.92;
+  add(SPH(H * 0.022, 6, 4), scarfMat, H * 0.034, chestY + H * 0.175, tb * 0.95);
+  add(BOX(H * 0.026, H * 0.11, H * 0.014), scarfMat, H * 0.046, chestY + H * 0.095, tb * 0.98).rotation.z = 0.14;
+  add(BOX(H * 0.022, H * 0.085, H * 0.012), scarfMat, H * 0.016, chestY + H * 0.105, tb * 0.99).rotation.z = -0.1;
+  // Brass cartridge loops along the shoulder strap.
+  for (let k = 0; k < 5; k++) {
+    const t = k / 4;
+    add(CYL(H * 0.007, H * 0.008, H * 0.032, 6), brass, H * (0.03 - t * 0.07), chestY + H * (0.07 + t * 0.09), tb * 1.05).rotation.x = 0.4;
+    add(CYL(H * 0.005, H * 0.005, H * 0.016, 6), steel, H * (0.03 - t * 0.07), chestY + H * (0.092 + t * 0.09), tb * 1.062).rotation.x = 0.4;
+  }
+  // Covered canteen on the right hip and a small leather chest pocket.
+  add(CYL(H * 0.032, H * 0.032, H * 0.06, 8), darkSteel, ww * 1.0, beltY - H * 0.058, -tb * 0.5).scale.z = 0.62;
+  add(CYL(H * 0.016, H * 0.016, H * 0.024, 6), brass, ww * 1.0, beltY - H * 0.018, -tb * 0.5);
+  add(BOX(H * 0.05, H * 0.045, H * 0.012), leather, -ww * 0.6, chestY + H * 0.01, tb * 0.99).rotation.y = -0.12;
+  add(BOX(H * 0.056, H * 0.012, H * 0.014), leatherDark, -ww * 0.6, chestY + H * 0.034, tb * 1.0).rotation.y = -0.12;
+  // Rolled bedroll strapped across the back for every role except the scavenger (who has a full pack).
+  if (role !== 'Scavenger') {
+    const roll = add(CYL(H * 0.042, H * 0.042, H * 0.24, 10), texturedMat('#6a6248', 'cloth'), 0, chestY + H * 0.1, -tb * 1.16);
+    roll.rotation.z = Math.PI / 2;
+    for (const side of [-1, 1]) {
+      add(TORUS(H * 0.045, H * 0.012, 10), leatherDark, side * H * 0.07, chestY + H * 0.1, -tb * 1.16).rotation.y = Math.PI / 2;
+      add(BOX(H * 0.026, H * 0.16, H * 0.02), leather, side * H * 0.055, chestY + H * 0.02, -tb * 1.09);
+    }
+  }
+  // Belt keeper loops keep the belt and pouches seated on the waist.
+  for (let k = -2; k <= 2; k++) {
+    if (k === 0) continue;
+    add(BOX(H * 0.018, H * 0.062, H * 0.014), leatherDark, k * ww * 0.34, beltY, tb * 1.02);
+  }
+  ch.group.add(gear);
+}
+
 export function buildSurvivor(def, opts = {}) {
+  // Appearance variant from the Gothic Expansion (Vinish.Dev rig). Visual only.
+  const look = lookFor(opts.look);
+  if (look) {
+    const model = ModelLibrary.get(look.key, { lod: false });
+    if (model) {
+      const ch = new GLBCharacter(def, model, look.key, opts);
+      const baseY = SURVIVOR_MODEL[def.id]?.size?.[1] || 1;
+      const tall = look.kind === 'werewolf' ? 1.12 : 1;
+      ch.group.scale.setScalar((1.76 * baseY * tall) / Math.max(0.5, look.height));
+      ch.group.userData.kind = 'survivor';
+      attachBodyDetail(ch, def);
+      ch.modelKey = look.key;
+      ch.lookId = look.id;
+      return ch;
+    }
+  }
   for (const table of [SURVIVOR_MODEL, SURVIVOR_MODEL_FALLBACK]) {
     const spec = table[def.id];
     if (!spec) continue;
@@ -527,6 +938,7 @@ export function buildSurvivor(def, opts = {}) {
     const ch = new GLBCharacter(def, model, spec.key, opts);
     if (spec.size) ch.group.scale.set(spec.size[0], spec.size[1], spec.size[2]);
     ch.group.userData.kind = 'survivor';
+    attachBodyDetail(ch, def);
     ch.modelKey = spec.key;
     return ch;
   }
@@ -865,7 +1277,22 @@ export class MonsterRig {
   dispose() { this.group.removeFromParent(); }
 }
 
-export function buildMonster(def) {
+export function buildMonster(def, opts = {}) {
+  // Appearance variant from the Gothic Expansion (Vinish.Dev rig). Visual only;
+  // the glow ring, colours and every stat still come from the monster def.
+  const look = lookFor(opts.look);
+  if (look) {
+    const model = ModelLibrary.get(look.key, { lod: false });
+    if (model) {
+      const targetH = { stalker: 2.05, brute: 2.35, phantom: 2.05, screamer: 1.95, butcher: 2.3, nightmare: 2.75, warden: 2.2 }[def.id] || 2.2;
+      const outer = def.stats?.scale || 1;
+      model.scale.setScalar(targetH / Math.max(0.5, look.height) / outer);
+      const rig = new GLBMonsterRig(def, model, look.key, { ghost: look.kind === 'ghost' || def.id === 'phantom', look: look.id });
+      rig.group.userData.kind = 'monster';
+      rig.lookId = look.id;
+      return rig;
+    }
+  }
   const spec = MONSTER_MODEL[def.id];
   if (spec) {
     const model = ModelLibrary.get(spec.key, { lod: false });
@@ -906,8 +1333,28 @@ export function buildMonster(def) {
  * Structure models
  * ========================================================================= */
 const LEVEL_TINT = ['#9b958a', '#c2b49a', '#a9bcc4', '#e8cf8d', '#b8a0ff'];
+const STRUCTURE_MODEL_KIND = {
+  heavyTurret: 'turret', longshotTurret: 'railTurret', arcTrap: 'electricTrap',
+  plasmaTrap: 'flameTrap', thermalCamera: 'camera', radarSensor: 'motionSensor',
+  // Shop-only turrets reuse the existing turret model families.
+  sentryGun: 'turret', pulseTurret: 'turret', gatlingTurret: 'turret', cannonTurret: 'turret', twinCannon: 'turret',
+  mortarTurret: 'missile', rocketNest: 'missile', seekerBattery: 'missile', flakTurret: 'missile', doomCannon: 'missile',
+  cryoTurret: 'frostTurret', iceSpire: 'frostTurret', acidTurret: 'frostTurret',
+  railCannon: 'railTurret', arcRailgun: 'railTurret', longshotMk2: 'railTurret', sniperTurret: 'railTurret', teslaTurret: 'railTurret',
+  starfireTurret: 'turret', heavyGatling: 'turret',
+  // Shop-only traps reuse the existing trap model families.
+  bearTrap: 'spikeTrap', caltropField: 'spikeTrap', cleaverTrap: 'spikeTrap', jawTrap: 'spikeTrap', shredderTrap: 'spikeTrap',
+  emberVent: 'flameTrap', firePit: 'flameTrap', infernoTrap: 'flameTrap', napalmTrap: 'flameTrap', sunburstTrap: 'flameTrap',
+  shockMat: 'electricTrap', teslaCoil: 'electricTrap', voltTrap: 'electricTrap', lightningPlate: 'electricTrap', stormTrap: 'electricTrap',
+  tarPit: 'slowTrap', frostMat: 'slowTrap', mireTrap: 'slowTrap', quicksandTrap: 'slowTrap', gravityTrap: 'slowTrap',
+  // Legendary shop turrets, traps and security reuse the existing model families.
+  vulcanTurret: 'turret', plasmaCannon: 'missile', singularityTurret: 'missile', annihilatorTurret: 'longshotTurret', godTurret: 'railTurret',
+  gravityWell: 'slowTrap', plasmaMine: 'flameTrap', voidTrap: 'electricTrap', solarFlareTrap: 'flameTrap', doomField: 'electricTrap',
+  laserGrid: 'strobeLight', sentinelArray: 'motionSensor', omniRadar: 'motionSensor', aegisNetwork: 'strobeLight', godEye: 'camera'
+};
 
 export function buildStructure(kind, level = 1) {
+  const modelKind = STRUCTURE_MODEL_KIND[kind] || STRUCTURES[kind]?.modelKind || kind;
   const g = new THREE.Group();
   // Models have five visual tiers. Higher levels keep the top-tier look.
   const visualLevel = clamp(level, 1, 5);
@@ -915,11 +1362,16 @@ export function buildStructure(kind, level = 1) {
   const KIND_GLOW = {
     electricTrap: '#8fe8ff', slowTrap: '#5ad6a8', generator: '#7fd0e8',
     medStation: '#8fd6b8', researchStation: '#b8a0ff', alarm: '#e86b5f',
+    healthStation: '#8fd6b8', oreMiningStation: '#ffb347', academy: '#b8a0ff',
     camera: '#ff8a7a', turret: '#e8cf8d', missile: '#ff9a4a', impaler: '#8fe8ff', bed: '#ffd9a0',
-    barricade: '#e8cf8d', repairStation: '#e8a743', expand: '#8fd6ff',
-    copperOre: '#d9864a', silverOre: '#cfd8e3', goldOre: '#ffd76a', crystalOre: '#b8a0ff'
+    barricade: '#e8cf8d', repairStation: '#e8a743', diamondSwitch: '#8fe8ff', vent: '#7fe0d0', expand: '#8fd6ff',
+    frostTurret: '#8fe8ff', railTurret: '#c8a0ff', spikeTrap: '#c9c2b4', flameTrap: '#ff8a3d',
+    motionSensor: '#6fd6c3', strobeLight: '#dff8ff',
+    copperOre: '#d9864a', silverOre: '#cfd8e3', goldOre: '#ffd76a', crystalOre: '#b8a0ff',
+    guardHelper: '#8fb4ff', assaultHelper: '#ff8a5c', armory: '#e8cf8d', computerStation: '#8fe8ff', cursedStation: '#c98bff',
+    waynesRevenge: '#ff2a2a'
   };
-  const glowColor = KIND_GLOW[kind] || tint;
+  const glowColor = KIND_GLOW[modelKind] || KIND_GLOW[kind] || tint;
   const wood = mat('#5a4432');
   const metal = mat('#6a7178');
   const dark = mat('#26262c');
@@ -927,12 +1379,241 @@ export function buildStructure(kind, level = 1) {
   const extras = { level, tint, animated: [] };
 
   // Real GLB models replace the code-built bed, turret, generator and ores.
-  if (buildModelStructure(kind, visualLevel, g, extras, { glowColor, glow, wood, metal, dark, tint })) {
+  if (buildModelStructure(modelKind, visualLevel, g, extras, { glowColor, glow, wood, metal, dark, tint }, kind)) {
     g.userData.extras = extras;
     return g;
   }
 
-  switch (kind) {
+  switch (modelKind) {
+    /* ---------------- Hell Story mythic turret: Wayne's Revenge ---------------- */
+    case 'waynesRevenge': {
+      const obsidian = mat('#120e16');
+      const iron = mat('#2e2632');
+      const bone = mat('#d9c9ad');
+      const redGlow = mat('#ff2a2a', { emissive: '#ff2a2a', emissiveIntensity: 2.4 });
+      // Stepped obsidian plinth with a burning red rune ring.
+      g.add(mesh(CYL(0.74, 0.9, 0.2, 8), obsidian, 0, 0.1, 0));
+      g.add(mesh(CYL(0.5, 0.64, 0.3, 8), iron, 0, 0.34, 0));
+      const runeRing = mesh(TORUS(0.62, 0.04, 20), redGlow, 0, 0.22, 0);
+      runeRing.rotation.x = Math.PI / 2;
+      g.add(runeRing);
+      extras.animated.push(runeRing);
+      // Four gothic buttresses with bone spires.
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4;
+        const cx = Math.cos(a), cz = Math.sin(a);
+        g.add(mesh(BOX(0.14, 0.55, 0.18), obsidian, cx * 0.62, 0.36, cz * 0.62));
+        g.add(mesh(CONE(0.1, 0.34, 4), bone, cx * 0.62, 0.8, cz * 0.62));
+        g.add(mesh(BOX(0.07, 0.07, 0.07), redGlow, cx * 0.62, 0.58, cz * 0.62));
+      }
+      // Demon skull on the front of the base.
+      g.add(mesh(SPH(0.16, 8, 6), bone, 0, 0.52, 0.56));
+      g.add(mesh(BOX(0.16, 0.08, 0.1), bone, 0, 0.42, 0.64));
+      for (const side of [-1, 1]) {
+        g.add(mesh(SPH(0.04, 5, 4), redGlow, side * 0.065, 0.54, 0.69));
+        g.add(mesh(CONE(0.05, 0.26, 4), iron, side * 0.16, 0.72, 0.55, 0, 0, -side * 0.55));
+      }
+      // Rotating head: twin gothic laser barrels, red core eye and bone horns.
+      const head = new THREE.Group();
+      head.position.y = 0.86;
+      g.add(head);
+      head.add(mesh(CYL(0.26, 0.34, 0.2, 8), iron, 0, 0.04, 0));
+      head.add(mesh(BOX(0.36, 0.3, 0.6), obsidian, 0, 0.26, 0.1));
+      const core = mesh(SPH(0.12, 8, 6), redGlow, 0, 0.3, 0.38);
+      head.add(core);
+      extras.animated.push(core);
+      const halo = mesh(TORUS(0.2, 0.03, 16), redGlow, 0, 0.3, 0.4);
+      head.add(halo);
+      extras.animated.push(halo);
+      for (const side of [-1, 1]) {
+        head.add(mesh(CYL(0.06, 0.075, 0.86, 6), iron, side * 0.14, 0.28, 0.72, Math.PI / 2, 0, 0));
+        head.add(mesh(CYL(0.03, 0.03, 0.12, 6), redGlow, side * 0.14, 0.28, 1.15, Math.PI / 2, 0, 0));
+        head.add(mesh(CONE(0.07, 0.42, 4), bone, side * 0.22, 0.5, 0.02, 0.35, 0, side * 0.6));
+        head.add(mesh(CONE(0.05, 0.3, 4), iron, side * 0.28, 0.36, -0.1, -0.3, 0, side * 0.9));
+      }
+      const brow = mesh(BOX(0.4, 0.06, 0.2), bone, 0, 0.42, 0.34);
+      brow.rotation.x = 0.25;
+      head.add(brow);
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.14, 1.2);
+      break;
+    }
+    /* ---------------- prestige mythic turrets ---------------- */
+    case 'mythicAetherSpire': {
+      const crystal = mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 2.1 });
+      const pale = mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 1.8 });
+      const obsidian = mat('#202a38');
+      g.add(mesh(CYL(0.58, 0.78, 0.24, 8), obsidian, 0, 0.12, 0));
+      g.add(mesh(CYL(0.36, 0.5, 0.2, 8), mat('#3b4f68'), 0, 0.34, 0));
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3 + 0.5;
+        const pillar = mesh(BOX(0.12, 0.95, 0.12), mat('#4b6480'), Math.cos(a) * 0.46, 0.62, Math.sin(a) * 0.46);
+        pillar.rotation.y = -a;
+        pillar.rotation.z = Math.cos(a) * 0.18;
+        g.add(pillar);
+        g.add(mesh(SPH(0.09, 6, 4), crystal, Math.cos(a) * 0.46, 1.12, Math.sin(a) * 0.46));
+      }
+      const halo = mesh(TORUS(0.64, 0.03, 18), crystal, 0, 0.48, 0);
+      halo.rotation.x = Math.PI / 2;
+      g.add(halo);
+      extras.animated.push(halo);
+      const head = new THREE.Group();
+      head.position.y = 1.16;
+      g.add(head);
+      head.add(mesh(CYL(0.2, 0.26, 0.16, 8), obsidian, 0, 0.02, 0));
+      const core = mesh(ICO(0.24), pale, 0, 0.42, 0);
+      head.add(core);
+      extras.animated.push(core);
+      for (const side of [-1, 1]) {
+        const rail = mesh(BOX(0.07, 0.12, 1.25), pale, side * 0.17, 0.28, 0.56);
+        head.add(rail);
+        head.add(mesh(CONE(0.08, 0.28, 4), crystal, side * 0.17, 0.28, 1.3, Math.PI / 2, 0, 0));
+      }
+      const crown = mesh(TORUS(0.36, 0.035, 16), crystal, 0, 0.44, 0, Math.PI / 2, 0, 0);
+      head.add(crown);
+      extras.animated.push(crown);
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.44, 1.36);
+      break;
+    }
+    case 'mythicVoidBastion': {
+      const violet = mat('#b8a0ff', { emissive: '#7a4aff', emissiveIntensity: 2.0 });
+      const deep = mat('#171320');
+      g.add(mesh(CYL(0.62, 0.82, 0.24, 6), deep, 0, 0.12, 0));
+      g.add(mesh(CYL(0.46, 0.58, 0.18, 6), mat('#2c2440'), 0, 0.32, 0));
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3;
+        g.add(mesh(BOX(0.16, 0.82, 0.18), mat('#342a4e'), Math.cos(a) * 0.42, 0.72, Math.sin(a) * 0.42));
+      }
+      const ring = mesh(TORUS(0.58, 0.04, 16), violet, 0, 0.4, 0, Math.PI / 2, 0, 0);
+      g.add(ring);
+      extras.animated.push(ring);
+      const head = new THREE.Group();
+      head.position.y = 1.12;
+      g.add(head);
+      head.add(mesh(SPH(0.3, 8, 6), mat('#231c33'), 0, 0.18, 0));
+      head.add(mesh(SPH(0.16, 8, 6), violet, 0, 0.36, 0.05));
+      for (const side of [-1, 1]) {
+        head.add(mesh(BOX(0.3, 0.24, 0.7), mat('#2c2440'), side * 0.34, 0.2, 0.22));
+        head.add(mesh(TORUS(0.13, 0.03, 10), violet, side * 0.34, 0.2, 0.58));
+        head.add(mesh(CONE(0.09, 0.38, 4), violet, side * 0.34, 0.38, 0.5, -0.4, 0, 0));
+      }
+      const halo = mesh(TORUS(0.42, 0.03, 14), violet, 0, 0.3, 0, Math.PI / 2, 0, 0);
+      head.add(halo);
+      extras.animated.push(halo);
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.4, 1.1);
+      break;
+    }
+    case 'mythicSolarCrown': {
+      const sun = mat('#ffe07a', { emissive: '#ff9a1e', emissiveIntensity: 2.2 });
+      const gold = mat('#c9953a');
+      g.add(mesh(CYL(0.58, 0.76, 0.24, 8), mat('#3a2a18'), 0, 0.12, 0));
+      g.add(mesh(CYL(0.44, 0.58, 0.18, 8), gold, 0, 0.33, 0));
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const spike = mesh(CONE(0.09, i % 2 ? 0.4 : 0.62, 4), sun, Math.cos(a) * 0.5, 0.62, Math.sin(a) * 0.5);
+        spike.rotation.z = Math.cos(a) * 0.35;
+        spike.rotation.x = -Math.sin(a) * 0.35;
+        g.add(spike);
+      }
+      const ring = mesh(TORUS(0.56, 0.04, 16), sun, 0, 0.42, 0, Math.PI / 2, 0, 0);
+      g.add(ring);
+      extras.animated.push(ring);
+      const head = new THREE.Group();
+      head.position.y = 1.06;
+      g.add(head);
+      head.add(mesh(CYL(0.24, 0.3, 0.2, 8), gold, 0, 0.04, 0));
+      const disc = mesh(CYL(0.3, 0.3, 0.07, 14), sun, 0, 0.46, 0, Math.PI / 2, 0, 0);
+      head.add(disc);
+      extras.animated.push(disc);
+      for (const side of [-1, 1]) {
+        head.add(mesh(BOX(0.16, 0.16, 0.82), gold, side * 0.24, 0.26, 0.42));
+        head.add(mesh(CYL(0.055, 0.07, 0.5, 6), mat('#ffe9a8'), side * 0.24, 0.26, 0.96, Math.PI / 2, 0, 0));
+        head.add(mesh(CONE(0.065, 0.18, 4), sun, side * 0.24, 0.26, 1.26, Math.PI / 2, 0, 0));
+      }
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.32, 1.3);
+      break;
+    }
+    case 'mythicAbyssObelisk': {
+      const abyss = mat('#7a5aff', { emissive: '#4a2aff', emissiveIntensity: 2.1 });
+      const obsidian = mat('#14111c');
+      g.add(mesh(CYL(0.66, 0.86, 0.24, 6), mat('#211d2c'), 0, 0.12, 0));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        g.add(mesh(CONE(0.12, 0.9, 4), obsidian, Math.cos(a) * 0.46, 0.58, Math.sin(a) * 0.46));
+      }
+      const shard = mesh(CONE(0.2, 1.1, 4), obsidian, 0, 0.86, 0);
+      g.add(shard);
+      const band = mesh(TORUS(0.34, 0.035, 14), abyss, 0, 0.62, 0, Math.PI / 2, 0, 0);
+      g.add(band);
+      extras.animated.push(band);
+      const head = new THREE.Group();
+      head.position.y = 1.28;
+      g.add(head);
+      const orb = mesh(ICO(0.24), abyss, 0, 0.24, 0);
+      head.add(orb);
+      extras.animated.push(orb);
+      for (const side of [-1, 1]) {
+        const prong = mesh(BOX(0.08, 0.72, 0.12), obsidian, side * 0.34, 0.12, 0.12, 0, 0, side * 0.28);
+        head.add(prong);
+        head.add(mesh(CONE(0.07, 0.26, 4), abyss, side * 0.46, 0.46, 0.16));
+      }
+      head.add(mesh(BOX(0.3, 0.1, 0.62), mat('#2a2038'), 0, 0.06, 0.34));
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.52, 0.86);
+      break;
+    }
+    case 'mythicGenesisNexus': {
+      const genesis = mat('#ffe07a', { emissive: '#ffb347', emissiveIntensity: 2.2 });
+      const white = mat('#f4f0e4', { emissive: '#ffe9b0', emissiveIntensity: 0.8 });
+      const gold = mat('#d8b25a');
+      g.add(mesh(CYL(0.64, 0.86, 0.24, 10), mat('#4a3d2a'), 0, 0.12, 0));
+      g.add(mesh(CYL(0.46, 0.64, 0.2, 10), white, 0, 0.35, 0));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        g.add(mesh(BOX(0.12, 1.0, 0.12), gold, Math.cos(a) * 0.5, 0.74, Math.sin(a) * 0.5));
+        g.add(mesh(CONE(0.12, 0.34, 4), white, Math.cos(a) * 0.5, 1.38, Math.sin(a) * 0.5));
+      }
+      const halo = mesh(TORUS(0.62, 0.04, 18), genesis, 0, 0.44, 0, Math.PI / 2, 0, 0);
+      g.add(halo);
+      extras.animated.push(halo);
+      const head = new THREE.Group();
+      head.position.y = 1.18;
+      g.add(head);
+      for (const side of [-1, 1]) {
+        const wing = mesh(BOX(0.72, 0.1, 0.34), white, side * 0.46, 0.34, 0);
+        wing.rotation.z = side * 0.42;
+        head.add(wing);
+        head.add(mesh(CONE(0.09, 0.4, 4), gold, side * 0.72, 0.6, 0));
+      }
+      const star = mesh(SPH(0.28, 8, 6), genesis, 0, 0.42, 0.08);
+      head.add(star);
+      extras.animated.push(star);
+      const orbit = mesh(TORUS(0.38, 0.035, 16), genesis, 0, 0.42, 0.08, Math.PI / 2, 0, 0);
+      head.add(orbit);
+      extras.animated.push(orbit);
+      head.add(mesh(BOX(0.2, 0.18, 0.86), gold, 0, 0.18, 0.38));
+      head.add(mesh(CONE(0.11, 0.3, 4), genesis, 0, 0.18, 0.96, Math.PI / 2, 0, 0));
+      extras.head = head;
+      extras.muzzle = new THREE.Vector3(0, 1.36, 1.2);
+      break;
+    }
+    case 'vent': {
+      const frame = mat('#3c4652');
+      const grate = mat('#0c0f14');
+      g.add(mesh(BOX(1.2, 0.12, 1.2), frame, 0, 0.06, 0));
+      g.add(mesh(BOX(0.96, 0.05, 0.96), grate, 0, 0.125, 0));
+      for (let i = 0; i < 5; i++) g.add(mesh(BOX(0.88, 0.04, 0.07), metal, 0, 0.16, -0.32 + i * 0.16));
+      g.add(mesh(BOX(1.26, 0.1, 0.1), mat('#55606e'), 0, 0.08, -0.6));
+      g.add(mesh(BOX(1.26, 0.1, 0.1), mat('#55606e'), 0, 0.08, 0.6));
+      g.add(mesh(BOX(0.1, 0.1, 1.2), mat('#55606e'), -0.6, 0.08, 0));
+      g.add(mesh(BOX(0.1, 0.1, 1.2), mat('#55606e'), 0.6, 0.08, 0));
+      g.add(mesh(BOX(0.9, 0.025, 0.055), glow, 0, 0.165, 0.49));
+      extras.vent = true;
+      break;
+    }
     case 'bed': {
       // Rustic low-poly villager bed: timber frame, straw mattress, patchwork quilt.
       const bedWood = mat(['#6a4a2c', '#5e4126', '#6f5230', '#54391f', '#7a5a34'][visualLevel - 1]);
@@ -981,31 +1662,58 @@ export function buildStructure(kind, level = 1) {
       break;
     }
     case 'barricade': {
-      for (let i = 0; i < 3; i++) {
-        const plank = mesh(BOX(1.5, 0.22, 0.1), wood, 0, 0.35 + i * 0.28, 0);
-        plank.rotation.z = (i - 1) * 0.04;
+      const plankA = texturedMat('#6a4a30', 'wood');
+      const plankB = texturedMat('#573b25', 'wood');
+      const ironB = texturedMat('#4a4f56', 'metal');
+      const nailMat = mat('#8a9199');
+      for (let i = 0; i < 4; i++) {
+        const y = 0.24 + i * 0.25;
+        const plank = mesh(BOX(1.5, 0.22, 0.1), i % 2 ? plankA : plankB, 0, y, 0);
+        plank.rotation.z = (i - 1.5) * 0.03;
         g.add(plank);
+        for (const nx of [-0.6, 0.6]) {
+          const nail = mesh(CYL(0.022, 0.022, 0.045, 6), nailMat, nx, y, 0.06);
+          nail.rotation.x = Math.PI / 2;
+          g.add(nail);
+        }
       }
-      if (level >= 2) g.add(mesh(BOX(1.62, 0.1, 0.12), metal, 0, 0.5, 0.03));
-      if (level >= 3) g.add(mesh(BOX(1.64, 0.1, 0.12), metal, 0, 0.82, 0.03));
-      if (level >= 4) g.add(mesh(BOX(1.2, 0.03, 0.02), glow, 0, 0.66, 0.09));
+      // Diagonal brace nailed across the planks.
+      const brace = mesh(BOX(1.5, 0.11, 0.07), texturedMat('#4a3320', 'wood'), 0, 0.61, 0.075);
+      brace.rotation.z = 0.42;
+      g.add(brace);
+      // Iron side brackets with rivets.
+      for (const sx of [-0.68, 0.68]) {
+        g.add(mesh(BOX(0.14, 1.04, 0.05), ironB, sx, 0.62, 0.08));
+        for (const by of [0.2, 0.62, 1.04]) g.add(mesh(SPH(0.028, 4, 3), nailMat, sx, by, 0.11));
+      }
+      if (level >= 2) g.add(mesh(BOX(1.56, 0.1, 0.12), texturedMat('#5a6068', 'metal'), 0, 0.5, 0.1));
+      if (level >= 3) g.add(mesh(BOX(1.58, 0.1, 0.12), texturedMat('#5a6068', 'metal'), 0, 0.86, 0.1));
+      if (level >= 4) g.add(mesh(BOX(1.2, 0.03, 0.02), glow, 0, 0.66, 0.15));
       break;
     }
     case 'turret': {
       // Villager watchtower: stone footing, timber post and a heavy ballista.
-      const stone = mat(['#6b665e', '#716b62', '#666058', '#777168', '#6e6860'][visualLevel - 1]);
-      const timber = mat('#6a4a2e');
-      const timberDark = mat('#432c1a');
-      const rope = mat('#b59a6a');
-      const iron = mat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][visualLevel - 1]);
+      const stone = texturedMat(['#6b665e', '#716b62', '#666058', '#777168', '#6e6860'][visualLevel - 1], 'stone');
+      const timber = texturedMat('#6a4a2e', 'wood');
+      const timberDark = texturedMat('#432c1a', 'wood');
+      const rope = texturedMat('#b59a6a', 'cloth');
+      const iron = texturedMat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][visualLevel - 1], 'metal');
       const accentColor = ['#7fae6a', '#e8a743', '#8fd6b8', '#e8cf8d', '#b8a0ff'][visualLevel - 1];
       const accentMat = mat(accentColor, { emissive: accentColor, emissiveIntensity: 0.35 });
       const runeMat = mat(glowColor, { emissive: glowColor, emissiveIntensity: 2.2 });
       g.add(mesh(CYL(0.42, 0.56, 0.26, 7), stone, 0, 0.13, 0));
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + 0.4;
-        g.add(mesh(BOX(0.24, 0.2, 0.22), mat('#5a554e'), Math.cos(a) * 0.42, 0.1, Math.sin(a) * 0.42));
+        g.add(mesh(BOX(0.24, 0.2, 0.22), texturedMat('#5a554e', 'stone'), Math.cos(a) * 0.42, 0.1, Math.sin(a) * 0.42));
       }
+      // Foundation bolts and an iron strap around the stone footing.
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.2;
+        g.add(mesh(CYL(0.03, 0.03, 0.05, 6), texturedMat('#34383e', 'metal'), Math.cos(a) * 0.36, 0.27, Math.sin(a) * 0.36));
+      }
+      const strap = mesh(TORUS(0.46, 0.04, 8), iron, 0, 0.14, 0);
+      strap.rotation.x = Math.PI / 2;
+      g.add(strap);
       g.add(mesh(CYL(0.13, 0.19, 0.72, 6), timber, 0, 0.62, 0));
       for (const [y, r] of [[0.42, 0.178], [0.56, 0.168]]) {
         const lash = mesh(TORUS(r, 0.028, 8), rope, 0, y, 0);
@@ -1059,6 +1767,19 @@ export function buildStructure(kind, level = 1) {
         head.add(ring);
         extras.animated.push(ring);
       }
+      // Iron cheek plates, loading winch with crank and a spare bolt rack.
+      for (const side of [-1, 1]) {
+        g.add(mesh(BOX(0.03, 0.2, 0.46), iron, side * 0.2, 0.1, 0.1));
+        g.add(mesh(SPH(0.024, 4, 3), accentMat, side * 0.2, 0.15, 0.26));
+      }
+      const winch = mesh(CYL(0.095, 0.095, 0.07, 8), iron, 0.27, 0.03, -0.12);
+      winch.rotation.z = Math.PI / 2;
+      head.add(winch);
+      head.add(mesh(BOX(0.035, 0.035, 0.22), timberDark, 0.31, 0.03, -0.2));
+      for (const bx of [-0.12, 0, 0.12]) {
+        const spare = mesh(CYL(0.02, 0.02, 0.42, 5), mat('#2e2620'), bx, 0.07, -0.3);
+        head.add(spare);
+      }
       extras.head = head;
       extras.muzzle = new THREE.Vector3(0, 1.22, 0.96);
       break;
@@ -1067,10 +1788,19 @@ export function buildStructure(kind, level = 1) {
       // Wayne's Impaler: a harpoon ballista with an ice-blue diamond core.
       const ice = mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 1.4 });
       const gemMat = mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 2.0 });
-      const steel = mat('#7c8894');
-      const timber = mat('#3e4a52');
-      g.add(mesh(CYL(0.42, 0.58, 0.28, 7), mat('#56646e'), 0, 0.14, 0));
+      const steel = texturedMat('#7c8894', 'metal');
+      const timber = texturedMat('#3e4a52', 'wood');
+      g.add(mesh(CYL(0.42, 0.58, 0.28, 7), texturedMat('#56646e', 'stone'), 0, 0.14, 0));
       g.add(mesh(CYL(0.3, 0.38, 0.22, 7), timber, 0, 0.38, 0));
+      // Frost-rimed rivets, cable coil and a lifting eye on the turntable.
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        g.add(mesh(CYL(0.028, 0.028, 0.05, 6), steel, Math.cos(a) * 0.36, 0.285, Math.sin(a) * 0.36));
+      }
+      const coil = mesh(TORUS(0.16, 0.03, 10), texturedMat('#2a3a44', 'leather'), 0.22, 0.2, -0.26);
+      coil.rotation.x = Math.PI / 2;
+      g.add(coil);
+      g.add(mesh(SPH(0.045, 5, 4), ice, 0, 0.5, 0));
       for (let i = 0; i < 3; i++) {
         const a = i * Math.PI * 2 / 3 + 0.5;
         const leg = mesh(BOX(0.1, 0.62, 0.12), steel, Math.cos(a) * 0.3, 0.34, Math.sin(a) * 0.3);
@@ -1106,18 +1836,47 @@ export function buildStructure(kind, level = 1) {
       core.rotation.set(Math.PI / 4, 0, Math.PI / 4);
       head.add(core);
       extras.animated.push(core);
+      // Rope spool, grip straps and rivets on the bow arms.
+      for (const side of [-1, 1]) {
+        for (const rz of [0.3, 0.52]) head.add(mesh(CYL(0.03, 0.03, 0.1, 5), ice, side * 0.25, 0.22, rz));
+        head.add(mesh(BOX(0.05, 0.16, 0.12), texturedMat('#2a3038', 'leather'), side * 0.2, 0.16, 0.12));
+      }
+      const grip = mesh(CYL(0.05, 0.05, 0.26, 6), texturedMat('#2a3038', 'leather'), 0, 0.04, 0.3);
+      grip.rotation.x = Math.PI / 2;
+      head.add(grip);
       extras.head = head;
       extras.muzzle = new THREE.Vector3(0, 1.15, 1.1);
       break;
     }
     case 'electricTrap': {
-      const plate = mesh(CYL(1.05, 1.05, 0.05, 8), dark, 0, 0.03, 0);
-      g.add(plate);
-      const ring = mesh(TORUS(1.0, 0.04, 12), glow, 0, 0.07, 0);
+      const plateMat = texturedMat('#33363c', 'metal');
+      const rimMat = texturedMat('#5a5f66', 'metal');
+      const copper = texturedMat('#c07a3a', 'metal');
+      const haz = texturedMat('#ffffff', 'hazard');
+      g.add(mesh(CYL(1.1, 1.14, 0.04, 10), haz, 0, 0.02, 0));
+      g.add(mesh(CYL(1.05, 1.05, 0.05, 8), plateMat, 0, 0.045, 0));
+      const ring = mesh(TORUS(1.0, 0.04, 12), glow, 0, 0.075, 0);
       ring.rotation.x = Math.PI / 2;
       g.add(ring);
+      // Four ceramic insulator posts with copper coils and live tips.
       for (let i = 0; i < 4; i++) {
-        const bolt = mesh(BOX(0.06, 0.02, 0.64), glow, 0, 0.08, 0);
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const px = Math.cos(a) * 0.8, pz = Math.sin(a) * 0.8;
+        g.add(mesh(CYL(0.06, 0.08, 0.14, 6), mat('#d8d2c4'), px, 0.13, pz));
+        const coil = mesh(TORUS(0.065, 0.02, 8), copper, px, 0.15, pz);
+        coil.rotation.x = Math.PI / 2;
+        g.add(coil);
+        g.add(mesh(SPH(0.04, 5, 3), glow, px, 0.23, pz));
+      }
+      // Central emitter hub with a copper cap and eight rim bolts.
+      g.add(mesh(CYL(0.18, 0.22, 0.04, 8), rimMat, 0, 0.085, 0));
+      g.add(mesh(CYL(0.05, 0.075, 0.1, 6), copper, 0, 0.14, 0));
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        g.add(mesh(CYL(0.025, 0.025, 0.035, 6), rimMat, Math.cos(a) * 0.93, 0.08, Math.sin(a) * 0.93));
+      }
+      for (let i = 0; i < 4; i++) {
+        const bolt = mesh(BOX(0.06, 0.02, 0.64), glow, 0, 0.1, 0);
         bolt.rotation.y = (i / 4) * Math.PI;
         g.add(bolt);
         extras.animated.push(bolt);
@@ -1126,30 +1885,66 @@ export function buildStructure(kind, level = 1) {
       break;
     }
     case 'slowTrap': {
-      const pool = mesh(CYL(1.05, 1.05, 0.03, 10), mat('#2d3b3a', { opacity: 0.86 }), 0, 0.02, 0);
+      const pool = mesh(CYL(1.05, 1.05, 0.03, 12), mat('#2d3b3a', { opacity: 0.86 }), 0, 0.02, 0);
       g.add(pool);
+      // Riveted, rusted iron rim that keeps the tar pool in place.
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const seg = mesh(BOX(0.34, 0.07, 0.1), texturedMat('#454b50', 'rust'), Math.cos(a) * 1.0, 0.035, Math.sin(a) * 1.0);
+        seg.rotation.y = -a + Math.PI / 2;
+        g.add(seg);
+        g.add(mesh(CYL(0.022, 0.022, 0.03, 6), mat('#7a8088'), Math.cos(a + 0.25) * 1.0, 0.075, Math.sin(a + 0.25) * 1.0));
+      }
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2;
         const bubble = mesh(SPH(0.1 + i * 0.015, 5, 3), mat('#4a6a63', { emissive: '#31554e', emissiveIntensity: 0.5 }), Math.cos(a) * 0.5, 0.06, Math.sin(a) * 0.5);
         g.add(bubble);
         extras.animated.push(bubble);
       }
+      // Mud and muck lumps breaking the surface.
+      for (let i = 0; i < 3; i++) {
+        const a = i * 2.1 + 0.4;
+        g.add(mesh(SPH(0.09, 4, 3), texturedMat('#3d3a2e', 'rust'), Math.cos(a) * 0.66, 0.055, Math.sin(a) * 0.66));
+      }
       break;
     }
     case 'generator': {
-      const body = mesh(BOX(0.9, 0.72, 1.3), mat('#4a4f4a'), 0, 0.4, 0);
+      const hull = texturedMat('#4a4f4a', 'metal');
+      const hullDark = texturedMat('#33373a', 'rust');
+      const steel = texturedMat('#6a7178', 'metal');
+      const body = mesh(BOX(0.9, 0.72, 1.3), hull, 0, 0.4, 0);
       g.add(body);
-      const top = mesh(BOX(0.96, 0.1, 1.36), metal, 0, 0.8, 0);
+      const top = mesh(BOX(0.96, 0.1, 1.36), steel, 0, 0.8, 0);
       g.add(top);
+      // Skid frame with lifting handles, vents and rivets.
+      for (const sx of [-0.4, 0.4]) g.add(mesh(BOX(0.12, 0.08, 1.44), hullDark, sx, 0.04, 0));
+      for (const sz of [-0.62, 0.62]) g.add(mesh(BOX(1.0, 0.08, 0.1), hullDark, 0, 0.04, sz));
       for (let i = 0; i < 4; i++) {
-        g.add(mesh(BOX(0.94, 0.04, 0.06), dark, 0, 0.2 + i * 0.12, 0.66));
+        g.add(mesh(BOX(0.7, 0.05, 0.03), dark, -0.04, 0.22 + i * 0.13, 0.665));
+        g.add(mesh(SPH(0.02, 4, 3), mat('#8a9199'), 0.4, 0.22 + i * 0.13, 0.66));
       }
-      const fan = mesh(CYL(0.2, 0.2, 0.06, 6), dark, 0.28, 0.46, -0.67);
+      g.add(mesh(BOX(0.5, 0.3, 0.03), texturedMat('#ffffff', 'grate'), -0.14, 0.5, 0.665));
+      g.add(mesh(BOX(0.24, 0.12, 0.025), texturedMat('#d9a51f', 'metal'), 0.26, 0.48, 0.665));
+      // Fuel cap and a brass gauge on the top cover.
+      g.add(mesh(CYL(0.075, 0.085, 0.09, 8), texturedMat('#c08a3a', 'metal'), 0.3, 0.89, 0.42));
+      const gauge = mesh(CYL(0.075, 0.075, 0.05, 10), steel, -0.26, 0.88, 0.4);
+      gauge.rotation.x = Math.PI / 2;
+      g.add(gauge);
+      const face = mesh(CYL(0.058, 0.058, 0.02, 10), mat('#e8e2d2'), -0.26, 0.88, 0.43);
+      face.rotation.x = Math.PI / 2;
+      g.add(face);
+      const fan = mesh(CYL(0.2, 0.2, 0.06, 6), texturedMat('#26262c', 'grate'), 0.28, 0.46, -0.67);
       fan.rotation.x = Math.PI / 2;
       g.add(fan);
       extras.animated.push(fan);
-      const pipe = mesh(CYL(0.07, 0.08, 0.55, 6), metal, -0.32, 1.0, -0.42);
+      const pipe = mesh(CYL(0.07, 0.08, 0.55, 6), steel, -0.32, 1.0, -0.42);
       g.add(pipe);
+      const muffler = mesh(CYL(0.11, 0.11, 0.3, 8), texturedMat('#3a3532', 'rust'), -0.32, 1.24, -0.42);
+      g.add(muffler);
+      // Heavy cable looping from the generator to the front box.
+      const cable = mesh(TORUS(0.2, 0.03, 10), texturedMat('#1e1c20', 'leather'), 0.3, 0.3, 0.62);
+      cable.rotation.y = Math.PI / 2;
+      g.add(cable);
       const light = mesh(SPH(0.055, 5, 3), mat('#7fd0e8', { emissive: '#7fd0e8', emissiveIntensity: 2 }), 0.3, 0.66, 0.66);
       g.add(light);
       extras.animated.push(light);
@@ -1159,16 +1954,50 @@ export function buildStructure(kind, level = 1) {
     case 'camera': {
       const bracket = mesh(BOX(0.1, 0.1, 0.34), dark, 0, 0.2, 0);
       g.add(bracket);
-      const mount = mesh(BOX(0.12, 0.34, 0.12), metal, 0, 0.02, 0);
+      const mount = mesh(BOX(0.12, 0.34, 0.12), texturedMat('#5a6068', 'metal'), 0, 0.02, 0);
       g.add(mount);
-      const camBody = mesh(BOX(0.24, 0.2, 0.4), mat('#3c4048'), 0, 0.22, 0.2);
+      const camBody = mesh(BOX(0.24, 0.2, 0.4), texturedMat('#3c4048', 'metal'), 0, 0.22, 0.2);
       g.add(camBody);
-      const lens = mesh(CYL(0.07, 0.08, 0.07, 6), mat('#c8382f', { emissive: '#c8382f', emissiveIntensity: 1.6 }), 0, 0.22, 0.42);
+      // Sun hood, lens bezel, status LEDs, rear connector and an antenna.
+      const hood = mesh(BOX(0.3, 0.03, 0.16), texturedMat('#2c3038', 'metal'), 0, 0.33, 0.38);
+      g.add(hood);
+      const bezel = mesh(CYL(0.095, 0.095, 0.05, 10), texturedMat('#20242a', 'metal'), 0, 0.22, 0.41);
+      bezel.rotation.x = Math.PI / 2;
+      g.add(bezel);
+      const lens = mesh(CYL(0.07, 0.08, 0.07, 8), mat('#c8382f', { emissive: '#c8382f', emissiveIntensity: 1.6 }), 0, 0.22, 0.44);
       lens.rotation.x = Math.PI / 2;
       g.add(lens);
+      const ring = mesh(TORUS(0.075, 0.014, 10), mat('#9aa2ac'), 0, 0.22, 0.47);
+      g.add(ring);
+      g.add(mesh(CYL(0.04, 0.05, 0.06, 6), texturedMat('#2c3038', 'metal'), 0.3, 0.26, 0.45));
+      const antenna = mesh(CYL(0.012, 0.016, 0.44, 5), mat('#2a2e34'), -0.2, 0.2, -0.36);
+      antenna.rotation.x = -0.5;
+      g.add(antenna);
+      for (const sy of [0.16, 0.28]) g.add(mesh(SPH(0.016, 4, 3), mat('#8a9199'), 0.12, sy, -0.02));
       const led = mesh(SPH(0.022, 4, 3), mat('#7fffc8', { emissive: '#7fffc8', emissiveIntensity: 2 }), 0.08, 0.3, 0.36);
       g.add(led);
       extras.animated.push(led);
+      break;
+    }
+    case 'diamondSwitch': {
+      // Diamond Door lever console: pedestal, lever arm and faceted gem light.
+      g.add(mesh(BOX(1.02, 0.12, 0.82), dark, 0, 0.06, 0));
+      g.add(mesh(BOX(0.62, 0.7, 0.46), mat('#3a4048'), 0, 0.47, 0));
+      g.add(mesh(BOX(0.52, 0.34, 0.04), mat('#1f2a33'), 0, 0.62, 0.24));
+      g.add(mesh(BOX(0.44, 0.06, 0.05), mat('#c8d4dc'), 0, 0.48, 0.25));
+      const gem = mesh(ICO(0.16), mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 0.4 }), 0, 1.0, 0.04);
+      gem.scale.set(0.85, 1.15, 0.85);
+      g.add(gem);
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.7, 0.2);
+      const lever = mesh(CYL(0.03, 0.045, 0.4, 6), metal, 0, 0.2, 0);
+      pivot.add(lever);
+      pivot.add(mesh(SPH(0.075, 6, 4), mat('#e8a743', { emissive: '#e8a743', emissiveIntensity: 1.2 }), 0, 0.42, 0));
+      pivot.rotation.x = -0.55;
+      g.add(pivot);
+      extras.lever = pivot;
+      extras.gem = gem;
+      extras.animated.push(gem);
       break;
     }
     case 'repairStation': {
@@ -1215,6 +2044,58 @@ export function buildStructure(kind, level = 1) {
       extras.animated.push(screen);
       break;
     }
+    case 'healthStation': {
+      // White-and-jade recovery pod with a glowing cross and charge tank.
+      g.add(mesh(BOX(1.05, 0.14, 0.78), mat('#3b4248'), 0, 0.07, 0));
+      g.add(mesh(BOX(0.84, 1.1, 0.62), mat('#cfd6d2'), 0, 0.68, 0));
+      g.add(mesh(BOX(0.72, 0.42, 0.06), mat('#1f3a34'), 0, 0.95, 0.34));
+      g.add(mesh(BOX(0.12, 0.42, 0.05), mat('#7fffc8', { emissive: '#4fd6a0', emissiveIntensity: 1.5 }), 0, 1.05, 0.38));
+      g.add(mesh(BOX(0.36, 0.12, 0.05), mat('#7fffc8', { emissive: '#4fd6a0', emissiveIntensity: 1.5 }), 0, 1.05, 0.38));
+      const tank = mesh(CYL(0.16, 0.16, 0.6, 8), mat('#8fd6b8', { emissive: '#4fb890', emissiveIntensity: 0.8, transparent: true, opacity: 0.86 }), 0.58, 0.55, 0.1);
+      g.add(tank);
+      g.add(mesh(CYL(0.2, 0.2, 0.08, 8), metal, 0.58, 0.88, 0.1));
+      const light = mesh(SPH(0.07, 5, 3), mat('#b8ffe0', { emissive: '#8fd6b8', emissiveIntensity: 2 }), 0, 1.36, 0.2);
+      g.add(light);
+      extras.animated.push(light, tank);
+      break;
+    }
+    case 'oreMiningStation': {
+      // Iron drill rig with a rock hopper and amber ore glow.
+      g.add(mesh(BOX(1.2, 0.18, 1.0), mat('#33373d'), 0, 0.09, 0));
+      g.add(mesh(CYL(0.34, 0.42, 0.86, 8), mat('#5c4a3c'), 0, 0.55, 0));
+      g.add(mesh(BOX(0.66, 0.22, 0.66), mat('#7a3a2a'), 0, 1.04, 0));
+      const drill = mesh(CYL(0.16, 0.04, 0.8, 6), metal, 0, 1.55, 0);
+      g.add(drill);
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3;
+        g.add(mesh(BOX(0.08, 1.5, 0.08), mat('#4a4f56'), Math.cos(a) * 0.52, 0.8, Math.sin(a) * 0.52));
+      }
+      g.add(mesh(BOX(0.56, 0.18, 0.5), mat('#3a3d42'), 0.56, 0.3, 0.25));
+      for (let i = 0; i < 4; i++) g.add(mesh(SPH(0.11, 5, 4), mat('#d9864a', { emissive: '#8a4a1a', emissiveIntensity: 0.7 }), 0.4 + (i % 2) * 0.28, 0.44 + Math.floor(i / 2) * 0.14, 0.25 + (i % 2) * 0.12));
+      const oreGlow = mesh(SPH(0.09, 5, 4), mat('#ffb347', { emissive: '#ff9a2e', emissiveIntensity: 2 }), 0, 1.3, 0.3);
+      g.add(oreGlow);
+      extras.animated.push(drill, oreGlow);
+      extras.drill = drill;
+      break;
+    }
+    case 'academy': {
+      // Gothic lecture hall: stone plinth, four pillars, an open tome and floating research crystal.
+      g.add(mesh(CYL(0.92, 1.02, 0.14, 8), mat('#343038'), 0, 0.07, 0));
+      g.add(mesh(CYL(0.72, 0.8, 0.16, 8), mat('#4a3a42'), 0, 0.22, 0));
+      for (const [x, z] of [[-0.62, -0.42], [0.62, -0.42], [-0.62, 0.42], [0.62, 0.42]]) {
+        g.add(mesh(BOX(0.14, 1.34, 0.14), mat('#5a5258'), x, 0.84, z));
+        g.add(mesh(CONE(0.13, 0.28, 4), mat('#c9a24a', { emissive: '#6a4a12', emissiveIntensity: 0.4 }), x, 1.65, z));
+      }
+      g.add(mesh(BOX(1.42, 0.14, 1.0), mat('#3d3640'), 0, 1.52, 0));
+      g.add(mesh(BOX(0.84, 0.08, 0.56), mat('#e0d6bd'), 0, 1.67, 0.04, 0, 0, 0));
+      g.add(mesh(BOX(0.1, 0.05, 0.56), mat('#7a2a32'), 0, 1.72, 0.04));
+      const crystal = mesh(SPH(0.17, 6, 4), mat('#b8a0ff', { emissive: '#8a6aff', emissiveIntensity: 2.1 }), 0, 2.08, 0);
+      g.add(crystal);
+      g.add(mesh(SPH(0.08, 4, 3), mat('#ffffff', { emissive: '#b8a0ff', emissiveIntensity: 2.4 }), 0, 2.38, 0));
+      extras.animated.push(crystal);
+      extras.crystal = crystal;
+      break;
+    }
     case 'alarm': {
       const box = mesh(BOX(0.26, 0.3, 0.14), mat('#8a2f26'), 0, 0.22, 0);
       g.add(box);
@@ -1222,6 +2103,140 @@ export function buildStructure(kind, level = 1) {
       g.add(dome);
       extras.animated.push(dome);
       extras.dome = dome;
+      break;
+    }
+    case 'frostTurret': {
+      const iceMat = mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 1.5 });
+      g.add(mesh(CYL(0.44, 0.58, 0.24, 7), mat('#2f3f4c'), 0, 0.12, 0));
+      const ring = mesh(TORUS(0.5, 0.04, 14), iceMat, 0, 0.13, 0);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      extras.animated.push(ring);
+      const head = new THREE.Group();
+      head.position.y = 0.78;
+      g.add(head);
+      head.add(mesh(BOX(0.32, 0.26, 0.5), mat('#3b5668'), 0, 0.12, 0.08));
+      for (const side of [-1, 1]) {
+        const barrel = mesh(CYL(0.055, 0.07, 0.85, 6), mat('#9fc4d8'), side * 0.11, 0.2, 0.5);
+        barrel.rotation.x = Math.PI / 2;
+        head.add(barrel);
+      }
+      const core = mesh(SPH(0.13, 6, 4), iceMat, 0, 0.38, -0.02);
+      head.add(core);
+      extras.animated.push(core);
+      extras.head = head;
+      break;
+    }
+    case 'railTurret': {
+      const coilMat = mat('#c8a0ff', { emissive: '#9a6cff', emissiveIntensity: 1.6 });
+      g.add(mesh(CYL(0.46, 0.62, 0.26, 8), mat('#343a44'), 0, 0.13, 0));
+      const ring = mesh(TORUS(0.54, 0.04, 16), coilMat, 0, 0.14, 0);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      extras.animated.push(ring);
+      const head = new THREE.Group();
+      head.position.y = 0.82;
+      g.add(head);
+      head.add(mesh(BOX(0.38, 0.26, 0.62), mat('#4a5058'), 0, 0.1, 0.12));
+      for (const side of [-1, 1]) {
+        head.add(mesh(BOX(0.07, 0.1, 1.15), mat('#aab4c0'), side * 0.14, 0.2, 0.72));
+        head.add(mesh(TORUS(0.12, 0.025, 10), coilMat, side * 0.14, 0.2, 0.42));
+      }
+      const core = mesh(SPH(0.11, 6, 4), coilMat, 0, 0.34, 0.1);
+      head.add(core);
+      extras.animated.push(core);
+      extras.head = head;
+      break;
+    }
+    case 'spikeTrap': {
+      const iron = texturedMat('#3a3d42', 'metal');
+      const rimMat = texturedMat('#6c6f76', 'metal');
+      const nailMat = mat('#8a9199');
+      g.add(mesh(CYL(1.03, 1.06, 0.035, 10), texturedMat('#ffffff', 'hazard'), 0, 0.018, 0));
+      g.add(mesh(CYL(0.98, 0.98, 0.05, 10), iron, 0, 0.04, 0));
+      const rim = mesh(TORUS(0.92, 0.045, 12), rimMat, 0, 0.075, 0);
+      rim.rotation.x = Math.PI / 2;
+      g.add(rim);
+      // Hinge bars, centre pivot block and rim bolts for the spring plate.
+      g.add(mesh(BOX(1.5, 0.03, 0.08), rimMat, 0, 0.07, 0.42));
+      g.add(mesh(BOX(1.5, 0.03, 0.08), rimMat, 0, 0.07, -0.42));
+      g.add(mesh(BOX(0.16, 0.05, 0.16), iron, 0, 0.07, 0));
+      for (const sx of [-0.7, 0.7]) for (const sz of [-0.42, 0.42]) g.add(mesh(CYL(0.05, 0.05, 0.09, 6), rimMat, sx, 0.075, sz));
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        g.add(mesh(SPH(0.026, 4, 3), nailMat, Math.cos(a) * 0.86, 0.09, Math.sin(a) * 0.86));
+      }
+      const spikes = new THREE.Group();
+      const spikeMat = texturedMat('#b7bcc4', 'metal');
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2;
+        const r = i === 0 ? 0 : 0.5;
+        const spike = mesh(CONE(0.07, 0.24, 4), spikeMat, Math.cos(a) * r, 0.15, Math.sin(a) * r);
+        spikes.add(spike);
+        spikes.add(mesh(CYL(0.04, 0.05, 0.04, 6), iron, Math.cos(a) * r, 0.085, Math.sin(a) * r));
+      }
+      g.add(spikes);
+      extras.spikes = spikes;
+      break;
+    }
+    case 'flameTrap': {
+      const iron = texturedMat('#332c28', 'metal');
+      const nozzle = texturedMat('#6a655c', 'metal');
+      g.add(mesh(CYL(1.0, 1.03, 0.035, 10), texturedMat('#ffffff', 'hazard'), 0, 0.018, 0));
+      g.add(mesh(CYL(0.95, 0.95, 0.06, 10), texturedMat('#2a2522', 'grate'), 0, 0.045, 0));
+      const ring = mesh(TORUS(0.86, 0.05, 12), mat('#ff8a3d', { emissive: '#ff6a1e', emissiveIntensity: 1.2 }), 0, 0.08, 0);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      // Fuel manifold ring with four brass burner nozzles and pressure cans.
+      const manifold = mesh(TORUS(0.42, 0.03, 12), iron, 0, 0.11, 0);
+      manifold.rotation.x = Math.PI / 2;
+      g.add(manifold);
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4;
+        const px = Math.cos(a) * 0.42, pz = Math.sin(a) * 0.42;
+        g.add(mesh(CYL(0.085, 0.11, 0.2, 8), nozzle, px, 0.14, pz));
+        const collar = mesh(TORUS(0.085, 0.024, 8), texturedMat('#c08a3a', 'metal'), px, 0.24, pz);
+        collar.rotation.x = Math.PI / 2;
+        g.add(collar);
+      }
+      const core = mesh(SPH(0.2, 7, 5), mat('#ffb347', { emissive: '#ff7a1e', emissiveIntensity: 2.0 }), 0, 0.18, 0);
+      g.add(core);
+      extras.animated.push(core);
+      extras.fireCore = core;
+      break;
+    }
+    case 'motionSensor': {
+      g.add(mesh(CYL(0.28, 0.34, 0.16, 8), mat('#3a4048'), 0, 0.08, 0));
+      g.add(mesh(CYL(0.07, 0.08, 0.72, 6), mat('#5a626c'), 0, 0.46, 0));
+      const head = new THREE.Group();
+      head.position.y = 0.92;
+      g.add(head);
+      const dish = mesh(CYL(0.24, 0.2, 0.1, 10), mat('#6fd6c3', { emissive: '#3f9a8a', emissiveIntensity: 1.2 }), 0, 0.06, 0);
+      dish.rotation.x = Math.PI / 2;
+      head.add(dish);
+      const lamp = mesh(SPH(0.085, 6, 4), mat('#dff8ff', { emissive: '#8fe8ff', emissiveIntensity: 2.0 }), 0, 0.18, 0.12);
+      head.add(lamp);
+      extras.animated.push(lamp);
+      extras.head = head;
+      extras.lamp = lamp;
+      break;
+    }
+    case 'strobeLight': {
+      g.add(mesh(CYL(0.24, 0.3, 0.14, 8), mat('#343a44'), 0, 0.07, 0));
+      g.add(mesh(CYL(0.06, 0.07, 0.95, 6), mat('#5a626c'), 0, 0.56, 0));
+      const lamp = mesh(SPH(0.17, 8, 6), mat('#e8fbff', { emissive: '#9fe8ff', emissiveIntensity: 1.8 }), 0, 1.08, 0);
+      g.add(lamp);
+      extras.animated.push(lamp);
+      const spin = new THREE.Group();
+      spin.position.y = 1.08;
+      for (let i = 0; i < 3; i++) {
+        const bar = mesh(BOX(0.5, 0.05, 0.05), mat('#c8d4dc'), 0, 0, 0);
+        bar.rotation.y = (i / 3) * Math.PI;
+        spin.add(bar);
+      }
+      g.add(spin);
+      extras.lamp = lamp;
+      extras.spin = spin;
       break;
     }
     case 'copperOre':
@@ -1280,10 +2295,297 @@ export function buildStructure(kind, level = 1) {
       extras.animated.push(core);
       break;
     }
+    case 'guardHelper':
+    case 'assaultHelper': {
+      const helper = buildHelperModel(modelKind === 'guardHelper' ? 'guard' : 'assault', Math.max(1, Math.round(Number(level) || 1)));
+      g.add(helper);
+      if (helper.userData.helperRig) extras.helperRig = helper.userData.helperRig;
+      break;
+    }
+    case 'armory': {
+      // Armor stand and weapon rack. Every upgrade adds better gear and more light.
+      const lvl = Math.max(1, Math.round(Number(level) || 1));
+      const tier = Math.min(5, lvl);
+      const plateCols = ['#6a4a32', '#8a6a3a', '#9aa4ae', '#c9a23a', '#b8a0ff'];
+      g.add(mesh(CYL(0.78, 0.9, 0.12, 8), mat('#34383f'), 0, 0.06, 0));
+      g.add(mesh(BOX(1.14, 0.16, 0.5), wood, 0, 0.86, -0.42));
+      for (const x of [-0.52, 0.52]) g.add(mesh(BOX(0.1, 1.7, 0.1), wood, x, 0.86, -0.42));
+      g.add(mesh(CYL(0.09, 0.11, 0.72, 6), wood, 0, 0.66, 0.25));
+      g.add(mesh(BOX(0.52, 0.56, 0.3), mat(plateCols[tier - 1]), 0, 1.2, 0.25));
+      g.add(mesh(BOX(0.32, 0.16, 0.3), mat('#d8dde0'), 0, 1.62, 0.25));
+      for (const x of [-0.3, 0.3]) g.add(mesh(BOX(0.14, 0.38, 0.16), mat(plateCols[tier - 1]), x, 1.32, 0.25));
+      for (let i = 0; i < tier; i++) {
+        const w = mesh(BOX(0.07, 0.78 + i * 0.05, 0.14), mat(i === 4 ? '#9fe8ff' : '#aab4c0'), -0.36 + (i % 3) * 0.36, 1.06, -0.45 + Math.floor(i / 3) * 0.2);
+        w.rotation.z = -0.16 + i * 0.09;
+        g.add(w);
+      }
+      const lamp = mesh(SPH(0.09, 6, 4), mat('#ffd27a', { emissive: '#ffd27a', emissiveIntensity: 1.1 + tier * 0.28 }), 0, 1.98, -0.2);
+      g.add(lamp);
+      extras.animated.push(lamp);
+      extras.lamp = lamp;
+      break;
+    }
+    case 'computerStation': {
+      // Hidden terminal: old desk, bulky monitor with glowing code, tower and cable.
+      g.add(mesh(BOX(1.24, 0.1, 0.66), mat('#2c2a30'), 0, 0.76, 0));
+      for (const [x, z] of [[-0.54, -0.26], [0.54, -0.26], [-0.54, 0.26], [0.54, 0.26]]) {
+        g.add(mesh(BOX(0.08, 0.74, 0.08), mat('#4a464e'), x, 0.37, z));
+      }
+      const tower = mesh(BOX(0.26, 0.56, 0.42), mat('#3b3548'), 0.62, 0.32, 0.1);
+      g.add(tower);
+      g.add(mesh(BOX(0.2, 0.04, 0.02), mat('#8fe8ff', { emissive: '#4fc8e8', emissiveIntensity: 1.8 }), 0.62, 0.5, 0.32));
+      g.add(mesh(BOX(0.6, 0.46, 0.12), mat('#1b1a22'), 0, 1.05, -0.12));
+      const screen = mesh(BOX(0.5, 0.36, 0.03), mat('#7fffe0', { emissive: '#3fd6b8', emissiveIntensity: 1.6 }), 0, 1.05, -0.05);
+      g.add(screen);
+      g.add(mesh(BOX(0.12, 0.16, 0.1), mat('#2a2830'), 0, 0.88, -0.12));
+      for (let i = 0; i < 3; i++) g.add(mesh(BOX(0.1, 0.015, 0.02), mat('#0f2a26'), -0.14 + i * 0.14, 1.1 - i * 0.06, -0.02));
+      g.add(mesh(BOX(0.5, 0.03, 0.22), mat('#d8d2c4'), 0, 0.82, 0.26));
+      g.add(mesh(BOX(0.04, 0.34, 0.6), mat('#3b3548'), -0.64, 0.28, 0.1, 0, 0, 0.2));
+      extras.animated.push(screen);
+      break;
+    }
+    case 'cursedStation': {
+      // Wayne's cursed font: dark stone basin, blood bowl and a floating violet crystal.
+      g.add(mesh(new THREE.CylinderGeometry(0.55, 0.68, 0.22, 12), mat('#2c2338'), 0, 0.11, 0));
+      g.add(mesh(new THREE.CylinderGeometry(0.38, 0.46, 0.62, 10), mat('#3b2d4e'), 0, 0.52, 0));
+      g.add(mesh(new THREE.CylinderGeometry(0.5, 0.32, 0.3, 12), mat('#4a3a60'), 0, 0.98, 0));
+      const blood = mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 12), mat('#c8382f', { emissive: '#ff4a3a', emissiveIntensity: 1.5 }), 0, 1.15, 0);
+      g.add(blood);
+      const crystal = mesh(new THREE.OctahedronGeometry(0.3, 0), mat('#c98bff', { emissive: '#a45cff', emissiveIntensity: 2 }), 0, 1.62, 0);
+      g.add(crystal);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        g.add(mesh(BOX(0.12, 0.34, 0.12), mat('#3b2d4e'), Math.sin(a) * 0.48, 0.28, Math.cos(a) * 0.48));
+      }
+      extras.crystal = crystal;
+      extras.blood = blood;
+      extras.animated.push(crystal);
+      break;
+    }
     default:
       g.add(mesh(BOX(0.8, 0.8, 0.8), metal, 0, 0.4, 0));
   }
   g.userData.extras = extras;
+  return g;
+}
+
+const HELPER_GUN_LENGTHS = { pistol: 0.36, smg: 0.62, assaultRifle: 0.85, lmg: 0.95 };
+
+/** Wrap a library gun so the barrel points along +Z and the grip sits near the hand. */
+function buildHelperGunMount(gun) {
+  if (!gun || !ModelLibrary.has(gun.model)) return null;
+  const gm = ModelLibrary.get(gun.model);
+  if (!gm) return null;
+  const holder = new THREE.Group();
+  holder.add(gm);
+  const bounds = ModelLibrary.bounds(holder, true);
+  if (!bounds) return null;
+  const size = bounds.getSize(new THREE.Vector3());
+  if (size.z >= size.x && size.z >= size.y) gm.rotation.y = Math.PI / 2;
+  else if (size.y > size.x && size.y > size.z) gm.rotation.z = -Math.PI / 2;
+  const len = HELPER_GUN_LENGTHS[gun.id] || 0.7;
+  if (!ModelLibrary.fit(holder, { w: len, h: 0.3, d: 0.14 }, { tight: true })) return null;
+  // Fit rests the gun on y = 0. Centre its body on the mount, then slide it
+  // forward so the grip sits near the palm when the barrel points along +Z.
+  const fitted = ModelLibrary.bounds(holder, true);
+  const midY = fitted ? (fitted.min.y + fitted.max.y) / 2 : 0.15;
+  holder.rotation.y = -Math.PI / 2;
+  holder.position.set(0, -midY, len * 0.2);
+  const mount = new THREE.Group();
+  mount.name = 'helperGun';
+  mount.add(holder);
+  return mount;
+}
+
+const _helperHandV = new THREE.Vector3();
+
+/** Realistic skinned helper: a human figure with walk, run, aim and idle animation. */
+class HelperRig {
+  constructor(type, tier = 1) {
+    this.type = type;
+    this.group = new THREE.Group();
+    this.group.name = 'helperRig';
+    this.attacking = false;
+    this.phase = Math.random() * 6;
+    const key = helperModelKey(type);
+    const model = ModelLibrary.get(key, { lod: true });
+    this.model = model;
+    try { enhanceCharacterMaterials(model, { role: type === 'guard' ? 'Guardian' : 'Cursed' }); } catch { /* keep the model as loaded */ }
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    if (!box.isEmpty()) {
+      const c = box.getCenter(new THREE.Vector3());
+      model.position.set(-c.x, -box.min.y, -c.z);
+    }
+    this.group.add(model);
+    this.hands = findHandBones(model);
+    this.clips = ModelLibrary.entry(key)?.clips || [];
+    this.mixer = this.clips.length ? new THREE.AnimationMixer(model) : null;
+    this.actions = {};
+    this.current = null;
+    if (this.mixer) {
+      for (const clip of this.clips) {
+        const name = String(clip.name || '').toLowerCase();
+        if (name) this.actions[name] = this.mixer.clipAction(clip);
+      }
+    }
+    this._loop('idle', 1);
+    const gun = armoryGunFor(Math.max(0, tier - 1));
+    const mount = buildHelperGunMount(gun);
+    if (mount) { this.gunMount = mount; this.group.add(mount); }
+  }
+
+  _loop(name, timeScale = 1) {
+    const a = this.actions[name];
+    if (!a) return false;
+    a.timeScale = timeScale;
+    if (this.current === a) return true;
+    a.setLoop(THREE.LoopRepeat, Infinity);
+    a.clampWhenFinished = false;
+    a.reset().play();
+    if (this.current) a.crossFadeFrom(this.current, 0.18, false);
+    this.current = a;
+    return true;
+  }
+
+  _placeGun() {
+    const mount = this.gunMount;
+    if (!mount) return;
+    const hand = this.hands?.R;
+    if (!hand) { mount.position.set(0.3, 1.0, 0.18); return; }
+    this.group.updateMatrixWorld(true);
+    hand.getWorldPosition(_helperHandV);
+    this.group.worldToLocal(_helperHandV);
+    // Keep the barrel forward (+Z) from the palm. The aim pose lifts the hand
+    // to chest height, so the gun follows the arm during the attack.
+    mount.position.set(_helperHandV.x + 0.02, _helperHandV.y - 0.03, _helperHandV.z + 0.01);
+    mount.rotation.set(-0.04 - (this.attacking ? 0.05 : 0), 0, 0);
+  }
+
+  update(dt, state = {}) {
+    const moving = Boolean(state.moving);
+    const speed = Math.max(0, Number(state.speed) || 4);
+    this.attacking = Boolean(state.attacking) && !moving;
+    this.phase += dt;
+    if (this.mixer) {
+      if (this.attacking) this._loop('grasp', 1.5);
+      else if (moving) {
+        const rate = clamp(speed / 4.6, 0.55, 1.7);
+        if (!this._loop('run', rate)) this._loop('walk', rate);
+      } else this._loop('idle', 1);
+      this.mixer.update(dt);
+    }
+    this._placeGun();
+  }
+}
+
+/** Helper figure. Defenders and Assault Team use real human models; a blocky figure is the last fallback. */
+function buildHelperModel(type, tier = 1) {
+  const g = new THREE.Group();
+  const t = Math.max(1, Math.round(Number(tier) || 1));
+  const armoryLvl = Math.max(0, t - 1);
+  const gun = armoryGunFor(armoryLvl);
+  if (ModelLibrary.has(helperModelKey(type))) {
+    const rig = new HelperRig(type, t);
+    if (rig.model) {
+      g.add(rig.group);
+      g.userData.helperRig = rig;
+      return g;
+    }
+  }
+  const armorCols = ['#6a4a32', '#8a6a3a', '#9aa4ae', '#c9a23a', '#b8a0ff'];
+  const trimCols = ['#3e2c1e', '#a8742c', '#d8dde4', '#f0c96a', '#9fe8ff'];
+  const idx = Math.min(armorCols.length - 1, t - 1);
+  const armorCol = armorCols[idx];
+  const trimCol = trimCols[idx];
+  const armor = mat(armorCol, { emissive: t >= 5 ? trimCol : '#000000', emissiveIntensity: t >= 5 ? 0.45 + (t - 5) * 0.2 : 0 });
+  const trim = mat(trimCol, { emissive: trimCol, emissiveIntensity: 0.35 });
+  const bladeMat = mat(trimCol, { emissive: trimCol, emissiveIntensity: t >= 5 ? 1.4 : 0.2 });
+  const cloth = mat(type === 'guard' ? '#3a4a58' : '#5a3030');
+  const skin = mat('#c99b76');
+  const dark = mat('#1f1c1a');
+  // Fallback figure: Armory LV 10+ adds the pack body armor and a library gun.
+  const addLibraryGun = () => {
+    const mount = buildHelperGunMount(gun);
+    if (!mount) return false;
+    mount.position.set(0.34, 1.0, 0.3);
+    g.add(mount);
+    return true;
+  };
+  if (armoryLvl >= ARMORY_GUN_LEVEL && ModelLibrary.has(HELPER_ARMOR_MODEL)) {
+    const body = ModelLibrary.get(HELPER_ARMOR_MODEL);
+    if (body && ModelLibrary.fit(body, { w: 0.78, h: 1.82, d: 1.08 }, { tight: true })) {
+      g.add(body);
+      addLibraryGun();
+      return g;
+    }
+  }
+  g.add(mesh(BOX(0.17, 0.5, 0.2), cloth, -0.14, 0.42, 0));
+  g.add(mesh(BOX(0.17, 0.5, 0.2), cloth, 0.14, 0.42, 0));
+  g.add(mesh(BOX(0.22, 0.12, 0.28), dark, -0.14, 0.06, 0.02));
+  g.add(mesh(BOX(0.22, 0.12, 0.28), dark, 0.14, 0.06, 0.02));
+  g.add(mesh(BOX(0.48, 0.52, 0.3), cloth, 0, 0.92, 0));
+  g.add(mesh(BOX(0.54, 0.36, 0.36), armor, 0, 0.98, 0));
+  g.add(mesh(BOX(0.58, 0.08, 0.38), trim, 0, 1.18, 0));
+  if (t >= 2) g.add(mesh(BOX(0.42, 0.06, 0.4), trim, 0, 0.74, 0));
+  if (t >= 3) {
+    g.add(mesh(BOX(0.2, 0.18, 0.3), armor, -0.35, 1.16, 0));
+    g.add(mesh(BOX(0.2, 0.18, 0.3), armor, 0.35, 1.16, 0));
+  }
+  if (t >= 4) {
+    g.add(mesh(BOX(0.08, 0.5, 0.42), trim, 0, 0.6, 0));
+    g.add(mesh(BOX(0.6, 0.06, 0.4), trim, 0, 0.88, 0));
+  }
+  g.add(mesh(BOX(0.26, 0.26, 0.26), skin, 0, 1.44, 0));
+  g.add(mesh(BOX(0.32, 0.16, 0.32), armor, 0, 1.6, 0));
+  g.add(mesh(BOX(0.34, 0.06, 0.34), trim, 0, 1.53, 0));
+  if (t >= 3) g.add(mesh(BOX(0.1, 0.3, 0.12), trim, 0, 1.76, 0));
+  if (t >= 5) {
+    const core = mesh(SPH(0.1, 6, 4), bladeMat, 0, 1.08, 0.2);
+    g.add(core);
+    const ring = mesh(TORUS(0.48, 0.028, 12), trim, 0, 0.05, 0);
+    ring.rotation.x = Math.PI / 2;
+    g.add(ring);
+    // Higher Armory levels add more armor spikes, so every upgrade changes the model.
+    const spikes = Math.min(6, t - 4);
+    for (let i = 0; i < spikes; i++) {
+      const a = (i / Math.max(1, spikes)) * Math.PI * 2;
+      g.add(mesh(CONE(0.055, 0.2, 4), trim, Math.cos(a) * 0.25, 1.34, Math.sin(a) * 0.25));
+    }
+  }
+  g.add(mesh(BOX(0.13, 0.42, 0.15), cloth, -0.33, 0.94, 0));
+  g.add(mesh(BOX(0.13, 0.42, 0.15), cloth, 0.33, 0.94, 0));
+  g.add(mesh(BOX(0.18, 0.18, 0.22), armor, -0.34, 1.14, 0.02));
+  g.add(mesh(BOX(0.18, 0.18, 0.22), armor, 0.34, 1.14, 0.02));
+  const weapon = new THREE.Group();
+  weapon.position.set(0.4, 0.9, 0.14);
+  if (type === 'guard') {
+    const shield = mesh(BOX(0.07, 0.52, 0.4), armor, -0.42, 0.96, 0.18);
+    shield.rotation.z = 0.12;
+    g.add(shield);
+    g.add(mesh(BOX(0.035, 0.34, 0.09), trim, -0.47, 0.96, 0.2));
+    if (t <= 1) {
+      weapon.add(mesh(CYL(0.03, 0.05, 0.62, 5), mat('#6a4a2e'), 0, 0.26, 0));
+      weapon.add(mesh(BOX(0.18, 0.18, 0.18), dark, 0, 0.6, 0));
+    } else {
+      weapon.add(mesh(CYL(0.025, 0.03, 0.2, 5), dark, 0, 0.06, 0));
+      const len = 0.5 + (t - 2) * 0.13;
+      weapon.add(mesh(BOX(0.07, len, 0.13 + (t >= 4 ? 0.07 : 0)), bladeMat, 0, 0.18 + len / 2, 0));
+      if (t >= 3) weapon.add(mesh(BOX(0.28, 0.08, 0.08), trim, 0, 0.2, 0));
+    }
+  } else {
+    weapon.add(mesh(CYL(0.03, 0.038, 0.85 + (t >= 3 ? 0.22 : 0), 5), dark, 0, 0.32, 0));
+    if (t <= 2) {
+      weapon.add(mesh(BOX(0.32, 0.22, 0.11), bladeMat, 0, 0.72, 0.02));
+    } else {
+      weapon.add(mesh(BOX(0.44 + (t - 3) * 0.08, 0.3, 0.11), bladeMat, 0.04, 0.76, 0.02));
+      weapon.add(mesh(BOX(0.13, 0.4, 0.09), trim, 0.25, 0.76, 0.02));
+    }
+    if (t >= 4) weapon.add(mesh(SPH(0.08, 5, 3), trim, 0, 0.9, 0.05));
+  }
+  if (armoryLvl >= ARMORY_GUN_LEVEL && addLibraryGun()) return g;
+  weapon.rotation.z = -0.25;
+  g.add(weapon);
   return g;
 }
 
@@ -1426,22 +2728,25 @@ const SURVIVOR_MODEL = {
   vera: { key: 'char:vera', size: [0.95, 1.0, 0.95] },        // flight jacket, lean 1.72 m
   bram: { key: 'char:bram', size: [1.09, 1.01, 1.09] },       // white beard, rain jacket, stocky 1.78 m
   nia: { key: 'char:nia', size: [0.94, 0.95, 0.94] },         // athlete, light 1.63 m
-  kestrel: { key: 'char:kestrel', size: [0.96, 1.01, 0.96] }, // shaved head, techwear, tall lean 1.84 m
-  // Original skinned models built for Haunte Hall (CC0): unique mesh, rig and
-  // idle/walk/run/grasp clips per survivor, authored by scripts/build-survivor-models.mjs.
-  shawn: { key: 'char:shawn', size: [0.92, 0.92, 0.92] },   // broker: slate coat, gold trim, wide-brim hat
-  tiff: { key: 'char:tiff', size: [0.96, 0.96, 0.96] },     // bruiser: broad shoulders, wraps, ponytail
-  jess: { key: 'char:jess', size: [0.95, 0.95, 0.95] },     // guardian: pauldrons, helm, tower shield
-  wayne: { key: 'char:wayne', size: [0.94, 0.94, 0.94] }    // cursed: gaunt hooded cloak, cyan shards
+  kestrel: { key: 'char:kestrel', size: [1.0, 1.04, 1.0] },    // researcher: grey curls, glasses, teal knit, white lab coat 1.72 m
+  // Shawn, Tiff, Jess and Wayne use real human figures with faces and clothes
+  // (CC0 Grab3D rigs). Shawn and Tiff have their own figures, Wayne's cursed
+  // techwear figure is its own model (char:cursed) so it is no longer shared
+  // with Kestrel, and Jess keeps the tinted Sable figure. The earlier original
+  // low-poly skinned models stay as fallback in SURVIVOR_MODEL_FALLBACK.
+  shawn: { key: 'char:broker', size: [0.98, 1.03, 0.98] },     // broker: navy pinstripe three-piece suit, dark slick hair, beard 1.85 m
+  tiff: { key: 'char:bruiser', size: [1.0, 1.01, 0.98] },      // bruiser: high ponytail, indigo shinobi gi, red sash 1.70 m
+  jess: { key: 'char:sable', size: [1.0, 1.0, 1.0], tint: { hue: 0.47, sat: 0.45, light: 0.02 } },     // guardian: combat uniform, teal tone
+  wayne: { key: 'char:cursed', size: [0.97, 1.01, 0.97], tint: { hue: 0.53, sat: 0.42, light: 0.03 } } // cursed: tall lean figure, cold cyan tone
 };
 
-// Fallback for the four newer survivors: the earlier tinted/scaled reuse of
-// core CC0 figures, used only if the new GLB is missing or fails to load.
+// Fallback for the four newer survivors: the original low-poly skinned GLBs
+// built for Haunte Hall, used only if the human GLB is missing or fails to load.
 const SURVIVOR_MODEL_FALLBACK = {
-  shawn: { key: 'char:ivo', size: [0.96, 1.0, 0.96], tint: { hue: 0.09, sat: 0.55, light: 0.0 } },
-  tiff: { key: 'char:juno', size: [1.03, 1.0, 1.03], tint: { hue: -0.02, sat: 0.55, light: 0.0 } },
-  jess: { key: 'char:sable', size: [1.0, 1.0, 1.0], tint: { hue: 0.47, sat: 0.45, light: 0.02 } },
-  wayne: { key: 'char:kestrel', size: [0.97, 1.01, 0.97], tint: { hue: 0.53, sat: 0.42, light: 0.03 } }
+  shawn: { key: 'char:shawn', size: [0.92, 0.92, 0.92] },
+  tiff: { key: 'char:tiff', size: [0.96, 0.96, 0.96] },
+  jess: { key: 'char:jess', size: [0.95, 0.95, 0.95] },
+  wayne: { key: 'char:wayne', size: [0.94, 0.94, 0.94] }
 };
 
 const MONSTER_MODEL = {
@@ -1521,6 +2826,136 @@ function tintMonsterMaterial(m, def) {
   if (m.emissive) { m.emissive.copy(new THREE.Color(def.colors.dark)); m.emissiveIntensity = 0.3; }
 }
 
+/* ---------- character surface detail (fabric weave, leather grain, skin pores, brushed metal) ---------- */
+const charDetailCache = new Map();
+
+function characterDetailTexture(kind) {
+  if (typeof document === 'undefined' || !document.createElement) return null;
+  if (charDetailCache.has(kind)) return charDetailCache.get(kind);
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext && c.getContext('2d');
+  if (!ctx) return null;
+  const rnd = (i) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+  ctx.fillStyle = '#e6e6e6';
+  ctx.fillRect(0, 0, size, size);
+  if (kind === 'cloth') {
+    for (let y = 0; y < size; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.12)';
+      ctx.fillRect(0, y, size, 1);
+    }
+    for (let x = 0; x < size; x += 2) {
+      ctx.fillStyle = x % 4 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.07)';
+      ctx.fillRect(x, 0, 1, size);
+    }
+    for (let i = 0; i < 280; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${(0.04 + rnd(i) * 0.08).toFixed(3)})`;
+      ctx.fillRect(rnd(i + 10) * size, rnd(i + 20) * size, 1, 2 + Math.floor(rnd(i + 30) * 2));
+    }
+  } else if (kind === 'leather') {
+    for (let i = 0; i < 460; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${(0.05 + rnd(i) * 0.12).toFixed(3)})`;
+      ctx.fillRect(rnd(i + 10) * size, rnd(i + 20) * size, 1 + Math.floor(rnd(i + 30) * 2), 1);
+    }
+    for (let i = 0; i < 34; i++) {
+      let x = rnd(i + 50) * size, y = rnd(i + 60) * size;
+      ctx.strokeStyle = `rgba(0,0,0,${(0.12 + rnd(i + 70) * 0.12).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { x += (rnd(i * 7 + k + 80) - 0.5) * 16; y += (rnd(i * 7 + k + 90) - 0.5) * 16; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    for (let i = 0; i < 9; i++) {
+      const gx = rnd(i + 100) * size, gy = rnd(i + 110) * size;
+      const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 22);
+      g.addColorStop(0, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+    }
+  } else if (kind === 'skin') {
+    for (let i = 0; i < 1000; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${(0.025 + rnd(i) * 0.04).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(rnd(i + 10) * size, rnd(i + 20) * size, 0.6 + rnd(i + 30) * 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = 0; i < 26; i++) {
+      const x = rnd(i + 40) * size, y = rnd(i + 50) * size;
+      ctx.strokeStyle = 'rgba(0,0,0,0.07)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + 12, y + (rnd(i + 60) - 0.5) * 10, x + 24, y + (rnd(i + 70) - 0.5) * 16);
+      ctx.stroke();
+    }
+  } else {
+    for (let i = 0; i < 200; i++) {
+      ctx.fillStyle = i % 3 ? 'rgba(0,0,0,0.11)' : 'rgba(255,255,255,0.20)';
+      ctx.fillRect(rnd(i + 10) * size, rnd(i + 20) * size, 4 + rnd(i + 30) * 18, 1);
+    }
+    for (let i = 0; i < 70; i++) {
+      ctx.fillStyle = `rgba(0,0,0,${(0.05 + rnd(i + 40) * 0.1).toFixed(3)})`;
+      ctx.fillRect(rnd(i + 50) * size, rnd(i + 60) * size, 1, 1 + rnd(i + 70) * 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(kind === 'skin' ? 2 : 3, kind === 'skin' ? 2 : 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  charDetailCache.set(kind, tex);
+  return tex;
+}
+
+function characterSurfaceKind(name, def) {
+  const n = `${name || ''} ${def?.role || ''}`.toLowerCase();
+  if (/skin|face|head|hand|arm|leg/.test(n)) return 'skin';
+  if (/hair|beard|brow|lash/.test(n)) return 'cloth';
+  if (/boot|shoe|belt|leather|holster|strap|pouch|glove/.test(n)) return 'leather';
+  if (/metal|armor|armour|helmet|hardhat|buckle|rivet|chain/.test(n)) return 'metal';
+  return 'cloth';
+}
+
+/** Sharpen the playable figure: crisp atlas sampling, cloth/leather/skin/metal relief and a soft sheen. */
+function enhanceCharacterMaterials(model, def) {
+  const cache = new Map();
+  model.traverse((o) => {
+    if (!o.isMesh && !o.isSkinnedMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const out = mats.map((src) => {
+      if (!src || !src.color) return src;
+      let m = cache.get(src);
+      if (m) return m;
+      m = src.clone();
+      const kind = characterSurfaceKind(src.name, def);
+      if (m.map) {
+        // Keep the painted atlas as the base colour and make it sample sharply at every distance.
+        m.map.anisotropy = 8;
+        m.map.colorSpace = THREE.SRGBColorSpace;
+        m.map.magFilter = THREE.LinearFilter;
+        m.map.minFilter = THREE.LinearMipmapLinearFilter;
+        m.map.needsUpdate = true;
+      }
+      const detail = characterDetailTexture(kind);
+      if (detail) {
+        if (!m.map) m.map = detail;
+        m.bumpMap = detail;
+        m.bumpScale = kind === 'skin' ? 0.006 : kind === 'leather' ? 0.014 : kind === 'metal' ? 0.008 : 0.018;
+      }
+      if (m.isMeshStandardMaterial) {
+        m.roughness = kind === 'metal' ? 0.5 : kind === 'leather' ? 0.62 : kind === 'skin' ? 0.68 : 0.86;
+        m.metalness = Math.min(0.3, m.metalness ?? 0.05);
+      }
+      if ('shininess' in m) m.shininess = kind === 'skin' ? 22 : 10;
+      m.needsUpdate = true;
+      cache.set(src, m);
+      return m;
+    });
+    o.material = Array.isArray(o.material) ? out : out[0];
+    o.castShadow = true;
+    o.receiveShadow = true;
+  });
+}
+
 /** Survivor driven by a GLB model (one-shot clips, walk/run, sleep and death). */
 class GLBCharacter {
   constructor(def, model, key, opts = {}) {
@@ -1535,6 +2970,24 @@ class GLBCharacter {
     this.rig = new THREE.Group();
     this.rig.add(model);
     this.group.add(this.rig);
+    try { enhanceCharacterMaterials(model, def); } catch { /* material polish must never block a match */ }
+    // Hand bones let the player hold the equipped weapon in the palm.
+    this.hands = findHandBones(model);
+    // Animation state machine + procedural pose layer (see AnimationSystem.js).
+    this.animator = new CharacterAnimator();
+    this.injured = false;
+    this.poseBones = {};
+    const boneByName = {};
+    model.traverse((o) => { if (o.isBone) boneByName[o.name] = o; });
+    for (const name of POSE_BONE_NAMES) {
+      const bone = (POSE_BONE_ALIASES[name] || [name]).map((n) => boneByName[n]).find(Boolean);
+      if (bone) this.poseBones[name] = bone;
+    }
+    this._poseBase = new Map();
+    this._poseWeight = 0;
+    this._poseName = null;
+    this._poseEuler = new THREE.Euler();
+    this._events = [];
     // Body length along the lying axis, so sleepers fit on a bed.
     const bodyBox = new THREE.Box3().setFromObject(model);
     const bodyH = bodyBox.isEmpty() ? 1.7 : bodyBox.getSize(new THREE.Vector3()).y;
@@ -1559,7 +3012,13 @@ class GLBCharacter {
     if (!root || !this.clips.length) return null;
     const mixer = new THREE.AnimationMixer(root);
     const actions = {};
-    for (const clip of this.clips) actions[clip.name] = mixer.clipAction(clip);
+    for (const clip of this.clips) {
+      const act = mixer.clipAction(clip);
+      actions[clip.name] = act;
+      // Canonical lowercase alias, so Idle/Walk/Run/Attack/Roar/Die packs work too.
+      const canon = String(clip.name || '').toLowerCase();
+      if (canon && !actions[canon]) actions[canon] = act;
+    }
     const track = { root, mixer, actions, current: null };
     this.tracks.push(track);
     return track;
@@ -1603,23 +3062,140 @@ class GLBCharacter {
     if (state === 'run') return this.hero ? this._loop('run', 1.1) : this._loop('arm-swing', 1.65);
     if (state === 'walk') return this.hero ? this._loop('walk', 1.05) : this._loop('arm-swing', 1.15);
     if (state === 'build' || state === 'repair' || state === 'collect') {
-      return this.hero ? this._loop('grasp', 1.3) : this._loop('arm-swing', 1.35);
+      return this.hero ? (this._loop('grasp', 1.3) || this._loop('attack', 0.9)) : this._loop('arm-swing', 1.35);
     }
     return this._loop('idle', 1);
   }
 
+  /** New animation API: looping state by name (accepts the brief aliases). */
+  setState(name, opts = {}) {
+    const id = resolveAnimName(name);
+    if (!id) return false;
+    if (id === 'respawn' || (id === 'idle' && this.animator.dead)) this.resetDeath();
+    const def = ANIM_STATES[id];
+    if (def.upper && def.loop !== false) return this.animator.setOverlay(id, opts);
+    return this.animator.setBase(id, opts);
+  }
+
+  /** One-shot animation state by name. */
+  trigger(name, opts = {}) {
+    const id = resolveAnimName(name);
+    if (!id) return false;
+    if (id === 'respawn' && this.animator.dead) this.resetDeath();
+    return this.animator.trigger(id, opts);
+  }
+
+  /** Clear a looping upper-body overlay (aim, read, talk...). */
+  clearOverlay(name = null) { return this.animator.clearOverlay(name); }
+
+  /** Injured flag switches the locomotion set (limp / injured run). */
+  setInjured(on) {
+    this.injured = Boolean(on);
+    this.animator.injured = this.injured;
+    return this.injured;
+  }
+
+  /** Directional damage reaction. dir is the attacker angle relative to this character's facing. */
+  hurt(dir = 0, part = 'torso', opts = {}) {
+    this.resetSleepPose?.();
+    return this.animator.hurt(dir, part, opts);
+  }
+
+  resetDeath() {
+    this.animator.dead = false;
+    this.deadT = 0;
+    this.animator.releaseBase();
+    if (this.animator.base === 'death') this.animator.base = 'idle';
+  }
+
+  resetSleepPose() { /* placeholder kept for subclasses */ }
+
+  /** Events from the last update (footsteps, fire, impact, reload, use...). */
+  consumeEvents() {
+    const out = this._events;
+    this._events = [];
+    return out;
+  }
+
+  /**
+   * Hold an explicit looping state (strapped, dragged, downed, victory_group...) or a one-shot.
+   * Chapter 6 and cutscenes use this; setAnim() keeps the legacy AI names working.
+   */
+  setBase(name, opts = {}) {
+    const id = resolveAnimName(name);
+    if (!id) return false;
+    const ok = this.animator.setBase(id, opts);
+    if (ok) this.anim = id;
+    return ok;
+  }
+
+  releaseBase() { this.animator.releaseBase(); }
+
+  /** Legacy API used by AI and older modes. Maps to the animator. */
   setAnim(name) {
-    if (name === 'attack' && this.anim !== 'attack') {
-      this.attackT = 0;
-      this._once(this.hero ? ['grasp'] : ['weapon-raise', 'arm-swing'], this.hero ? 2.2 : 3.0);
-    }
+    const was = this.anim;
     this.anim = name;
+    const id = LEGACY_ANIM[name] || resolveAnimName(name);
+    if (!id) return;
+    if (name === 'attack') {
+      if (was !== 'attack') this.animator.trigger(id, { force: true });
+      return;
+    }
+    if (name === 'dead' || id === 'death') {
+      if (was !== 'dead') this.animator.setBase('death', { force: true });
+      return;
+    }
+    if (name === 'sleep' || name === 'hide') { this.animator.setBase(id, { force: was !== name }); return; }
+    if (name === 'build' || name === 'repair' || name === 'collect') { this.animator.setBase(id, { force: was !== name }); return; }
+    if (was === 'attack' || was === 'dead') this.animator.clearOverlay();
+    const def = ANIM_STATES[id];
+    if (def?.upper && def.loop !== false) { this.animator.setOverlay(id); return; }
+    // Walking / running / idle must not clear the Chapter 6 drag flag.
+    const drag = this.animator.dragging;
+    this.animator.setBase(id);
+    if (drag) this.animator.dragging = true;
+  }
+
+  _capturePoseBase() {
+    for (const name of POSE_BONE_NAMES) {
+      const b = this.poseBones[name];
+      if (b) this._poseBase.set(b, b.quaternion.clone());
+    }
+  }
+
+  /** Blend the current state's bone offsets over the mixer result. */
+  _applyPose(dt, effDef) {
+    const target = effDef?.pose && POSES[effDef.pose] ? effDef.pose : null;
+    if (target !== this._poseName) {
+      if (target && this._poseWeight > 0.4) this._poseWeight = 0.4;
+      this._poseName = target;
+    }
+    const k = damp(target ? 14 : 9, dt);
+    this._poseWeight += ((target ? 1 : 0) - this._poseWeight) * k;
+    const w = clamp(this._poseWeight, 0, 1);
+    const pose = target ? POSES[target] : null;
+    const wob = effDef?.wobble ? Math.sin(this.phase * 5.6) * 0.05 : 0;
+    for (const name of POSE_BONE_NAMES) {
+      const bone = this.poseBones[name];
+      const base = bone ? this._poseBase.get(bone) : null;
+      if (!bone || !base) continue;
+      const off = pose?.[name];
+      if (!off || w < 0.004) { bone.quaternion.copy(base); continue; }
+      const wobX = wob && (name === 'Spine01' || name === 'Head' || name === 'RightArm' || name === 'LeftArm') ? wob : 0;
+      this._poseEuler.set(
+        ((off[0] + wobX * 40) * Math.PI) / 180,
+        (off[1] * Math.PI) / 180,
+        (off[2] * Math.PI) / 180
+      );
+      _tmpPoseQ.setFromEuler(this._poseEuler);
+      _tmpPoseQ.premultiply(base); // offset is applied in the bone's local frame
+      bone.quaternion.copy(base).slerp(_tmpPoseQ, w);
+    }
   }
 
   update(dt) {
-    const t = this.anim;
-    const moving = this.speed > 0.12 && (t === 'walk' || t === 'run');
-    this.phase += dt * (3.0 + this.speed * 2.2);
+    const an = this.animator;
+    this.phase += dt * (3.0 + Math.abs(this.speed) * 2.2);
     // A lazily loaded LOD1 arrives later: give it a mixer that copies the
     // clip that is playing now.
     if (this.clips.length && this.lod && this.lod.levels.length > this.tracks.length) {
@@ -1629,43 +3205,70 @@ class GLBCharacter {
       }
     }
     for (const track of this.tracks) track.mixer.update(dt);
-    let rigX = 0, rigY = 0, rigZ = 0, rigPosZ = 0;
-    if (t === 'sleep') {
-      // Lie on the back, head toward the headboard, body centred on the mattress.
-      rigX = -Math.PI / 2; rigY = 0.7; rigPosZ = this.sleepZ;
+    this._capturePoseBase();
+    const evs = an.update(dt, { speed: Math.abs(this.speed), sprinting: Math.abs(this.speed) > 4.2 });
+    this._events = evs.filter((e) => typeof e === 'string');
+    const base = an.base;
+    const state = an.current();
+    const effDef = an.effectiveDef();
+    const bodyDef = ANIM_STATES[an.oneShot ? an.oneShot.name : base] || ANIM_STATES.idle;
+
+    // ---- base clip ----
+    const moving = !an.oneShot && !an.overlay && MOVE_CLIP_STATES.has(base) && Math.abs(this.speed) > 0.15;
+    if (state === 'sleep') {
       this._loop('idle', 0.4);
-    } else if (t === 'dead') {
+    } else if (state === 'death') {
       this.deadT = Math.min(1, this.deadT + dt * 2.2);
-      rigX = -Math.PI / 2 * this.deadT; rigY = 0.2 * this.deadT;
-    } else if (t === 'hide') {
-      rigY = -0.6; rigX = 0.45;
+      this._loop('idle', 0.4);
+    } else if (base === 'hide' && !an.oneShot) {
       this._loop('idle', 0.5);
-    } else if (t === 'attack') {
-      this.attackT += dt;
-      rigX = 0.08;
-    } else if (t === 'build' || t === 'repair' || t === 'collect') {
-      this._loopFor(t);
-      const a = Math.sin(this.phase * 2.2) * 0.5 + 0.5;
-      rigX = 0.14 + a * 0.1; rigY = -0.03 * a;
-    } else if (t === 'injured') {
-      this._loop('idle', 0.8);
-      rigX = 0.22; rigY = -0.05;
+    } else if (base === 'crawl' || base === 'crawl_injured' || base === 'crawl_away' || base === 'crawl_downed') {
+      this._loop('idle', 2.2);
     } else if (moving) {
-      this._loopFor(t);
-      const swing = clamp(this.speed / 3.2, 0.3, 1.2);
-      rigX = t === 'run' ? 0.13 : 0.05;
-      rigZ = Math.sin(this.phase) * 0.035 * swing;
-      rigY = this.hero ? 0 : Math.abs(Math.sin(this.phase)) * 0.045 * swing;
-    } else {
+      const clip = RUN_CLIP_STATES.has(base) ? 'run' : 'walk';
+      let rate;
+      if (clip === 'run') rate = clamp(Math.abs(this.speed) / 4.6, 0.55, 1.7);
+      else if (base === 'sneak' || base === 'drag' || base === 'drag_injured' || base === 'drag_resist') rate = clamp(Math.abs(this.speed) / 1.25, 0.45, 1.5);
+      else rate = clamp(Math.abs(this.speed) / 1.55, 0.45, 1.8);
+      if (base === 'backpedal') rate = -Math.abs(rate);
+      if (!this._loop(clip, rate)) this._loop('arm-swing', Math.abs(rate) * 1.2);
+    } else if (!an.overlay) {
       this._loop('idle', 1);
-      const b = Math.sin(this.phase * 0.5) * 0.5 + 0.5;
-      rigY = this.hero ? 0 : b * 0.012;
     }
+
+    // ---- rig offsets ----
+    const rig = stateRig(bodyDef);
+    let rigX = rig.x, rigY = rig.y, rigZ = rig.z, rigPosY = rig.py, rigPosZ = rig.pz;
+    if (state === 'death') {
+      rigX = -Math.PI / 2 * this.deadT; rigY = 0.2 * this.deadT; rigZ = 0; rigPosY = 0; rigPosZ = 0;
+    } else if (state === 'sleep') {
+      rigX = -Math.PI / 2; rigY = 0.7; rigPosY = 0; rigPosZ = this.sleepZ;
+    } else {
+      if (moving) {
+        const swing = clamp(Math.abs(this.speed) / 3.2, 0.3, 1.2);
+        const runClip = RUN_CLIP_STATES.has(base);
+        if (!bodyDef.rig?.x) rigX += runClip ? 0.13 : 0.05;
+        rigZ += Math.sin(this.phase) * 0.035 * swing;
+        if (!this.hero) rigY += Math.abs(Math.sin(this.phase)) * 0.045 * swing;
+      } else if (base === 'idle' && !an.oneShot) {
+        const b = Math.sin(this.phase * 0.5) * 0.5 + 0.5;
+        if (!this.hero) rigY += b * 0.012;
+      }
+      if (effDef?.wobble) rigZ += Math.sin(this.phase * 5.2) * 0.03;
+      if (an.hitT < 0.42 && state.startsWith('hit_')) {
+        const tilt = hitRigTilt(an.hitSide, an.hitPart);
+        const f = 1 - an.hitT / 0.42;
+        rigX += tilt.x * f; rigZ += tilt.z * f;
+      }
+    }
+    const falling = state === 'death' || state === 'sleep';
     const k = damp(12, dt);
-    this.rig.position.y = lerp(this.rig.position.y, rigY, t === 'dead' ? damp(8, dt) : k);
-    this.rig.position.z = lerp(this.rig.position.z, rigPosZ, k);
-    this.rig.rotation.x = lerp(this.rig.rotation.x, rigX, damp(9, dt));
+    this.rig.position.y = lerp(this.rig.position.y, rigPosY, falling ? damp(8, dt) : k);
+    this.rig.position.z = lerp(this.rig.position.z, rigPosZ, falling ? damp(8, dt) : k);
+    this.rig.rotation.x = lerp(this.rig.rotation.x, rigX, falling ? damp(8, dt) : damp(9, dt));
+    this.rig.rotation.y = lerp(this.rig.rotation.y, rigY, k);
     this.rig.rotation.z = lerp(this.rig.rotation.z, rigZ, k);
+    this._applyPose(dt, effDef);
   }
 
   dispose() { this.group.removeFromParent(); }
@@ -1701,7 +3304,14 @@ class GLBMonsterRig {
     this.mixer = clips.length ? new THREE.AnimationMixer(model) : null;
     this.actions = {};
     this.current = null;
-    if (this.mixer) for (const clip of clips) this.actions[clip.name] = this.mixer.clipAction(clip);
+    if (this.mixer) {
+      for (const clip of clips) {
+        const act = this.mixer.clipAction(clip);
+        this.actions[clip.name] = act;
+        const canon = String(clip.name || '').toLowerCase();
+        if (canon && !this.actions[canon]) this.actions[canon] = act;
+      }
+    }
     this._loop('idle', 1);
   }
 
@@ -1734,8 +3344,9 @@ class GLBMonsterRig {
   }
 
   _animChanged(t) {
-    if (t === 'attack') this._once(['weapon-raise', 'arm-swing', 'grasp'], 2.4);
-    else if (t === 'roar') this._once(['weapon-raise', 'arm-swing', 'head-turn'], 1.2);
+    if (t === 'attack') this._once(['attack', 'weapon-raise', 'arm-swing', 'grasp'], 2.4);
+    else if (t === 'roar') this._once(['roar', 'weapon-raise', 'arm-swing', 'head-turn'], 1.2);
+    else if (t === 'dead') { if (this.actions.die) this._once(['die', 'death'], 1.0); }
     else if (t === 'walk' || t === 'run') { /* set in update */ }
     else if (this.actions[t]) this._loop(t, 1);
   }
@@ -1756,7 +3367,7 @@ class GLBMonsterRig {
     if (t === 'dead') {
       this.deadT = Math.min(1, this.deadT + dt * 1.8);
       rigZ = this.deadT * 1.4; rigY = -0.1 * this.deadT; rigX = 0.3 * this.deadT;
-      this._loop('idle', 0.4);
+      if (!this.actions.die) this._loop('idle', 0.4);
     } else if (t === 'attack') {
       this.attackT = Math.min(1, this.attackT + dt * 3.4);
       const a = Math.sin(this.attackT * Math.PI);
@@ -1792,7 +3403,7 @@ class GLBMonsterRig {
 /* --------------------- GLB-backed structures --------------------- */
 const TIER_ACCENT = ['#7fae6a', '#e8a743', '#8fd6b8', '#e8cf8d', '#b8a0ff'];
 
-function buildModelStructure(kind, v, g, extras, h) {
+function buildModelStructure(kind, v, g, extras, h, variant = kind) {
   const accent = TIER_ACCENT[v - 1];
   const accentMat = mat(accent, { emissive: accent, emissiveIntensity: 0.55 });
   const glowMat = mat(h.glowColor, { emissive: h.glowColor, emissiveIntensity: 2.0 });
@@ -1829,10 +3440,43 @@ function buildModelStructure(kind, v, g, extras, h) {
     if (!gun) return false;
     const info = ModelLibrary.fit(gun, { w: 1.5, h: 1.35, d: 1.55 });
     if (!info) return false;
-    // Steel base with a glowing ring; the real missile turret sits on top and turns.
-    g.add(mesh(CYL(0.42, 0.56, 0.26, 12), mat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][v - 1]), 0, 0.13, 0));
-    g.add(mesh(CYL(0.56, 0.64, 0.12, 12), mat('#34383e'), 0, 0.05, 0));
-    const ring = mesh(TORUS(0.63, 0.035, 20), glowMat, 0, 0.12, 0);
+    // Missile emplacement: bolted deck plate, four outrigger legs, hazard plate,
+    // ammo crate with spare rockets and a glowing ring under the turning launcher.
+    const baseSteel = texturedMat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][v - 1], 'metal');
+    const gunSteel = texturedMat('#34383e', 'metal');
+    const hazMat = texturedMat('#ffffff', 'hazard');
+    const boltMat = mat('#8a9199');
+    g.add(mesh(CYL(0.66, 0.72, 0.07, 8), gunSteel, 0, 0.035, 0));
+    g.add(mesh(CYL(0.42, 0.56, 0.26, 12), baseSteel, 0, 0.15, 0));
+    g.add(mesh(CYL(0.5, 0.54, 0.05, 12), baseSteel, 0, 0.29, 0));
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      const c = Math.cos(a), s = Math.sin(a);
+      const leg = mesh(BOX(0.12, 0.09, 0.36), baseSteel, c * 0.66, 0.1, s * 0.66);
+      leg.rotation.y = -a + Math.PI / 2;
+      leg.rotation.x = 0.22;
+      g.add(leg);
+      g.add(mesh(CYL(0.1, 0.12, 0.05, 8), gunSteel, c * 0.82, 0.025, s * 0.82));
+      g.add(mesh(CYL(0.028, 0.028, 0.05, 6), boltMat, c * 0.82, 0.06, s * 0.82));
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2;
+      g.add(mesh(SPH(0.024, 4, 3), boltMat, Math.cos(a) * 0.38, 0.3, Math.sin(a) * 0.38));
+    }
+    g.add(mesh(BOX(0.36, 0.09, 0.025), hazMat, 0, 0.12, 0.54));
+    // Ammo crate beside the pedestal with two spare rockets.
+    const crate = mesh(BOX(0.3, 0.22, 0.24), texturedMat('#4a4a32', 'wood'), 0.56, 0.11, -0.34);
+    crate.rotation.y = 0.35;
+    g.add(crate);
+    for (const rx of [-0.06, 0.06]) {
+      const rocket = mesh(CYL(0.035, 0.035, 0.2, 6), mat('#8a8f98'), 0.56 + rx, 0.25, -0.34);
+      g.add(rocket);
+      g.add(mesh(CONE(0.035, 0.09, 6), mat('#c8382f'), 0.56 + rx, 0.4, -0.34));
+    }
+    const cable = mesh(TORUS(0.14, 0.022, 8), texturedMat('#1e1c20', 'leather'), 0.34, 0.16, -0.2);
+    cable.rotation.x = Math.PI / 2;
+    g.add(cable);
+    const ring = mesh(TORUS(0.63, 0.035, 20), glowMat, 0, 0.32, 0);
     ring.rotation.x = Math.PI / 2;
     g.add(ring);
     extras.animated.push(ring);
@@ -1845,30 +3489,79 @@ function buildModelStructure(kind, v, g, extras, h) {
     return true;
   }
 
-  if (kind === 'turret') {
-    const gun = ModelLibrary.get('struct:turret', { lod: false });
+  if (kind === 'turret' || kind === 'railTurret' || kind === 'frostTurret') {
+    // Imported CC0 turret guns (Quaternius Turret Pack) for each turret family.
+    const TURRET_IMPORTED = {
+      turret: 'mw:turret_gun', sentryGun: 'mw:turret_gun', pulseTurret: 'mw:turret_gun',
+      heavyTurret: 'mw:turret_cannon', twinCannon: 'mw:turret_cannon', cannonTurret: 'mw:turret_cannon',
+      gatlingTurret: 'mw:turret_cannon', heavyGatling: 'mw:turret_cannon', starfireTurret: 'mw:turret_cannon',
+      longshotTurret: 'mw:turret_laser', railTurret: 'mw:turret_long', longshotMk2: 'mw:turret_long',
+      railCannon: 'mw:turret_long', arcRailgun: 'mw:turret_long', sniperTurret: 'mw:turret_long',
+      teslaTurret: 'mw:turret_laser', impaler: 'mw:turret_long',
+      frostTurret: 'mw:turret_gear', cryoTurret: 'mw:turret_gear', iceSpire: 'mw:turret_gear', acidTurret: 'mw:turret_gear'
+    };
+    let gun = null;
+    const importedKey = TURRET_IMPORTED[variant];
+    if (importedKey && ModelLibrary.has(importedKey)) gun = ModelLibrary.get(importedKey);
+    const imported = Boolean(gun);
+    if (!gun) gun = ModelLibrary.get('struct:turret', { lod: false });
     if (!gun) return false;
-    const info = ModelLibrary.fit(gun, { w: 1.35, h: 1.0, d: 1.55 });
-    if (!info) return false;
+    // Use an unrotated holder so fit() keeps the gun centred after the turn.
+    const turretHolder = new THREE.Group();
+    turretHolder.add(gun);
+    turretHolder.updateMatrixWorld(true);
+    const gunSize = new THREE.Box3().setFromObject(turretHolder).getSize(new THREE.Vector3());
+    // Turn the barrel onto +Z when the model's long axis runs along X.
+    if (imported && gunSize.x > gunSize.z) gun.rotation.y = Math.PI / 2;
+    const fitted = ModelLibrary.fit(turretHolder, imported ? { w: 1.35, h: 1.42, d: 1.7 } : { w: 1.35, h: 1.0, d: 1.55 });
+    if (!fitted) return false;
     // Static steel emplacement base; the real heavy machine gun sits on top and turns.
-    g.add(mesh(CYL(0.34, 0.46, 0.3, 10), mat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][v - 1]), 0, 0.15, 0));
-    g.add(mesh(CYL(0.46, 0.54, 0.12, 10), mat('#34383e'), 0, 0.06, 0));
-    for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 2 + Math.PI / 4;
-      g.add(mesh(BOX(0.16, 0.18, 0.16), mat('#33373d'), Math.cos(a) * 0.42, 0.1, Math.sin(a) * 0.42));
+    // Deck plate, three outrigger legs with foot pads, bolts, hazard plate, ammo box and cable.
+    const baseSteel = texturedMat(['#4a5058', '#5b626a', '#4c535b', '#606871', '#525a64'][v - 1], 'metal');
+    const gunSteel = texturedMat('#34383e', 'metal');
+    const hazMat = texturedMat('#ffffff', 'hazard');
+    const boltMat = mat('#8a9199');
+    g.add(mesh(CYL(0.6, 0.66, 0.07, 12), gunSteel, 0, 0.035, 0));
+    g.add(mesh(CYL(0.46, 0.54, 0.12, 12), baseSteel, 0, 0.1, 0));
+    g.add(mesh(CYL(0.34, 0.46, 0.26, 12), baseSteel, 0, 0.27, 0));
+    g.add(mesh(CYL(0.42, 0.46, 0.05, 12), gunSteel, 0, 0.41, 0));
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3 + Math.PI / 6;
+      const c = Math.cos(a), s = Math.sin(a);
+      const leg = mesh(BOX(0.13, 0.1, 0.38), baseSteel, c * 0.62, 0.11, s * 0.62);
+      leg.rotation.y = -a + Math.PI / 2;
+      leg.rotation.x = 0.24;
+      g.add(leg);
+      g.add(mesh(CYL(0.11, 0.13, 0.05, 8), gunSteel, c * 0.8, 0.025, s * 0.8));
+      g.add(mesh(CYL(0.03, 0.03, 0.05, 6), boltMat, c * 0.8, 0.06, s * 0.8));
     }
-    const ring = mesh(TORUS(0.5, 0.035, 18), glowMat, 0, 0.125, 0);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.15;
+      g.add(mesh(SPH(0.024, 4, 3), boltMat, Math.cos(a) * 0.38, 0.43, Math.sin(a) * 0.38));
+    }
+    g.add(mesh(BOX(0.32, 0.085, 0.025), hazMat, 0, 0.2, 0.5));
+    // Ammo box with a brass belt feeding up toward the gun.
+    const ammo = mesh(BOX(0.24, 0.2, 0.3), texturedMat('#3e4a3a', 'metal'), 0.52, 0.11, 0.1);
+    g.add(ammo);
+    g.add(mesh(BOX(0.26, 0.035, 0.32), gunSteel, 0.52, 0.22, 0.1));
+    for (let i = 0; i < 5; i++) {
+      g.add(mesh(BOX(0.035, 0.055, 0.035), texturedMat('#c9a45a', 'metal'), 0.4 - i * 0.035, 0.26 + i * 0.035, 0.1));
+    }
+    const cable = mesh(TORUS(0.13, 0.022, 8), texturedMat('#1e1c20', 'leather'), -0.26, 0.2, -0.26);
+    cable.rotation.x = Math.PI / 2;
+    g.add(cable);
+    const ring = mesh(TORUS(0.5, 0.035, 18), glowMat, 0, 0.44, 0);
     ring.rotation.x = Math.PI / 2;
     g.add(ring);
     extras.animated.push(ring);
-    g.add(mesh(BOX(0.28, 0.08, 0.04), accentMat, 0, 0.2, 0.45));
+    g.add(mesh(BOX(0.28, 0.08, 0.04), accentMat, 0, 0.44, 0.44));
     // The Turel model is centred on its bbox with the barrel pointing +Z. Its
     // base pivot sits 0.15 m behind that centre after fitting, so shift the
     // model forward to put the base pivot on the pedestal.
     const head = new THREE.Group();
     head.position.y = 0.3;
-    gun.position.set(0, 0.02, 0.15);
-    head.add(gun);
+    turretHolder.position.set(0, 0.02, imported ? 0 : 0.15);
+    head.add(turretHolder);
     g.add(head);
     extras.head = head;
     extras.muzzle = new THREE.Vector3(0, 0.9, 1.2);

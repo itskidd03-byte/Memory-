@@ -187,14 +187,24 @@ async function listPlayers(code: string) {
   return data ?? [];
 }
 async function membership(room: any, key: string) {
-  if (room.host_key === key) return { name: room.host_name, role: 'host' };
+  if (room.host_key === key) return { name: room.host_name, role: 'host', last_seen: null };
   const { data } = await db
     .from('hauntehall_players')
-    .select('name, role')
+    .select('name, role, last_seen')
     .eq('room_code', room.code)
     .eq('player_key', key)
     .maybeSingle();
   return data ?? null;
+}
+
+/** Clean a guest stick input for the combined room.sync action. */
+function cleanInputPayload(raw: any) {
+  const p = plainObject(raw) || {};
+  const axis = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(-1, Math.min(1, Math.round(n * 100) / 100)) : 0;
+  };
+  return { mx: axis(p.mx), mz: axis(p.mz), sp: (p.sp || p.sprint) ? 1 : 0 };
 }
 
 async function handle(action: string, body: any): Promise<Response> {
@@ -269,7 +279,12 @@ async function handle(action: string, body: any): Promise<Response> {
     const room = await findRoom(code);
     if (!room) return json({ error: 'Room not found.' }, 404);
     const players = await listPlayers(code);
-    const already = players.some((p: any) => p.role === 'guest') ? await membership(room, key) : null;
+    // The host key must never be inserted as a guest row: that overwrites the host player row.
+    if (room.host_key === key) {
+      return json({ error: 'You are the host of this room. Open the invite link in another browser or device.' }, 409);
+    }
+    const me = await membership(room, key);
+    const already = me && me.role === 'guest' ? me : null;
     // New guests can drop in while a match is running. Ended rooms are closed.
     if (room.status === 'ended' && !already) return json({ error: 'This room already ended.' }, 409);
     if (!already && players.length >= MAX_PLAYERS) return json({ error: 'Room is full.' }, 409);
@@ -295,7 +310,11 @@ async function handle(action: string, body: any): Promise<Response> {
     if (!room) return json({ error: 'Room closed.' }, 404);
     const me = await membership(room, key);
     if (!me) return json({ error: 'You are not in this room.' }, 403);
-    await db.from('hauntehall_players').update({ last_seen: nowIso() }).eq('room_code', code).eq('player_key', key);
+    // Presence only needs to refresh every few seconds. Polls stay read-only most of the time.
+    const seenAt = me.last_seen ? new Date(me.last_seen).getTime() : 0;
+    if (Date.now() - seenAt > 8000) {
+      await db.from('hauntehall_players').update({ last_seen: nowIso() }).eq('room_code', code).eq('player_key', key);
+    }
     const after = clampInt(body.after, 0, 1e15);
     const { data: events, error } = await db
       .from('hauntehall_events')
@@ -305,11 +324,103 @@ async function handle(action: string, body: any): Promise<Response> {
       .order('id', { ascending: true })
       .limit(60);
     if (error) throw error;
+    const out: any = roomOut(room);
+    // Skip sending the big match state when the client already has this sequence.
+    if (body.noState || (body.seq !== undefined && Number(body.seq) === Number(room.seq))) delete out.state;
     return json({
-      you: { id: publicId(key), ...me },
-      room: roomOut(room),
+      you: { id: publicId(key), name: me.name, role: me.role },
+      room: out,
       players: playersOut(await listPlayers(code)),
       events: (events ?? []).map((e: any) => ({
+        id: e.id,
+        playerId: publicId(e.player_key || ''),
+        name: e.name,
+        kind: e.kind,
+        payload: e.payload ?? {},
+        mine: e.player_key === key,
+        createdAt: e.created_at,
+      })),
+      serverTime: nowIso(),
+    });
+  }
+
+  // Combined live co-op step: the host sends its state and receives guest inputs,
+  // a guest sends its stick input and receives the newest state, all in one request.
+  if (action === 'room.sync') {
+    const key = playerKey(body.playerKey);
+    if (!key) return json({ error: 'Missing player key.' }, 400);
+    const code = txt(body.code, 8).toUpperCase();
+    const room = await findRoom(code);
+    if (!room) return json({ error: 'Room closed.' }, 404);
+    const isHost = room.host_key === key;
+    let me: any = isHost ? { name: room.host_name, role: 'host', last_seen: null } : await membership(room, key);
+    if (!me) return json({ error: 'You are not in this room.' }, 403);
+    if (rateLimited('room.sync', `${code}:${key}`, 400, 10 * 1000)) {
+      return json({ error: 'Too many sync calls. Slow down.' }, 429);
+    }
+    const now = nowIso();
+    let seq = Number(room.seq || 0);
+    let roomState = room.state;
+    let status = room.status;
+    const updates: Record<string, unknown> = {};
+    if (isHost && plainObject(body.state)) {
+      const encoded = JSON.stringify(body.state);
+      if (encoded.length > STATE_MAX) return json({ error: 'State is too large.' }, 413);
+      updates.state = body.state;
+      updates.seq = seq + 1;
+      roomState = body.state;
+      seq += 1;
+    }
+    if (isHost && body.status !== undefined) {
+      const nextStatus = txt(body.status, 8);
+      if (STATUSES.has(nextStatus)) { updates.status = nextStatus; status = nextStatus; }
+    }
+    if (Object.keys(updates).length) {
+      updates.updated_at = now;
+      updates.expires_at = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+      const { error } = await db.from('hauntehall_rooms').update(updates).eq('code', code);
+      if (error) throw error;
+    }
+    if (!isHost && plainObject(body.input)) {
+      const payload = cleanInputPayload(body.input);
+      const { error: delErr } = await db
+        .from('hauntehall_events')
+        .delete()
+        .eq('room_code', code)
+        .eq('player_key', key)
+        .eq('kind', 'input');
+      if (delErr) throw delErr;
+      const { error: insErr } = await db
+        .from('hauntehall_events')
+        .insert({ room_code: code, player_key: key, name: me.name, kind: 'input', payload });
+      if (insErr) throw insErr;
+    }
+    if (!isHost) {
+      const seenAt = me.last_seen ? new Date(me.last_seen).getTime() : 0;
+      if (Date.now() - seenAt > 8000) {
+        await db.from('hauntehall_players').update({ last_seen: now }).eq('room_code', code).eq('player_key', key);
+      }
+    }
+    const after = clampInt(body.after, 0, 1e15);
+    const [eventsRes, playersRes] = await Promise.all([
+      db.from('hauntehall_events').select('id, name, player_key, kind, payload, created_at')
+        .eq('room_code', code).gt('id', after).order('id', { ascending: true }).limit(60),
+      db.from('hauntehall_players').select('player_key, name, role, joined_at, last_seen')
+        .eq('room_code', code).order('joined_at', { ascending: true }),
+    ]);
+    if (eventsRes.error) throw eventsRes.error;
+    if (playersRes.error) throw playersRes.error;
+    const out: any = {
+      code: room.code, hostName: room.host_name, mode: room.mode, mapId: room.map_id,
+      status, seq, createdAt: room.created_at, updatedAt: now,
+    };
+    if (!isHost && Number(body.seq) !== seq) out.state = roomState;
+    return json({
+      ok: true,
+      you: { id: publicId(key), name: me.name, role: me.role || 'guest' },
+      room: out,
+      players: playersOut(playersRes.data ?? []),
+      events: (eventsRes.data ?? []).map((e: any) => ({
         id: e.id,
         playerId: publicId(e.player_key || ''),
         name: e.name,
@@ -345,7 +456,10 @@ async function handle(action: string, body: any): Promise<Response> {
     }
     const { data, error } = await db.from('hauntehall_rooms').update(patch).eq('code', code).select('*').single();
     if (error) throw error;
-    return json({ ok: true, room: roomOut(data) });
+    const out: any = roomOut(data);
+    // The host already has the state it just sent. Do not echo it back.
+    delete out.state;
+    return json({ ok: true, room: out });
   }
 
   if (action === 'room.event') {

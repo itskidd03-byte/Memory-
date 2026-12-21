@@ -46,6 +46,66 @@ export class Effects {
       this.tracers.push({ line, life: 0 });
     }
     this.tracerCursor = 0;
+
+    // Blood splats on the floor fade over several seconds.
+    this.splats = [];
+    const splatGeo = new THREE.CircleGeometry(0.42, 10);
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: '#7a1414', transparent: true, opacity: 0, depthWrite: false });
+      const m = new THREE.Mesh(splatGeo, mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.035;
+      m.visible = false;
+      m.renderOrder = 2;
+      scene.add(m);
+      this.splats.push({ mesh: m, life: 0, maxLife: 1, delay: 0, baseScale: 1 });
+    }
+    this.splatCursor = 0;
+    this._bloodColors = ['#b81c1c', '#8a1212', '#5e0d0d'];
+  }
+
+  /** Red blood spray plus a floor splat. dir is an optional push direction. */
+  blood(x, y, z, amount = 8, dir = null) {
+    const posAttr = this.geometry.attributes.position;
+    const colAttr = this.geometry.attributes.color;
+    const n = Math.min(Math.max(2, Math.round(amount)), Math.floor(this.max * 0.2));
+    const len = dir ? Math.hypot(dir.x || 0, dir.z || 0) : 0;
+    const dx = len > 0.001 ? (dir.x || 0) / len : 0;
+    const dz = len > 0.001 ? (dir.z || 0) / len : 0;
+    const power = Math.min(2.6, 1.2 + amount * 0.07);
+    for (let i = 0; i < n; i++) {
+      const idx = this.cursor;
+      this.cursor = (this.cursor + 1) % this.max;
+      posAttr.array[idx * 3] = x;
+      posAttr.array[idx * 3 + 1] = y;
+      posAttr.array[idx * 3 + 2] = z;
+      const sp = power * (0.35 + Math.random() * 0.85);
+      const a = Math.random() * Math.PI * 2;
+      this.vel[idx * 3] = (dx * 1.6 + Math.cos(a) * 0.7) * sp;
+      this.vel[idx * 3 + 1] = (0.4 + Math.random() * 1.4) * power * 0.55;
+      this.vel[idx * 3 + 2] = (dz * 1.6 + Math.sin(a) * 0.7) * sp;
+      this.life[idx] = this.maxLife[idx] = 0.4 + Math.random() * 0.55;
+      this.grav[idx] = -7;
+      this._color.set(this._bloodColors[Math.floor(Math.random() * this._bloodColors.length)]);
+      colAttr.array[idx * 3] = this._color.r;
+      colAttr.array[idx * 3 + 1] = this._color.g;
+      colAttr.array[idx * 3 + 2] = this._color.b;
+    }
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+
+    const slot = this.splats[this.splatCursor];
+    this.splatCursor = (this.splatCursor + 1) % this.splats.length;
+    slot.mesh.position.set(x, 0.035, z);
+    slot.baseScale = Math.max(0.75, Math.min(2.1, 0.7 + amount * 0.06));
+    slot.mesh.scale.setScalar(slot.baseScale * 0.25);
+    slot.mesh.material.opacity = 0;
+    slot.mesh.material.color.set(this._bloodColors[this.splatCursor % this._bloodColors.length]);
+    slot.mesh.rotation.z = Math.random() * Math.PI * 2;
+    slot.mesh.visible = true;
+    slot.life = 0;
+    slot.delay = 0.12;
+    slot.maxLife = 10;
   }
 
   spawnBurst(x, y, z, color, amount = 8, power = 2) {
@@ -117,6 +177,18 @@ export class Effects {
         t.life -= dt;
         t.line.material.opacity = Math.max(0, t.life / 0.08) * 0.9;
         if (t.life <= 0) t.line.visible = false;
+      }
+    }
+    for (const s of this.splats) {
+      if (!s.mesh.visible) continue;
+      if (s.delay > 0) { s.delay -= dt; continue; }
+      s.life += dt;
+      const grow = Math.min(1, s.life / 0.25);
+      s.mesh.scale.setScalar(s.baseScale * (0.25 + 0.75 * grow));
+      s.mesh.material.opacity = Math.min(0.55, s.life * 4) * Math.max(0, 1 - s.life / s.maxLife);
+      if (s.life >= s.maxLife) {
+        s.mesh.visible = false;
+        s.mesh.material.opacity = 0;
       }
     }
   }

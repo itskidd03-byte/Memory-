@@ -27,6 +27,8 @@ try {
   loadFill.style.width = '10%';
   const game = new Game(canvas);
   window.__game = game;
+  // Open an invite link or return to a saved guest room at once, without waiting for the model preload.
+  setTimeout(() => game.resumeOnlineSession?.(), 0);
   window.__models = ModelLibrary;
   window.__materials = MaterialLibrary;
   // Load the imported high-detail models and PBR surface sets behind the
@@ -54,7 +56,7 @@ try {
       loading?.classList.add('hidden');
       // A slow preload must never pull a player out of a match that already started.
       if (game.state === 'menu' && !game.world) {
-        game.ui.showMenu();
+        if (game.ui.currentScreen !== 'online-screen') game.ui.showMenu();
         game.resumeOnlineSession?.();
       }
     }, 260);
@@ -110,8 +112,17 @@ if (isNative) {
       })
       .catch(() => {});
   };
+  // A new service worker takes over after a deploy. Reload once so the open
+  // page shows the new build from the page cache, not the old one.
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloadingForUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloadingForUpdate) return;
+    reloadingForUpdate = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(appUrl('sw.js'), { scope: BASE })
+    navigator.serviceWorker.register(appUrl('sw.js'), { scope: BASE, updateViaCache: 'none' })
       .then(warmOffline)
       .catch(() => setOffline('Offline play needs one online visit', 'error'));
   });

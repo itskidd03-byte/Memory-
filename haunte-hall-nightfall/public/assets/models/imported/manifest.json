@@ -1,0 +1,287 @@
+{
+  "library": "Haunte Hall imported graphics",
+  "license": "CC0 1.0 Universal",
+  "count": 35,
+  "assets": [
+    {
+      "id": "mw:prop_bookcase",
+      "path": "public/assets/models/imported/qfurn_bookcase.glb",
+      "category": "qfurn",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 74924
+    },
+    {
+      "id": "mw:prop_chair",
+      "path": "public/assets/models/imported/qfurn_chair.glb",
+      "category": "qfurn",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 10076
+    },
+    {
+      "id": "mw:prop_plant",
+      "path": "public/assets/models/imported/qfurn_plant.glb",
+      "category": "qfurn",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 15356
+    },
+    {
+      "id": "mw:prop_table",
+      "path": "public/assets/models/imported/qfurn_table.glb",
+      "category": "qfurn",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 7612
+    },
+    {
+      "id": "mw:gun_p90",
+      "path": "public/assets/models/imported/qgun_p90.glb",
+      "category": "qgun",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 111416
+    },
+    {
+      "id": "mw:gun_pistol",
+      "path": "public/assets/models/imported/qgun_pistol.glb",
+      "category": "qgun",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 56960
+    },
+    {
+      "id": "mw:gun_rifle",
+      "path": "public/assets/models/imported/qgun_rifle.glb",
+      "category": "qgun",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 171036
+    },
+    {
+      "id": "mw:prop_barrel",
+      "path": "public/assets/models/imported/qprop_barrel.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 26536
+    },
+    {
+      "id": "mw:prop_candelabrum",
+      "path": "public/assets/models/imported/qprop_candelabrum.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 34756
+    },
+    {
+      "id": "mw:prop_chest",
+      "path": "public/assets/models/imported/qprop_chest.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 20080
+    },
+    {
+      "id": "mw:prop_crate",
+      "path": "public/assets/models/imported/qprop_crate.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 21440
+    },
+    {
+      "id": "mw:prop_first_aid",
+      "path": "public/assets/models/imported/qprop_first_aid.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 40804
+    },
+    {
+      "id": "mw:weapon_shovel",
+      "path": "public/assets/models/imported/qprop_shovel.glb",
+      "category": "qprop",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 30964
+    },
+    {
+      "id": "mw:turret_cannon",
+      "path": "public/assets/models/imported/qturret_cannon.glb",
+      "category": "qturret",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 70812
+    },
+    {
+      "id": "mw:turret_gear",
+      "path": "public/assets/models/imported/qturret_gear.glb",
+      "category": "qturret",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 81236
+    },
+    {
+      "id": "mw:turret_gun",
+      "path": "public/assets/models/imported/qturret_gun.glb",
+      "category": "qturret",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 57504
+    },
+    {
+      "id": "mw:turret_laser",
+      "path": "public/assets/models/imported/qturret_laser.glb",
+      "category": "qturret",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 82132
+    },
+    {
+      "id": "mw:turret_long",
+      "path": "public/assets/models/imported/qturret_long.glb",
+      "category": "qturret",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 106676
+    },
+    {
+      "id": "mw:weapon_fireAxe",
+      "path": "public/assets/models/imported/qweapon_axe.glb",
+      "category": "qweapon",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 55140
+    },
+    {
+      "id": "mw:weapon_voidScythe",
+      "path": "public/assets/models/imported/qweapon_scythe.glb",
+      "category": "qweapon",
+      "source": "Quaternius (https://quaternius.com) via https://huggingface.co/datasets/codepawl/quaternius-glb",
+      "license": "CC0 1.0 Universal",
+      "bytes": 70344
+    },
+    {
+      "id": "mw:weapon_barbedBat",
+      "path": "public/assets/models/imported/weapon_barbed_bat.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1375672
+    },
+    {
+      "id": "mw:weapon_boneAxe",
+      "path": "public/assets/models/imported/weapon_bone_axe.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 2076956
+    },
+    {
+      "id": "mw:weapon_boneSaw",
+      "path": "public/assets/models/imported/weapon_bone_saw.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 12432
+    },
+    {
+      "id": "mw:weapon_cleaver",
+      "path": "public/assets/models/imported/weapon_cleaver.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 2112152
+    },
+    {
+      "id": "mw:weapon_combatKnife",
+      "path": "public/assets/models/imported/weapon_combat_knife.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1531276
+    },
+    {
+      "id": "mw:weapon_dragonMaul",
+      "path": "public/assets/models/imported/weapon_dragon_maul.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 106972
+    },
+    {
+      "id": "mw:weapon_googolBlade",
+      "path": "public/assets/models/imported/weapon_googol_blade.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1385680
+    },
+    {
+      "id": "mw:weapon_hatchet",
+      "path": "public/assets/models/imported/weapon_hatchet.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1201760
+    },
+    {
+      "id": "mw:weapon_katana",
+      "path": "public/assets/models/imported/weapon_katana.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 429540
+    },
+    {
+      "id": "mw:weapon_pitchfork",
+      "path": "public/assets/models/imported/weapon_pitchfork.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1626488
+    },
+    {
+      "id": "mw:weapon_plasmaBlade",
+      "path": "public/assets/models/imported/weapon_plasma_blade.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1385908
+    },
+    {
+      "id": "mw:weapon_rebarSpear",
+      "path": "public/assets/models/imported/weapon_rebar_spear.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1330444
+    },
+    {
+      "id": "mw:weapon_runeBlade",
+      "path": "public/assets/models/imported/weapon_rune_blade.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 1260408
+    },
+    {
+      "id": "mw:weapon_sledge",
+      "path": "public/assets/models/imported/weapon_sledge.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 246076
+    },
+    {
+      "id": "mw:weapon_warHammer",
+      "path": "public/assets/models/imported/weapon_war_hammer.glb",
+      "category": "weapon",
+      "source": "Mint (https://mint.gg/free-3d-models)",
+      "license": "CC0 1.0 Universal",
+      "bytes": 2793508
+    }
+  ]
+}

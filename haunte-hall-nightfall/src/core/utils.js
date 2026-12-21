@@ -1,8 +1,8 @@
 /** Small math and helper utilities used across the game. */
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-/** Most any resource can reach: 999 trillion. */
-export const CURRENCY_CAP = 999e12;
+/** Most any resource can reach: one googol (1 followed by 100 zeros). This is a practical no-cap limit. */
+export const CURRENCY_CAP = 1e100;
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
 export const smooth = (t) => t * t * (3 - 2 * t);
@@ -26,7 +26,7 @@ export function doublingCost(base, level) {
 /** Frame-rate independent smoothing factor. */
 export const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 
-const FMT_UNITS = [[1e12, 't'], [1e9, 'b'], [1e6, 'm'], [1e3, 'k']];
+const FMT_UNITS = [[1e100, ' googol'], [1e12, 't'], [1e9, 'b'], [1e6, 'm'], [1e3, 'k']];
 export const fmt = (n, digits = 0) => {
   const v = Number(n) || 0;
   const abs = Math.abs(v);

@@ -21,7 +21,26 @@ export const MATERIAL_SETS = {
   grass: 'Grass004',
   ground: 'Ground037',
   metal: 'Metal032',
-  rust: 'Rust009'
+  rust: 'Rust009',
+  // Graphics expansion (Poly Haven CC0, 512 px sets; BloodStone is built from PavingStones070)
+  marble_black: 'MarbleBlack',
+  tiles_gothic: 'TilesGothic',
+  stone_carved: 'StoneCarved',
+  dungeon_brick: 'DungeonBrick',
+  wood_rotted: 'WoodRotted',
+  wood_panel: 'WoodPanel',
+  carpet_red: 'CarpetVelvet',
+  metal_grate: 'MetalGrate',
+  plaster_cracked: 'PlasterCracked',
+  wallpaper: 'WallpaperPeeling',
+  blood_stone: 'BloodStone',
+  // Gothic Expansion map themes (Poly Haven CC0, 512 px sets; RitualSlate has a baked circle overlay)
+  hellstone: 'Hellstone',
+  asylum_tile: 'AsylumTile',
+  cathedral_mosaic: 'CathedralMosaic',
+  heaven_marble: 'HeavenMarble',
+  ritual_slate: 'RitualSlate',
+  nightmare_brick: 'NightmareBrick'
 };
 
 const loader = new THREE.TextureLoader();
@@ -82,7 +101,7 @@ class MaterialLibraryClass {
     if (!set) return null;
     const {
       repeatX = 1, repeatY = 1, color = '#ffffff',
-      roughness = 0.92, metalness = 0.02, normalScale = 1
+      roughness = 0.92, metalness = 0.02, normalScale = 1, side = THREE.FrontSide
     } = opts;
     const tx = (t) => {
       const c = t.clone();
@@ -97,7 +116,8 @@ class MaterialLibraryClass {
       roughnessMap: tx(set.roughnessMap),
       color: new THREE.Color(color),
       roughness,
-      metalness
+      metalness,
+      side
     });
     mat.normalScale.set(normalScale, normalScale);
     return mat;

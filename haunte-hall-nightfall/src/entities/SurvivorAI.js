@@ -4,7 +4,7 @@
  * repair, scavenge, flee, hide and help each other.
  */
 import { buildSurvivor } from '../core/Assets.js';
-import { STRUCTURES, ROOM_TRAITS } from '../data/content.js';
+import { STRUCTURES, ROOM_TRAITS, ORE_KINDS, isBasicBotBuild, doorUpgradeCost } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 
 export const PERSONALITIES = {
@@ -63,6 +63,7 @@ export class SurvivorAI {
     this.buildNoise = 0;
     this.char.setAnim('idle');
     this.spawn = { ...spawn };
+    this.raider = false;
   }
 
   get isPlayer() { return false; }
@@ -71,8 +72,26 @@ export class SurvivorAI {
 
   get nearestMonster() {
     let best = null, bd = 1e9;
+    // Wayne's story raiders hunt the cursed nodes first, across the whole dorm.
+    if (this.raider && this.game.story?.isWayne) {
+      for (const m of this.game.monsters) {
+        if (!m.alive || !m.isNode || m.team !== 'wayne') continue;
+        const d = (m.x - this.x) ** 2 + (m.z - this.z) ** 2;
+        if (d < bd) { bd = d; best = m; }
+      }
+      if (best) return { monster: best, dist: Math.sqrt(bd) };
+    }
+    bd = 1e9;
     for (const m of this.game.monsters) {
       if (!m.alive || m.disguised) continue;
+      // Converted NPCs are allies: they skip Corruption allies and Wayne himself.
+      // They may attack enemy Wayne's nodes in a survivor campaign, plus bosses and mini bosses.
+      if (this.wayneConverted) {
+        if (m.isWayneAlly) continue;
+        if (m.isNode) {
+          if (this.game.story?.isWayne || m.team !== 'wayne') continue;
+        } else if (m.team === 'wayne') continue;
+      }
       const d = (m.x - this.x) ** 2 + (m.z - this.z) ** 2;
       if (d < bd) { bd = d; best = m; }
     }
@@ -94,14 +113,21 @@ export class SurvivorAI {
     if (this.hunger <= 0) this.hp = Math.max(0, this.hp - dt * 0.5);
 
     const near = this.nearestMonster;
-    const threatRange = this.traits.flee > 2 ? 15 : 9;
+    const eager = this.raider || this.wayneConverted;
+    const threatRange = eager ? Infinity : (this.traits.flee > 2 ? 15 : 9);
     const seesMonster = near && near.dist < threatRange &&
-      (near.dist < 5 || this.game.world.lineOfSight(this.x, this.z, near.monster.x, near.monster.z));
+      (eager || near.dist < 5 || this.game.world.lineOfSight(this.x, this.z, near.monster.x, near.monster.z));
     this.danger = seesMonster ? near.monster : null;
 
     const fleeing = this.state === 'flee' || this.state === 'hide' || this.state === 'hideAtRoom';
-    if (this.danger && !fleeing) {
-      this._startFlee();
+    if (this.danger && !fleeing && this.state !== 'fight') {
+      // Brave survivors hold the door for their room; the others run and hide. Raiders always attack.
+      if (this.wayneConverted) {
+        // Converted NPCs never run. They fight enemies near them, or hunt anywhere when every room is claimed.
+        const hunt = !(this.game.world?.rooms || []).some((r) => !r.owner);
+        if (hunt || this._shouldFight(near)) this._startFight(near.monster);
+      } else if (this.raider || this._shouldFight(near)) this._startFight(near.monster);
+      else this._startFlee();
     }
     if (this.state === 'flee' || this.state === 'hide') {
       this._updateFlee(dt);
@@ -123,7 +149,9 @@ export class SurvivorAI {
       this.char.speed = 0;
       this.char.update(dt);
       this._sync(dt);
-      if (this.stateTimer > 9) {
+      // Converted NPCs stay in bed until they can afford the next build or upgrade.
+      const stay = this.wayneConverted && this.stateTimer > 9 && this.stateTimer < 18 && (this._nextBuild() || this._nextUpgrade());
+      if (this.stateTimer > 9 && !stay) {
         this.sleeping = false;
         this.state = 'idle';
       }
@@ -140,7 +168,12 @@ export class SurvivorAI {
         this.buildNoise -= dt;
         if (this.buildNoise <= 0) this.game.emitNoise(this.x, this.z, 12, 'building');
       }
-      if (this.busy <= 0) this._finishBusy?.();
+      if (this.busy <= 0) {
+        if (this.state === 'repairDoor') this.state = 'idle';
+        const cb = this._finishBusy;
+        this._finishBusy = null;
+        cb?.();
+      }
       return;
     }
 
@@ -160,6 +193,25 @@ export class SurvivorAI {
   _think() {
     const game = this.game;
 
+    // 0. Hold the line while a monster is still close. Brave survivors fight on.
+    if (this.state === 'fight') {
+      const near = this.nearestMonster;
+      const huntAll = this.wayneConverted && !(game.world?.rooms || []).some((r) => !r.owner);
+      const hold = this.wayneConverted ? (huntAll || (near && near.dist < 20)) : (near && near.dist < 8);
+      if (hold && this.hp > this.maxHp * 0.25) return;
+      this.state = 'idle';
+    }
+
+    // Converted NPCs: claim a free room and build. When every room is claimed, they hunt zombies.
+    if (this.wayneConverted) {
+      const free = (game.world?.rooms || []).filter((r) => !r.owner);
+      if (!free.length) {
+        const near = this.nearestMonster;
+        if (near) { this._startFight(near.monster); return; }
+        if (!this.room) { if (this.state !== 'idle') this.state = 'idle'; return; }
+      }
+    }
+
     // 1. A safe room is the first goal.
     if (!this.room) {
       this._seekRoom();
@@ -167,12 +219,36 @@ export class SurvivorAI {
     }
 
     // 2. Repair the door when it is damaged (they live behind it).
-    if (this.room.door.hp < this.room.door.maxHp * 0.55 && this.cash > 60 && this.state !== 'repairDoor') {
-      this._repairDoor();
+    const door = this.room.door;
+    const repairAt = game.phase === 'night' ? 0.78 : 0.55;
+    // You cannot patch a door while a monster is bashing it.
+    const monsterAtDoor = (game.monsters || []).some((m) => m && m.alive && !m.disguised &&
+      ((m.doorRoom === this.room && (m.state === 'door' || m.state === 'hunt')) || dist(m.x, m.z, door.x, door.z) < 4));
+    if (door.hp < door.maxHp * repairAt && !door.broken && !monsterAtDoor) {
+      const missing = door.maxHp - door.hp;
+      const scrapNeeded = Math.max(3, Math.ceil(missing * 0.05));
+      if (this.scrap >= scrapNeeded && this.state !== 'repairDoor') {
+        this._repairDoor();
+        return;
+      }
+    }
+
+    // 3. Upgrade the door before building turrets, generator or the gold ore node.
+    const doorCost = doorUpgradeCost(door.level || 1);
+    if (!door.broken && !door.diamond && doorCost && !doorCost.gold && !doorCost.power
+      && this.cash >= (doorCost.cash || 0) && game.upgradeDoorForBot && this.state !== 'upgradeDoor') {
+      this._moveTo(this.room.center.x, this.room.center.z, 'upgradeDoor', () => {
+        if (game.upgradeDoorForBot(this, this.room)) {
+          this.busy = 1.2;
+          this.busyKind = 'build';
+          this.buildNoise = 1.0;
+          this.stateTimer = 0;
+        }
+      });
       return;
     }
 
-    // 3. Medic helps wounded neighbours.
+    // 4. Medic helps wounded neighbours.
     if (this.traits.heal && this.helpCd <= 0) {
       const hurt = game.aiSurvivors.find((s) => s !== this && s.alive && s.hp < 55 && dist(s.x, s.z, this.x, this.z) < 7);
       if (hurt) {
@@ -182,17 +258,19 @@ export class SurvivorAI {
       }
     }
 
-    // 4. Build something useful in the room.
-    const plan = this._nextBuild();
-    if (plan && this.cash >= plan.cost.cash && this.scrap >= plan.cost.scrap) {
-      const slot = this.room.slots.find((s) => !s.structure);
-      if (slot) {
+    // 4. Build something useful in the room, then upgrade when rich.
+    const slot = this.room.slots.find((s) => !s.structure);
+    if (slot) {
+      const plan = this._nextBuild();
+      if (plan) {
         this._moveTo(this.room.center.x, this.room.center.z, 'build', () => {
           if (game.buildForBot(this, this.room, plan.id)) {
-            // The Leader's presence speeds up nearby survivors.
+            // The Leader's presence speeds up nearby survivors. Prestige improves Bram's perk.
             const leaderNear = game.mode === 'solo' && game.player?.def.id === 'bram'
               && dist(game.player.x, game.player.z, this.x, this.z) < 7;
-            this.busy = plan.buildTime * (leaderNear ? 0.85 : 1);
+            const bramMult = leaderNear && game.survivorDef?.id === 'bram'
+              ? (game.save?.prestigeCharMult?.('bram') ?? 1) : 1;
+            this.busy = plan.buildTime * (leaderNear ? Math.max(0.35, 1 - 0.15 * bramMult) : 1);
             this.busyKind = 'build';
             this.buildNoise = 1.5;
             this.stateTimer = 0;
@@ -201,10 +279,24 @@ export class SurvivorAI {
         return;
       }
     }
+    const upgrade = this._nextUpgrade();
+    if (upgrade) {
+      this._moveTo(this.room.center.x, this.room.center.z, 'upgrade', () => {
+        const s = upgrade.structure;
+        if (!s.dead && s.built && s.upgradeCost && this.spend(s.upgradeCost)) {
+          s.upgrade();
+          this.busy = 1.3;
+          this.busyKind = 'build';
+          this.buildNoise = 1.1;
+          this.stateTimer = 0;
+        }
+      });
+      return;
+    }
 
-    // 5. Scavenge nearby scrap if it is worth the risk.
-    if (this.traits.scavenge >= 1.2 && this.cash < 700) {
-      const pile = this._nearestScrap(26);
+    // 5. Scavenge nearby scrap if it is worth the risk. Converted NPCs only pick up scrap inside their own room, so they never leave to walk the hall.
+    if ((this.traits.scavenge >= 1.2 || this.wayneConverted) && this.cash < 700) {
+      const pile = this.wayneConverted ? this._nearestScrapInRoom() : this._nearestScrap(26);
       if (pile) {
         this._moveTo(pile.x, pile.z, 'scavenge', () => {
           game.collectScrapForBot(this, pile);
@@ -235,10 +327,17 @@ export class SurvivorAI {
       this._moveTo(this.spawn.x, this.spawn.z, 'idle');
       return;
     }
-    let best = null, bd = 1e9;
+    // Pick a room with room to build and good traits, not just the closest one.
+    const t = this.traits;
+    let best = null, bestScore = 1e9;
     for (const r of free) {
       const d = dist(r.center.x, r.center.z, this.x, this.z);
-      if (d < bd) { bd = d; best = r; }
+      const spaces = r.slots?.length || 12;
+      let score = d - (t.build > 2 ? spaces * 0.35 : 0);
+      if (r.trait === 'rich') score -= 4;
+      if (r.trait === 'quiet') score -= 5;
+      if (r.trait === 'cursed') score += 5;
+      if (score < bestScore) { bestScore = score; best = r; }
     }
     this._moveTo(best.center.x, best.center.z, 'claimRoom', () => {
       if (!best.owner) {
@@ -251,22 +350,85 @@ export class SurvivorAI {
     });
   }
 
-  _nextBuild() {
+  /** Ordered wish list for the room. Basic items only: bed, turrets, generator, gold ore, then simple defence. */
+  _buildPlanList() {
     const room = this.room;
-    if (!room) return null;
-    const has = (kind) => room.structures.some((s) => s.kind === kind && !s.dead);
-    const levels = (kind) => room.structures.filter((s) => s.kind === kind && !s.dead);
+    if (!room) return [];
+    const live = room.structures.filter((s) => !s.dead);
+    const has = (kind) => live.some((s) => s.kind === kind);
+    const count = (kind) => live.filter((s) => s.kind === kind).length;
     const t = this.traits;
-    if (!has('bed')) return { id: 'bed', cost: STRUCTURES.bed.cost, buildTime: 1.6 };
-    if (t.gadget > 2 && !has('generator') && this.cash > 280) return { id: 'generator', cost: STRUCTURES.generator.cost, buildTime: 2 };
-    if (!has('barricade') && this.cash > 120) return { id: 'barricade', cost: STRUCTURES.barricade.cost, buildTime: 1.4 };
-    if (!has('turret') && this.cash > 240) return { id: 'turret', cost: STRUCTURES.turret.cost, buildTime: 2 };
-    if (t.build > 2 && levels('barricade').length < 2 && this.cash > 200) return { id: 'barricade', cost: STRUCTURES.barricade.cost, buildTime: 1.4 };
-    if (!has('alarm') && this.cash > 180) return { id: 'alarm', cost: STRUCTURES.alarm.cost, buildTime: 1.4 };
-    if (!has('slowTrap') && this.cash > 240) return { id: 'electricTrap', cost: STRUCTURES.electricTrap.cost, buildTime: 1.8 };
-    if (!has('medStation') && this.cash > 380) return { id: 'medStation', cost: STRUCTURES.medStation.cost, buildTime: 2 };
-    if (levels('turret').length < 2 && this.cash > 320) return { id: 'turret', cost: STRUCTURES.turret.cost, buildTime: 2 };
+    const plans = [];
+    const add = (id) => {
+      if (!isBasicBotBuild(id)) return;
+      plans.push({ id, cost: STRUCTURES[id].cost, buildTime: STRUCTURES[id].buildTime });
+    };
+    if (!has('bed')) { add('bed'); return plans; }
+    if (count('turret') < 2) add('turret');
+    if (!has('generator')) add('generator');
+    if (!has('goldOre')) add('goldOre');
+    if (count('barricade') < 2) add('barricade');
+    if (!has('alarm')) add('alarm');
+    if (!has('slowTrap')) add('slowTrap');
+    if (has('generator')) {
+      if (!has('electricTrap')) add('electricTrap');
+      if (!has('repairStation')) add('repairStation');
+    }
+    if (t.gadget >= 2 && !has('researchStation')) add('researchStation');
+    if ((t.heal || t.sleep >= 1.8) && !has('medStation')) add('medStation');
+    return plans;
+  }
+
+  /** Save for the first wish-list item. Never skip ahead to a cheaper item. */
+  _nextBuild() {
+    const game = this.game;
+    const plans = this._buildPlanList();
+    for (const p of plans) {
+      if (p.id === 'goldOre') {
+        // Only one ore building per run: skip gold ore when another ore building exists.
+        const oreLive = (s) => s && !s.dead && ORE_KINDS.includes(s.kind);
+        const taken = (game?.structures || []).some(oreLive)
+          || (game?.world?.rooms || []).some((r) => (r.structures || []).some(oreLive));
+        if (taken) continue;
+      }
+      const cost = p.cost || {};
+      return this.cash >= (cost.cash || 0) && this.scrap >= (cost.scrap || 0) ? p : null;
+    }
     return null;
+  }
+
+  /** Raise every built basic structure the survivor can pay for, most important first. */
+  _nextUpgrade() {
+    const room = this.room;
+    if (!room || this.cash < 450) return null;
+    const rank = ['turret', 'generator', 'goldOre', 'bed', 'barricade', 'alarm', 'electricTrap', 'slowTrap', 'repairStation', 'medStation', 'researchStation'];
+    const built = (room.structures || []).filter((s) => s && !s.dead && s.built && s.def?.upgrade
+      && typeof s.upgrade === 'function' && !s.upgradeCost?.gold && !s.upgradeCost?.power);
+    for (const kind of rank) {
+      const picks = built.filter((s) => s.kind === kind && s.upgradeCost
+        && this.cash >= (s.upgradeCost.cash || 0) && this.scrap >= (s.upgradeCost.scrap || 0));
+      if (picks.length) {
+        picks.sort((a, b) => (a.upgradeCost.cash || 0) - (b.upgradeCost.cash || 0));
+        return { structure: picks[0], cost: picks[0].upgradeCost };
+      }
+    }
+    return null;
+  }
+
+  /** Brave personalities fight for their room; others run. */
+  _shouldFight(near) {
+    if (!near || !near.monster) return false;
+    // Converted NPCs fight zombies on sight, even without a room.
+    if (this.wayneConverted) return near.dist < 20 && this.hp > this.maxHp * 0.15;
+    const t = this.traits;
+    if (t.fight < 1.4) return false;
+    if (this.hp < this.maxHp * 0.3) return false;
+    const room = this.room;
+    const m = near.monster;
+    if (!room) return false;
+    const atRoom = dist(m.x, m.z, room.center.x, room.center.z) < 7.5;
+    const onMe = near.dist < 3;
+    return (atRoom || onMe) && near.dist < 6.5;
   }
 
   _repairDoor() {
@@ -288,20 +450,85 @@ export class SurvivorAI {
     return best;
   }
 
+  /** Nearest scrap pile inside this NPC's own room. Converted NPCs never chase scrap in the hall. */
+  _nearestScrapInRoom() {
+    const room = this.room;
+    if (!room || !room.center) return null;
+    let best = null, bd = Infinity;
+    for (const s of this.game.world.scrap || []) {
+      if (s.taken) continue;
+      const inside = typeof room.contains === 'function'
+        ? room.contains(s.x, s.z)
+        : dist(s.x, s.z, room.center.x, room.center.z) < 4.5;
+      if (!inside) continue;
+      const d = dist(s.x, s.z, this.x, this.z);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+
+  _startFight(monster) {
+    this.sleeping = false;
+    this.hidden = false;
+    this.busy = 0;
+    this.state = 'fight';
+    this.stateTimer = 0;
+    this.goal = null;
+    this.path = null;
+    this.repathTimer = 0;
+    this.fightTarget = monster || null;
+  }
+
   _updateFight(dt) {
-    const monster = this.danger || this.game.monsters.find((m) => m.alive && dist(m.x, m.z, this.x, this.z) < 4);
-    if (!monster) { this.state = 'idle'; return; }
+    const wayneHome = Boolean(this.game.story?.isWayne);
+    let live = this.game.monsters.filter((m) => {
+      if (!m.alive || m.disguised || m.isStoryWayne) return false;
+      if (!this.wayneConverted) return true;
+      if (m.isWayneAlly) return false;
+      // Converted NPCs attack enemy Wayne's nodes, bosses and mini bosses, but never Wayne himself.
+      if (m.isNode) return m.team === 'wayne' && !wayneHome;
+      return m.team !== 'wayne';
+    });
+    if (this.raider && this.game.story?.isWayne) {
+      const nodes = live.filter((m) => m.isNode && m.team === 'wayne');
+      if (nodes.length) live = nodes;
+    }
+    let monster = this.danger && this.danger.alive ? this.danger : null;
+    if (monster?.isStoryWayne) monster = null;
+    if (!monster) {
+      let bd = 49;
+      for (const m of live) {
+        const d = dist(m.x, m.z, this.x, this.z);
+        if (d < bd) { bd = d; monster = m; }
+      }
+    }
+    if (!monster || this.hp < this.maxHp * 0.25) {
+      this.state = 'idle';
+      this.goal = null;
+      this.path = null;
+      this.thinkTimer = 0.2;
+      return;
+    }
     const d = dist(monster.x, monster.z, this.x, this.z);
-    if (d > 1.6) {
-      this._moveTo(monster.x, monster.z, 'fight');
+    if (d > 1.7) {
+      if (!this.goal || dist(this.goal.x, this.goal.z, monster.x, monster.z) > 1.2) {
+        this.goal = { x: monster.x, z: monster.z };
+        this.onArrive = null;
+        this.path = null;
+        this.repathTimer = 0;
+      }
+      this._followPath(dt, 1.08);
     } else {
       this.speed = 0;
-      const want = Math.atan2(monster.x - this.x, monster.z - this.z);
-      this.facing = want;
+      this.facing = Math.atan2(monster.x - this.x, monster.z - this.z);
       this.char.setAnim('attack');
       if (this.attackCd <= 0) {
         this.attackCd = 1.1;
-        monster.takeDamage(7 + (this.personality === 'Fighter' ? 5 : 0), 'survivor');
+        // Converted NPCs are the Assault Team: +2000% attack for every Wayne's Revenge conversion.
+        const assaultMult = this.wayneConverted ? (this.game.assaultTeamMult?.() ?? 1 + 20 * (this.game.assaultConversions || 0)) : 1;
+        const dmg = (7 + (this.personality === 'Fighter' ? 5 : 0)) * assaultMult;
+        monster.takeDamage(dmg, 'survivor', { x: this.x, z: this.z });
+        this.game.emitNoise?.(this.x, this.z, 8, 'combat');
       }
     }
   }
@@ -456,13 +683,15 @@ export class SurvivorAI {
     this.mesh.rotation.y += diff * damp(12, dt);
   }
 
-  takeDamage(amount) {
+  takeDamage(amount, source = 'monster', attacker = null) {
     if (!this.alive) return;
     this.hp -= amount;
+    this._killer = attacker || null;
     this.hidden = false;
     this.sleeping = false;
     this.busy = 0;
     this.game.effects.spawnBurst(this.x, 1.1, this.z, '#c8382f', 5, 1.6);
+    this.game.effects.blood?.(this.x, 1.0, this.z, 9, null);
     if (this.hp <= 0) this.die();
   }
 
@@ -470,14 +699,16 @@ export class SurvivorAI {
     if (this.alive) this.hp = Math.min(this.maxHp, this.hp + amount);
   }
 
-  die() {
+  die(killer = null) {
+    if (this._died) return;
+    this._died = true;
     this.alive = false;
     this.hp = 0;
     this.sleeping = false;
     this.hidden = false;
     this.char.setAnim('dead');
     this.game.audio.play('death', { volume: 0.6 });
-    this.game.onSurvivorDied(this);
+    this.game.onSurvivorDied(this, killer || this._killer || null);
   }
 
   spend(cost) {

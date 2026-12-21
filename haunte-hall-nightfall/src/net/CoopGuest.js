@@ -89,6 +89,9 @@ export class CoopGuest {
     else if (t.sleeping) { v.char.setAnim('sleep'); v.char.speed = 0; }
     else if (t.hidden) { v.char.setAnim('hide'); v.char.speed = 0; }
     v.char.update(dt);
+    // Keep the remote weapon in the hand while the arm moves.
+    v.mesh.updateMatrixWorld(true);
+    v._placeWeapon();
   }
 
   start(state) {
@@ -98,11 +101,12 @@ export class CoopGuest {
     if (this._me?.id) this.guestId = this._me.id;
     const mapDef = MAPS.find((m) => m.id === state.mapId) || MAPS[0];
     this.mapDef = mapDef;
-    this.world = new World(mapDef, game.quality);
+    const themeId = game.themeId || game.save?.settings?.mapTheme || 'classic';
+    this.world = new World(mapDef, game.quality, themeId);
     game.world = this.world;
     game.scene.add(this.world.group);
     game.tempObjects.push(this.world.group);
-    game.scene.fog = new THREE.FogExp2(mapDef.palette.fog, game.quality.fog);
+    game.scene.fog = new THREE.FogExp2(this.world.theme?.fog || mapDef.palette.fog, game.quality.fog);
     this.world.group.traverse((o) => { if (o.isMesh) o.receiveShadow = game.quality.shadows; });
     game.resources = { cash: 0, scrap: 0, power: 0, research: 0, gold: 0 };
     game.monsters = [];
@@ -197,15 +201,40 @@ export class CoopGuest {
       const owner = row[1] === 2 ? 'player' : row[1] === 1 ? 'bot' : null;
       room.owner = owner;
       room.ownerIsPlayer = owner === 'player';
+      room.ownerDead = Boolean(owner) && row[8] === 1;
       const level = Math.max(1, Number(row[4]) || 1);
       if (room.door.level !== level) { room.door.level = level; room.door.visualLevel = 0; }
-      if (row[6] && !room.expanded) game.expandRoom(room, true);
+      const diamond = row[9] === 1;
+      if (diamond !== Boolean(room.door.diamond)) {
+        room.door.diamond = diamond;
+        if (diamond) room.door.broken = false;
+        room.door.visualLevel = 0;
+        world.refreshDoor(room);
+      }
+      const wantExp = Math.min(3, Math.max(Number(row[7]) || 0, row[6] ? 1 : 0));
+      let guard = 0;
+      while ((Number(room.expandLevel) || (room.expanded ? 1 : 0)) < wantExp && guard++ < 3) {
+        if (!game.expandRoom(room, true)) break;
+      }
+    }
+    // Connecting doors between owned rooms.
+    for (const pair of state.adjoining || []) {
+      const a = world.rooms[pair[0]], b = world.rooms[pair[1]];
+      if (!a || !b || a.owner !== 'player' || b.owner !== 'player') continue;
+      const d = world.addAdjoiningDoor?.(a, b);
+      if (!d) continue;
+      const wantsDiamond = Boolean(a.door?.diamond || b.door?.diamond);
+      if (Boolean(d.diamond) !== wantsDiamond) {
+        d.diamond = wantsDiamond;
+        if (wantsDiamond) d.broken = false;
+        world._doorVisual?.({ door: d });
+      }
     }
 
     // 2. Shared structures.
     const seen = new Set();
     for (const row of state.structs || []) {
-      const [ri, si, ki, lvl, built, hpPct, disabled] = row;
+      const [ri, si, ki, lvl, built, hpPct, disabled, on] = row;
       const kind = STRUCT_IDS[ki];
       const room = world.rooms[ri];
       const slot = room?.slots?.[si];
@@ -240,6 +269,7 @@ export class CoopGuest {
       s.group.visible = true;
       s.hp = Math.max(1, (s.maxHp || 1) * (Number(hpPct) || 0) / 100);
       s.disabledUntil = disabled ? game.time + 1 : 0;
+      s.on = Boolean(on);
     }
     for (const [key, s] of [...this.structs]) {
       if (!seen.has(key)) this._removeStruct(key, s);
@@ -344,7 +374,7 @@ export class CoopGuest {
           av.alive = false; av.sleeping = false; av.hidden = false;
           av.char.setAnim('dead');
           if (this.hostView) this._hostName = this._hostName;
-          game.ui.toast('You are down. Your partner can hold the door for a moment.', 'bad');
+          game.ui.toast('You have died. Dead survivors do not respawn this match.', 'bad');
         }
       } else {
         if (!av.alive) {
@@ -475,15 +505,17 @@ export class CoopGuest {
     }
     hv.hp = 1;
     hv.alive = h.alive;
-    if (!h.alive) { hv.char.setAnim('dead'); hv.char.speed = 0; return; }
-    if (h.sleeping) { hv.char.setAnim('sleep'); hv.char.speed = 0; return; }
-    hv.char.setAnim(h.hidden ? 'hide' : 'idle');
+    if (!h.alive) { hv.char.setAnim('dead'); hv.char.speed = 0; }
+    else if (h.sleeping) { hv.char.setAnim('sleep'); hv.char.speed = 0; }
+    else hv.char.setAnim(h.hidden ? 'hide' : 'idle');
+    hv.mesh.updateMatrixWorld(true);
+    hv._placeWeapon();
   }
 
   _prompt() {
     const game = this.game;
     const p = this.avatar;
-    if (!p?.alive) { game.ui.prompt(null); game.ui.setHint('You are down. You get back up in a few seconds.'); return; }
+    if (!p?.alive) { game.ui.prompt(null); game.ui.setHint('You are dead. You do not respawn this match. Watch your team until the night ends.'); return; }
     game.ui.setHint(`Co-op with ${this._hostName}: shared cash, room, doors and monsters. You are ${this._guestDef?.name || 'a survivor'}. BUILD places shared structures.`);
     if (p.sleeping) { game.ui.prompt('Wake up', 'E'); return; }
     if (p.hidden) { game.ui.prompt('Come out', 'E'); return; }
@@ -495,7 +527,13 @@ export class CoopGuest {
       const bed = room.structures.find((s) => s.kind === 'bed' && s.built && !s.dead);
       if (bed && dist(bed.slot.x, bed.slot.z, p.x, p.z) < 2.4) { game.ui.prompt('Sleep — earn cash', 'E'); return; }
       if (dist(room.door.x, room.door.z, p.x, p.z) < 2.6 && room.door.hp < room.door.maxHp) { game.ui.prompt('Repair door', 'E'); return; }
+      const touch = game.touchingClaimTarget?.(room, p.x, p.z);
+      if (touch) { game.ui.prompt(`Claim adjoining ${touch.name}`, 'E'); return; }
       if (!room.structures.some((s) => s.kind === 'bed')) { game.ui.prompt('Press B to build a bed', 'B'); return; }
+    }
+    if (room && room.owner && room.owner !== 'player' && room.ownerDead && game.securityUnlocked?.()) {
+      game.ui.prompt(`Take over ${room.name}`, 'E');
+      return;
     }
     game.ui.prompt(null);
   }
@@ -555,6 +593,8 @@ export class CoopGuest {
         hv.char.setAnim(speed > 4 ? 'run' : speed > 0.2 ? 'walk' : 'idle');
       }
       hv.char.update(dt);
+      hv.mesh.updateMatrixWorld(true);
+      hv._placeWeapon();
     }
 
     // Monsters.

@@ -20,6 +20,9 @@ need('manifest.webmanifest', 100);
 need('privacy.html', 500);
 need('assets/models/military/missile_turret.glb', 100000);
 need('assets/models/creatures/flayed_butcher.glb', 100000);
+for (const kind of ['rotter', 'orderly', 'guard', 'crawler', 'heavy', 'feral', 'burned', 'toxic', 'ancient', 'cursed', 'brute', 'stalker', 'abomination', 'commander']) {
+  need(`assets/models/creatures/zombie_${kind}.glb`, 80000);
+}
 need('audio/night.mp3', 10000);
 
 const html = readFileSync(join(dist, 'index.html'), 'utf8');

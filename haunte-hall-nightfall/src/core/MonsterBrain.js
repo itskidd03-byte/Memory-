@@ -6,7 +6,10 @@
 
 export const DEFENSE_THREAT = {
   turret: 3, missile: 4.5, impaler: 4.5, electricTrap: 2, slowTrap: 1.2, alarm: 1,
-  barricade: 0.8, repairStation: 2, medStation: 0.6, camera: 0.5, expand: 0.5
+  barricade: 0.8, repairStation: 2, medStation: 0.6, camera: 0.5, expand: 0.5,
+  heavyTurret: 4, longshotTurret: 4.5, arcTrap: 2.5, plasmaTrap: 2.5,
+  thermalCamera: 0.7, radarSensor: 0.7, guardHelper: 3, assaultHelper: 3.5, armory: 1,
+  motionSensor: 0.6, strobeLight: 1.5, camera: 0.5, alarm: 1
 };
 
 const LOOT_KINDS = ['generator', 'copperOre', 'silverOre', 'goldOre', 'crystalOre'];
@@ -17,7 +20,7 @@ export function liveDefense(room) {
   for (const s of room?.structures || []) {
     if (s.dead || !s.built) continue;
     count++;
-    threat += DEFENSE_THREAT[s.kind] || 0;
+    threat += DEFENSE_THREAT[s.kind] || DEFENSE_THREAT[s.def?.behavior] || 0;
     if (LOOT_KINDS.includes(s.kind)) loot += 1.4;
   }
   return { threat, loot, count };

@@ -62,7 +62,8 @@ export class Input {
       'btn-hide': 'hide',
       'btn-pause': 'pause',
       'btn-fullscreen': 'fullscreen',
-      'btn-repair-door': 'repairDoor'
+      'btn-repair-door': 'repairDoor',
+      'btn-lock-door': 'lockDoor'
     };
     for (const [id, action] of Object.entries(actions)) {
       const el = document.getElementById(id);
@@ -97,6 +98,10 @@ export class Input {
       if (e.code === 'Digit4') this.onAction('ability:3');
       if (e.code === 'Digit5') this.onAction('ability:4');
       if (e.code === 'Digit6') this.onAction('ability:5');
+      if (e.code === 'Digit7') this.onAction('ability:6');
+      if (e.code === 'Digit8') this.onAction('ability:7');
+      if (e.code === 'Digit9') this.onAction('ability:8');
+      if (e.code === 'Digit0') this.onAction('ability:9');
       if (e.code === 'KeyZ') this.onCamera(-40, 0);
       if (e.code === 'KeyC') this.onCamera(40, 0);
     });

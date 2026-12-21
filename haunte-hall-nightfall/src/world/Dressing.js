@@ -20,6 +20,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ModelLibrary } from '../core/ModelLibrary.js';
+import { scheduleGothicArchitecture } from './GothicArchitecture.js';
+import { roomStyleFor, roomWallMaterial, roomFloorMaterial, themeHallMaterial } from './RoomStyles.js';
+
+// Shared UV helpers for the themed hall/room surfaces (world metres per tile).
+const hallWallUV = (ry) => ({ axis: Math.abs(Math.abs(ry) - Math.PI / 2) < 0.01 ? 'z' : 'x', tile: 2.3 });
+const HALL_FLOOR_UV = { axis: 'xz', tile: 3.2 };
 
 const CUT = 'lib:investigation_house_cutaway';
 const CATH = 'lib:cathedral_nave_crypt';
@@ -28,6 +34,15 @@ const TIMBER = 'lib:timber_house_large';
 const JUKEBOX = 'lib:jukebox';
 const TILE = 2;
 const KEEP_ATTRS = ['position', 'normal', 'uv'];
+
+// The imported furniture pack ships with untinted white materials; give the
+// plain pieces their intended wood/plant colours when merging.
+const PROP_TINT = {
+  'mw:prop_bookcase': '#5a3b26',
+  'mw:prop_chair': '#4a3020',
+  'mw:prop_table': '#5c3d26',
+  'mw:prop_plant': '#4f7d3f'
+};
 
 const ROOM_LEAN_RANGE = 9.2;   // metres from the room box
 const ROOM_DETAIL_PAD = 2.2;   // detail shows when this close to the room box (inside or at the door)
@@ -122,11 +137,35 @@ class Zone {
       g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(place, mesh.matrixWorld));
       for (const name of Object.keys(g.attributes)) if (!KEEP_ATTRS.includes(name)) g.deleteAttribute(name);
       if (!g.attributes.normal) g.computeVertexNormals();
-      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      if (opts.uvWorld) {
+        // Tile a shared material in world metres so each room panel repeats evenly.
+        const tile = opts.uvWorld.tile || 2.4;
+        const axis = opts.uvWorld.axis || 'z';
+        const p = g.attributes.position;
+        const uv = new Float32Array(p.count * 2);
+        for (let i = 0; i < p.count; i++) {
+          if (axis === 'xz') { uv[i * 2] = p.getX(i) / tile; uv[i * 2 + 1] = p.getZ(i) / tile; }
+          else if (axis === 'x') { uv[i * 2] = p.getX(i) / tile; uv[i * 2 + 1] = p.getY(i) / tile; }
+          else { uv[i * 2] = p.getZ(i) / tile; uv[i * 2 + 1] = p.getY(i) / tile; }
+        }
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      } else if (!g.attributes.uv) {
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      }
       if (g.index) g = g.toNonIndexed();
       g.morphAttributes = {};
-      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      let mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       if (!mat) return;
+      if (opts.mat) {
+        mat = opts.mat;
+      } else {
+        const tint = PROP_TINT[key];
+        if (tint) {
+          mat = mat.clone();
+          mat.color.set(tint);
+          mat.name = `${mat.name || 'prop'}:${tint}`;
+        }
+      }
       const b = this._bucket(mat);
       b.geos.push(g);
       const tris = g.attributes.position.count / 3;
@@ -192,26 +231,51 @@ function dressRoom(world, room) {
   const outerRy = isTop ? 0 : Math.PI;
   const wallH = 2.62;
   const z = new Zone(`room${room.index}`, { x: room.center.x, z: room.center.z, hx: W / 2, hz: D / 2 }, { leanRange: ROOM_LEAN_RANGE, detailPad: ROOM_DETAIL_PAD });
+  // Each bedroom has its own wallpaper and floor finish (RoomStyles.js).
+  if (!room.style) room.style = roomStyleFor(room);
+  const wallMat = roomWallMaterial(room);
+  const floorMat = roomFloorMaterial(room);
+  const wallUV = (ry) => ({ axis: Math.abs(Math.abs(ry) - Math.PI / 2) < 0.01 ? 'z' : 'x', tile: 2.3 });
 
-  // ---- lean: real parquet floor and the window wall on the outer side ----
-  z.piece(CUT, { node: '000-wood-floor', w: W - 0.04, h: 0.04, d: D - 0.04, x: room.center.x, y: 0.012 - 0.04, z: room.center.z, ry: (room.index % 2) * (Math.PI / 2) });
+  // ---- lean: floor with the room's own finish and the window wall on the outer side ----
+  z.piece(CUT, { node: '000-wood-floor', w: W - 0.04, h: 0.04, d: D - 0.04, x: room.center.x, y: 0.012 - 0.04, z: room.center.z, ry: (room.index % 2) * (Math.PI / 2), mat: floorMat, uvWorld: { axis: 'xz', tile: 2.2 } });
   // 010-exterior-wall runs along local Z: ry ±PI/2 turns it along the X wall.
   z.piece(CUT, { node: '010-exterior-wall', w: 0.14, h: wallH, d: 2.3, x: room.center.x, y: 0, z: outerZ + inDir * 0.07, ry: isTop ? Math.PI / 2 : -Math.PI / 2 });
 
   // ---- detail: side walls, corridor wall, bed, nightstand and lamp ----
   z.at('detail');
   const sideW = Math.max(0.1, (W - 2.3) / 2 - 0.01);
-  z.piece(CUT, { node: '006-interior-wall', w: sideW, h: wallH, d: 0.2, x: room.minX + 0.01 + sideW / 2, y: 0, z: outerZ + inDir * 0.1, ry: outerRy });
-  z.piece(CUT, { node: '006-interior-wall', w: sideW, h: wallH, d: 0.2, x: room.maxX - 0.01 - sideW / 2, y: 0, z: outerZ + inDir * 0.1, ry: outerRy });
-  z.piece(CUT, { node: '006-interior-wall', w: D - 0.06, h: wallH, d: 0.2, x: room.minX + 0.1, y: 0, z: room.center.z, ry: Math.PI / 2 });
-  z.piece(CUT, { node: '006-interior-wall', w: D - 0.06, h: wallH, d: 0.2, x: room.maxX - 0.1, y: 0, z: room.center.z, ry: -Math.PI / 2 });
+  z.piece(CUT, { node: '006-interior-wall', w: sideW, h: wallH, d: 0.2, x: room.minX + 0.01 + sideW / 2, y: 0, z: outerZ + inDir * 0.1, ry: outerRy, mat: wallMat, uvWorld: wallUV(outerRy) });
+  z.piece(CUT, { node: '006-interior-wall', w: sideW, h: wallH, d: 0.2, x: room.maxX - 0.01 - sideW / 2, y: 0, z: outerZ + inDir * 0.1, ry: outerRy, mat: wallMat, uvWorld: wallUV(outerRy) });
+  // Side walls run the full depth, split around any connecting door to a touching room.
+  const sideWall = (x, ry, westSide) => {
+    const gaps = (world.adjoiningDoors || [])
+      .filter((d) => (d.a === room || d.b === room) && (westSide ? d.x < room.center.x : d.x >= room.center.x))
+      .map((d) => ({ z0: d.tz * TILE, z1: (d.tz + 1) * TILE }))
+      .sort((a, b) => a.z0 - b.z0);
+    let from = room.minZ + 0.03;
+    const to = room.maxZ - 0.03;
+    const segs = [];
+    for (const gap of gaps) {
+      const g0 = Math.max(from, gap.z0), g1 = Math.min(to, gap.z1);
+      if (g1 <= from || g0 >= to) continue;
+      if (g0 - from > 0.3) segs.push([from, g0]);
+      from = Math.max(from, g1);
+    }
+    if (to - from > 0.3) segs.push([from, to]);
+    for (const [s0, s1] of segs) {
+      z.piece(CUT, { node: '006-interior-wall', w: s1 - s0, h: wallH, d: 0.2, x, y: 0, z: (s0 + s1) / 2, ry, mat: wallMat, uvWorld: wallUV(ry) });
+    }
+  };
+  sideWall(room.minX + 0.1, Math.PI / 2, true);
+  sideWall(room.maxX - 0.1, -Math.PI / 2, false);
   // Corridor wall panels beside the door tile (the doorway stays open).
   const doorZ = isTop ? room.maxZ - 0.1 : room.minZ + 0.1;
   const doorRy = isTop ? Math.PI : 0;
   const segL = room.door.x - 1.0 - (room.minX + 0.01);
   const segR = (room.maxX - 0.01) - (room.door.x + 1.0);
-  if (segL > 0.3) z.piece(CUT, { node: '006-interior-wall', w: segL, h: wallH, d: 0.2, x: room.minX + 0.01 + segL / 2, y: 0, z: doorZ, ry: doorRy });
-  if (segR > 0.3) z.piece(CUT, { node: '006-interior-wall', w: segR, h: wallH, d: 0.2, x: room.maxX - 0.01 - segR / 2, y: 0, z: doorZ, ry: doorRy });
+  if (segL > 0.3) z.piece(CUT, { node: '006-interior-wall', w: segL, h: wallH, d: 0.2, x: room.minX + 0.01 + segL / 2, y: 0, z: doorZ, ry: doorRy, mat: wallMat, uvWorld: wallUV(doorRy) });
+  if (segR > 0.3) z.piece(CUT, { node: '006-interior-wall', w: segR, h: wallH, d: 0.2, x: room.maxX - 0.01 - segR / 2, y: 0, z: doorZ, ry: doorRy, mat: wallMat, uvWorld: wallUV(doorRy) });
 
   // Small library props by the door give each map its own flavour.
   const ready = (key) => Boolean(world.libReady?.has(key));
@@ -221,6 +285,23 @@ function dressRoom(world, room) {
   }
   if (world.def.id === 'ashwood' && room.index % 4 === 2 && ready('lib:wooden_chair')) {
     z.piece('lib:wooden_chair', { node: null, w: 0.5, h: 0.92, d: 0.5, x: room.door.x - 2.2, y: 0.012, z: byDoorZ, ry: outerRy + 0.6 });
+  }
+  // Imported CC0 room props: themed extras along the corridor wall, away from the build tiles.
+  const propZ = doorZ + (isTop ? 0.4 : -0.4);
+  if (ready('mw:prop_candelabrum') && room.index % 5 === 1) {
+    z.piece('mw:prop_candelabrum', { node: null, w: 0.55, h: 1.45, d: 0.55, x: room.door.x + 2.0, y: 0.012, z: propZ, ry: outerRy });
+  }
+  if (ready('mw:prop_bookcase') && room.index % 5 === 2) {
+    z.piece('mw:prop_bookcase', { node: null, w: 1.05, h: 1.8, d: 0.42, x: room.door.x + 2.2, y: 0.012, z: propZ, ry: outerRy });
+  }
+  if (ready('mw:prop_crate') && room.index % 5 === 3) {
+    z.piece('mw:prop_crate', { node: null, w: 0.7, h: 0.7, d: 0.7, x: room.door.x + 2.1, y: 0.012, z: propZ, ry: outerRy + 0.3 });
+  }
+  if (ready('mw:prop_chest') && room.index % 5 === 4) {
+    z.piece('mw:prop_chest', { node: null, w: 0.85, h: 0.6, d: 0.55, x: room.door.x + 2.1, y: 0.012, z: propZ, ry: outerRy });
+  }
+  if (ready('mw:prop_chair') && room.index % 5 === 0) {
+    z.piece('mw:prop_chair', { node: null, w: 0.52, h: 0.95, d: 0.52, x: room.door.x + 2.1, y: 0.012, z: propZ, ry: outerRy + 0.4 });
   }
 
   // Bed (1.5 x 2.0 m) along the outer wall, in the left corner.
@@ -258,10 +339,11 @@ function dressCorridor(world, zones) {
   const x0 = 9 * TILE, x1 = world.utility.minX;
   const zcx = (cz + 1.5) * TILE;
   const z = new Zone('corridor', { x: (x0 + x1) / 2, z: zcx, hx: (x1 - x0) / 2, hz: 3 }, { leanRange: null, detailPad: 0 });
+  const hallFloorMat = themeHallMaterial(world.theme, 'floor');
   // Checkerboard slabs from the cathedral nave across the 6 m corridor (12 m modules).
   for (let x = x0; x < x1 - 1; x += 12) {
     const w = Math.min(12, x1 - x);
-    z.piece(CATH, { node: '006-nave-floor-tile', w: w - 0.02, h: 0.04, d: 6 - 0.02, x: x + w / 2, y: 0.011 - 0.04, z: zcx, ry: 0 });
+    z.piece(CATH, { node: '006-nave-floor-tile', w: w - 0.02, h: 0.04, d: 6 - 0.02, x: x + w / 2, y: 0.011 - 0.04, z: zcx, ry: 0, mat: hallFloorMat, uvWorld: HALL_FLOOR_UV });
   }
   // Ring maps: back halls and spine halls get the same stone floor.
   for (const hall of world.halls || []) {
@@ -270,12 +352,12 @@ function dressCorridor(world, zones) {
     if (hx1 - hx0 >= hz1 - hz0) {
       for (let x = hx0; x < hx1 - 1; x += 12) {
         const w = Math.min(12, hx1 - x);
-        z.piece(CATH, { node: '006-nave-floor-tile', w: w - 0.02, h: 0.04, d: hz1 - hz0 - 0.02, x: x + w / 2, y: 0.011 - 0.04, z: (hz0 + hz1) / 2, ry: 0 });
+        z.piece(CATH, { node: '006-nave-floor-tile', w: w - 0.02, h: 0.04, d: hz1 - hz0 - 0.02, x: x + w / 2, y: 0.011 - 0.04, z: (hz0 + hz1) / 2, ry: 0, mat: hallFloorMat, uvWorld: HALL_FLOOR_UV });
       }
     } else {
       for (let z0 = hz0; z0 < hz1 - 1; z0 += 12) {
         const d = Math.min(12, hz1 - z0);
-        z.piece(CATH, { node: '006-nave-floor-tile', w: hx1 - hx0 - 0.02, h: 0.04, d: d - 0.02, x: (hx0 + hx1) / 2, y: 0.011 - 0.04, z: z0 + d / 2, ry: 0 });
+        z.piece(CATH, { node: '006-nave-floor-tile', w: hx1 - hx0 - 0.02, h: 0.04, d: d - 0.02, x: (hx0 + hx1) / 2, y: 0.011 - 0.04, z: z0 + d / 2, ry: 0, mat: hallFloorMat, uvWorld: HALL_FLOOR_UV });
       }
     }
   }
@@ -300,18 +382,20 @@ function dressCafeteria(world) {
   const z = new Zone('cafeteria', { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, hx: W / 2, hz: D / 2 }, { leanRange: HALL_LEAN_RANGE, detailPad: HALL_DETAIL_PAD });
 
   // ---- lean: stone floor slabs (cathedral nave tile) and real plaster walls ----
+  const cafFloorMat = themeHallMaterial(world.theme, 'floor');
+  const cafWallMat = themeHallMaterial(world.theme, 'wall');
   const nx = 2, nz = 2;
   const sx = W / nx, sz = D / nz;
   for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) {
-    z.piece(CATH, { node: '006-nave-floor-tile', w: sx - 0.03, h: 0.04, d: sz - 0.03, x: minX + sx * (ix + 0.5), y: 0.012 - 0.04, z: minZ + sz * (iz + 0.5), ry: 0 });
+    z.piece(CATH, { node: '006-nave-floor-tile', w: sx - 0.03, h: 0.04, d: sz - 0.03, x: minX + sx * (ix + 0.5), y: 0.012 - 0.04, z: minZ + sz * (iz + 0.5), ry: 0, mat: cafFloorMat, uvWorld: HALL_FLOOR_UV });
   }
   const nWest = 2;
   for (let i = 0; i < nWest; i++) {
     const seg = D / nWest;
-    z.piece(CUT, { node: '006-interior-wall', w: seg - 0.02, h: wallH, d: 0.2, x: minX + 0.1, y: 0, z: minZ + seg * (i + 0.5), ry: Math.PI / 2 });
+    z.piece(CUT, { node: '006-interior-wall', w: seg - 0.02, h: wallH, d: 0.2, x: minX + 0.1, y: 0, z: minZ + seg * (i + 0.5), ry: Math.PI / 2, mat: cafWallMat, uvWorld: hallWallUV(Math.PI / 2) });
   }
-  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (minX + maxX) / 2, y: 0, z: minZ + 0.1, ry: 0 });
-  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (minX + maxX) / 2, y: 0, z: maxZ - 0.1, ry: Math.PI });
+  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (minX + maxX) / 2, y: 0, z: minZ + 0.1, ry: 0, mat: cafWallMat, uvWorld: hallWallUV(0) });
+  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (minX + maxX) / 2, y: 0, z: maxZ - 0.1, ry: Math.PI, mat: cafWallMat, uvWorld: hallWallUV(Math.PI) });
 
   // ---- detail: lounge corner, kitchen end and chapel benches ----
   z.at('detail');
@@ -334,6 +418,20 @@ function dressCafeteria(world) {
   if (ready('lib:ration_tin_stack')) z.piece('lib:ration_tin_stack', { node: null, w: 0.55, h: 0.45, d: 0.5, x: minX + 8.9, y: 0.012, z: minZ + 0.45, ry: 0.3 });
   if (ready('lib:bandage_bundle')) z.piece('lib:bandage_bundle', { node: null, w: 0.45, h: 0.3, d: 0.4, x: minX + 6.7, y: 0.012, z: minZ + 1.9, ry: 0.8 });
   if (ready('lib:fuel_drum_pair')) z.piece('lib:fuel_drum_pair', { node: null, w: 1.05, h: 1.0, d: 0.55, x: minX + 14.6, y: 0.012, z: maxZ - 0.6, ry: Math.PI });
+  // Imported CC0 cafeteria set: table, chairs, bookshelf, plants and supply crates.
+  if (ready('mw:prop_table')) z.piece('mw:prop_table', { node: null, w: 1.5, h: 0.78, d: 0.85, x: minX + 4.2, y: 0.012, z: maxZ - 3.1, ry: 0 });
+  if (ready('mw:prop_chair')) {
+    z.piece('mw:prop_chair', { node: null, w: 0.52, h: 0.95, d: 0.52, x: minX + 3.4, y: 0.012, z: maxZ - 3.15, ry: Math.PI / 2 });
+    z.piece('mw:prop_chair', { node: null, w: 0.52, h: 0.95, d: 0.52, x: minX + 5.0, y: 0.012, z: maxZ - 3.15, ry: -Math.PI / 2 });
+  }
+  if (ready('mw:prop_bookcase')) z.piece('mw:prop_bookcase', { node: null, w: 1.15, h: 1.85, d: 0.42, x: minX + 7.7, y: 0.012, z: minZ + 0.34, ry: 0 });
+  if (ready('mw:prop_plant')) {
+    z.piece('mw:prop_plant', { node: null, w: 0.55, h: 0.95, d: 0.55, x: minX + 13.6, y: 0.012, z: minZ + 1.0, ry: 0.5 });
+    z.piece('mw:prop_plant', { node: null, w: 0.55, h: 0.95, d: 0.55, x: minX + 15.2, y: 0.012, z: maxZ - 1.1, ry: 1.7 });
+  }
+  if (ready('mw:prop_crate')) z.piece('mw:prop_crate', { node: null, w: 0.8, h: 0.8, d: 0.8, x: minX + 11.4, y: 0.012, z: minZ + 0.55, ry: 0.2 });
+  if (ready('mw:prop_first_aid')) z.piece('mw:prop_first_aid', { node: null, w: 0.55, h: 0.4, d: 0.42, x: minX + 6.5, y: 0.012, z: minZ + 1.35, ry: 0.4 });
+  if (ready('mw:prop_barrel')) z.piece('mw:prop_barrel', { node: null, w: 0.62, h: 0.85, d: 0.62, x: minX + 13.2, y: 0.012, z: minZ + 0.5, ry: 0.8 });
   // (staircase stands in the south-west corner, lounge sits north of it)
 
   // The wooden staircase from house_staircase replaces the code-built cellar stairs.
@@ -350,17 +448,19 @@ function dressUtility(world) {
   const u = world.utility; const W = u.maxX - u.minX, D = u.maxZ - u.minZ;
   const wallH = 2.62;
   const z = new Zone('utility', { x: (u.minX + u.maxX) / 2, z: (u.minZ + u.maxZ) / 2, hx: W / 2, hz: D / 2 }, { leanRange: HALL_LEAN_RANGE, detailPad: HALL_DETAIL_PAD });
+  const utilFloorMat = themeHallMaterial(world.theme, 'floor');
+  const utilWallMat = themeHallMaterial(world.theme, 'wall');
   const nFloor = 3, fz = D / nFloor;
   for (let iz = 0; iz < nFloor; iz++) {
-    z.piece(CUT, { node: '000-wood-floor', w: W - 0.04, h: 0.04, d: fz - 0.03, x: (u.minX + u.maxX) / 2, y: 0.012 - 0.04, z: u.minZ + fz * (iz + 0.5), ry: 0 });
+    z.piece(CUT, { node: '000-wood-floor', w: W - 0.04, h: 0.04, d: fz - 0.03, x: (u.minX + u.maxX) / 2, y: 0.012 - 0.04, z: u.minZ + fz * (iz + 0.5), ry: 0, mat: utilFloorMat, uvWorld: { axis: 'xz', tile: 2.2 } });
   }
-  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (u.minX + u.maxX) / 2, y: 0, z: u.minZ + 0.1, ry: 0 });
+  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (u.minX + u.maxX) / 2, y: 0, z: u.minZ + 0.1, ry: 0, mat: utilWallMat, uvWorld: hallWallUV(0) });
   const nWest = Math.max(1, Math.round(D / 10.5));
   for (let i = 0; i < nWest; i++) {
     const seg = D / nWest;
-    z.piece(CUT, { node: '006-interior-wall', w: seg - 0.02, h: wallH, d: 0.2, x: u.minX + 0.1, y: 0, z: u.minZ + seg * (i + 0.5), ry: Math.PI / 2 });
+    z.piece(CUT, { node: '006-interior-wall', w: seg - 0.02, h: wallH, d: 0.2, x: u.minX + 0.1, y: 0, z: u.minZ + seg * (i + 0.5), ry: Math.PI / 2, mat: utilWallMat, uvWorld: hallWallUV(Math.PI / 2) });
   }
-  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (u.minX + u.maxX) / 2, y: 0, z: u.maxZ - 0.1, ry: Math.PI });
+  z.piece(CUT, { node: '006-interior-wall', w: W - 0.1, h: wallH, d: 0.2, x: (u.minX + u.maxX) / 2, y: 0, z: u.maxZ - 0.1, ry: Math.PI, mat: utilWallMat, uvWorld: hallWallUV(Math.PI) });
 
   z.at('detail');
   // Fuse-box wall panel over the tile wall behind the workbench.
@@ -376,6 +476,11 @@ function dressUtility(world) {
   }
   if (world.libReady?.has('lib:fuel_drum_pair')) z.piece('lib:fuel_drum_pair', { node: null, w: 1.05, h: 1.0, d: 0.55, x: u.minX + 7.4, y: 0.012, z: u.minZ + 0.5, ry: 0 });
   if (world.libReady?.has('lib:medical_box')) z.piece('lib:medical_box', { node: null, w: 0.62, h: 0.5, d: 0.5, x: u.minX + 6.1, y: 0.012, z: u.minZ + 0.45, ry: 0 });
+  if (world.libReady?.has('mw:prop_barrel')) {
+    z.piece('mw:prop_barrel', { node: null, w: 0.62, h: 0.85, d: 0.62, x: u.minX + 6.9, y: 0.012, z: u.minZ + 0.45, ry: 0.4 });
+    z.piece('mw:prop_barrel', { node: null, w: 0.62, h: 0.85, d: 0.62, x: u.minX + 7.6, y: 0.012, z: u.minZ + 0.4, ry: 1.9 });
+  }
+  if (world.libReady?.has('mw:prop_chest')) z.piece('mw:prop_chest', { node: null, w: 0.85, h: 0.6, d: 0.55, x: u.minX + 5.3, y: 0.012, z: u.minZ + 0.42, ry: 0 });
   return z;
 }
 
@@ -493,11 +598,15 @@ export function updateInteriorDressing(world, focus) {
 // Small library props and wildlife that dress the map (loaded with the interiors).
 const LIB_PROPS = [
   'lib:planter_box', 'lib:ration_tin_stack', 'lib:bandage_bundle', 'lib:fuel_drum_pair',
-  'lib:medical_box', 'lib:wooden_chair', 'lib:timber_wolf', 'lib:forest_boar'
+  'lib:medical_box', 'lib:wooden_chair', 'lib:timber_wolf', 'lib:forest_boar',
+  'mw:prop_barrel', 'mw:prop_bookcase', 'mw:prop_candelabrum', 'mw:prop_chair',
+  'mw:prop_chest', 'mw:prop_crate', 'mw:prop_first_aid', 'mw:prop_plant', 'mw:prop_table'
 ];
 
 /** Kick off the lazy interior load; builds the dressing as soon as it arrives. */
 export function scheduleInteriorDressing(world) {
+  // The modular gothic kit loads and mounts on its own; a failure never blocks interiors.
+  scheduleGothicArchitecture(world);
   const base = [CUT, CATH, STAIR, TIMBER, JUKEBOX];
   Promise.all([...base, ...LIB_PROPS].map((k) => ModelLibrary.load(k).catch(() => null))).then((res) => {
     world.jukeboxReady = Boolean(res[4]);
