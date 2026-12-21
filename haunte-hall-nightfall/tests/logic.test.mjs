@@ -18,7 +18,7 @@ import { Player, buildMeleeWeaponMesh, buildGunMesh, IMPORTED_WEAPON_KEYS, IMPOR
 import { Monster } from '../src/entities/Monster.js';
 import { World } from '../src/world/MapBuilder.js';
 import { scoreRoom, pickAssaultRoom, liveDefense } from '../src/core/MonsterBrain.js';
-import { expansionSlotPositions, slotGridPositions, roomsTouchWalls, adjoiningWallTile, originalBackCornerSlots, hasSecurityCorners, roomCornerSlots, hasBramComputerSetup, MAX_EXPANSIONS } from '../src/core/RoomLayout.js';
+import { expansionSlotPositions, slotGridPositions, roomsTouchWalls, adjoiningWallTile, originalBackCornerSlots, hasSecurityCorners, roomCornerSlots, roomBandCornerSlots, hasBramComputerSetup, MAX_EXPANSIONS } from '../src/core/RoomLayout.js';
 import { Structure } from '../src/systems/Construction.js';
 import { Audio, SOUNDTRACK } from '../src/systems/Audio.js';
 import { sanitizeControlLayout, clampControlCenter, CONTROL_IDS } from '../src/core/ControlLayout.js';
@@ -1974,6 +1974,45 @@ test('Bram secret: corner Health Station plus level-1 Solar Crown unlocks the Co
   game.survivorDef.id = 'mara';
   crown.level = 1;
   assert.equal(game.bramSecretRoom(), null, 'only Bram sees the secret');
+  game.survivorDef.id = 'bram';
+  // Expanded room: a Health Station in the near-door bay corner still counts.
+  const bayRoom = { ...room, expandLevel: 1, minZ: -6, maxZ: 10, structures: [] };
+  bayRoom.slots = expansionSlotPositions(bayRoom).map((p) => ({ x: p.x, z: p.z, structure: null }));
+  assert.equal(bayRoom.slots.length, slots.length * 2);
+  const bandCorners = roomBandCornerSlots(bayRoom);
+  assert.equal(bandCorners.length, 8);
+  const bayStationSlot = bayRoom.slots[0];
+  const bayCrownSlot = bayRoom.slots[bayRoom.slots.length - 1];
+  const bayStation = { kind: 'healthStation', built: true, dead: false, level: 1, slot: bayStationSlot };
+  const bayCrown = { kind: 'mythicSolarCrown', built: true, dead: false, level: 1, slot: bayCrownSlot };
+  bayStationSlot.structure = bayStation; bayCrownSlot.structure = bayCrown;
+  bayRoom.structures.push(bayStation, bayCrown);
+  assert.equal(hasBramComputerSetup(bayRoom), true);
+  // A middle bay slot is not a corner.
+  bayStationSlot.structure = null;
+  bayStation.slot = bayRoom.slots[1];
+  bayRoom.slots[1].structure = bayStation;
+  assert.equal(hasBramComputerSetup(bayRoom), false);
+  // The full room still gets the Computer Station, placed at the room center.
+  bayStation.slot = bayStationSlot; bayStationSlot.structure = bayStation;
+  bayRoom.center = { x: 8, z: 2 };
+  for (const sl of bayRoom.slots) if (!sl.structure) sl.structure = { kind: 'wall', built: true, dead: false, level: 1, slot: sl };
+  const bayGame = {
+    survivorDef: { id: 'bram' }, mode: 'solo', coopGuest: false, playerRoom: bayRoom,
+    world: { rooms: [bayRoom] }, structures: [], tempObjects: [], selectedStructure: null,
+    scene: { add() {} }, quality: { shadows: false }, ui: { toast() {} },
+    _removeSecretComputer: Game.prototype._removeSecretComputer,
+    bramSecretRoom: Game.prototype.bramSecretRoom,
+    syncSecretComputer: Game.prototype.syncSecretComputer
+  };
+  const bayComp = bayGame.syncSecretComputer();
+  assert.ok(bayComp && bayComp.kind === 'computerStation');
+  assert.equal(bayComp.slot.x, 8);
+  assert.equal(bayComp.slot.z, 2);
+  assert.equal(bayRoom.slots.some((s) => s.structure === bayComp), false, 'a full room keeps its build spots');
+  bayStation.level = 2;
+  bayGame.syncSecretComputer();
+  assert.equal(bayGame.structures.some((s) => s.kind === 'computerStation' && !s.dead), false);
 });
 
 test('Wayne Diamond Door covers every owned room entrance and connecting door', () => {

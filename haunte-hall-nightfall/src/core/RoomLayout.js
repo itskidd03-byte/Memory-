@@ -136,12 +136,40 @@ export function roomCornerSlots(room) {
 }
 
 /**
+ * Corner spots of every room band: the base room and each expansion bay.
+ * A Health Station placed in a corner before the room was expanded still counts.
+ */
+export function roomBandCornerSlots(room) {
+  const slots = Array.isArray(room?.slots) && room.slots.length ? room.slots : slotGridPositions(room);
+  if (!slots || slots.length < 4) return [];
+  const perBand = Math.max(4, Math.round((Number(room?.cols) || 5) * (Number(room?.rows) || 2)));
+  if (!perBand || slots.length % perBand !== 0) return roomCornerSlots(room);
+  const out = [];
+  for (let start = 0; start < slots.length; start += perBand) {
+    const band = slots.slice(start, start + perBand);
+    if (band.length < 4) break;
+    const xs = band.map((s) => s.x), zs = band.map((s) => s.z);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    for (const [tx, tz] of [[minX, minZ], [minX, maxZ], [maxX, minZ], [maxX, maxZ]]) {
+      let best = null, bd = Infinity;
+      for (const s of band) {
+        const d = (s.x - tx) ** 2 + (s.z - tz) ** 2;
+        if (d < bd) { bd = d; best = s; }
+      }
+      if (best && !out.includes(best)) out.push(best);
+    }
+  }
+  return out;
+}
+
+/**
  * Bram's secret computer setup: a built level-1 Health Station in a room corner
- * and a built level-1 Solar Crown in the same room. Any level-up breaks it.
+ * (the room or any expansion bay) and a built level-1 Solar Crown in the same
+ * room. Any level-up breaks it.
  */
 export function hasBramComputerSetup(room) {
   if (!room?.structures) return false;
-  const corners = roomCornerSlots(room);
+  const corners = roomBandCornerSlots(room);
   if (!corners.length) return false;
   const live = room.structures.filter((s) => s && s.built && !s.dead && s.slot);
   const inCorner = (s) => corners.some((c) => c === s.slot || (Math.abs(c.x - s.slot.x) < 0.6 && Math.abs(c.z - s.slot.z) < 0.6));

@@ -873,10 +873,10 @@ STRUCTURES.diamondSwitch = {
 };
 
 // Secret computer station: not in the build menu. It appears only for Bram when a
-// level-1 Health Station sits in a room corner with a level-1 Solar Crown in that room.
+// level-1 Health Station sits in a room or bay corner with a level-1 Solar Crown in that room.
 STRUCTURES.computerStation = {
   id: 'computerStation', name: 'Computer Station', icon: '⌘', kind: 'utility', slots: 1,
-  desc: 'Secret terminal. Appears for Bram when a level-1 Health Station sits in a room corner with a level-1 Solar Crown in the same room. Use it to permanently unlock everything in Endgame & Collection. It vanishes if either structure gains a level.',
+  desc: 'Secret terminal. Appears for Bram when a level-1 Health Station sits in a corner of the room or any expanded bay with a level-1 Solar Crown in the same room. Use it to permanently unlock everything in Endgame & Collection. It vanishes if either structure gains a level.',
   cost: {}, buildTime: 0.1, hp: 80
 };
 

@@ -1625,7 +1625,7 @@ export class UI {
         if (up && s.researchAt) rows.push(['Next level', `+${s.researchAt(s.level + 1).toFixed(2)} /s`]);
       }
     } else if (s.kind === 'computerStation') {
-      rows.push(['Secret', 'Bram only · level-1 Health Station in a room corner + level-1 Solar Crown in the same room']);
+      rows.push(['Secret', 'Bram only · level-1 Health Station in a corner of the room or any expanded bay + level-1 Solar Crown in the same room']);
       rows.push(['USE', 'Permanently unlocks everything in Endgame & Collection']);
       rows.push(['Vanishes', 'If the Health Station or Solar Crown gains a level']);
     } else if (s.kind === 'cursedStation') {

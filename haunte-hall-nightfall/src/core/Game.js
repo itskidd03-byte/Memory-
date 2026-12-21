@@ -4881,7 +4881,7 @@ export class Game {
     return true;
   }
 
-  /** Bram's secret: a level-1 Health Station in a room corner plus a level-1 Solar Crown in the same room. */
+  /** Bram's secret: a level-1 Health Station in a room or bay corner plus a level-1 Solar Crown in the same room. */
   bramSecretRoom() {
     if (this.survivorDef?.id !== 'bram' || this.coopGuest || this.mode === 'monster') return null;
     const rooms = (this.world?.rooms || []).filter((r) => r && r.owner === 'player');
@@ -4917,8 +4917,11 @@ export class Game {
     const existing = (room.structures || []).find((s) => s && s.kind === 'computerStation' && !s.dead && s.built);
     if (existing) return existing;
     const corners = roomCornerSlots(room).filter((sl) => sl && !sl.structure);
-    const slot = corners[0] || (room.slots || []).find((sl) => sl && !sl.structure);
-    if (!slot) return null;
+    // A full room still gets the terminal: it stands near the room center and
+    // does not take a build spot.
+    const slot = corners[0]
+      || (room.slots || []).find((sl) => sl && !sl.structure)
+      || { x: room.center?.x ?? 0, z: room.center?.z ?? 0, structure: null };
     const s = new Structure(this, room, 'computerStation', slot);
     s.secretComputer = true;
     s.built = true;
