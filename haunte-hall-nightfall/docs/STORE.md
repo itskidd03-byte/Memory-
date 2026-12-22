@@ -304,6 +304,38 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.7.0
+
+- Version 1.7.0 (`versionCode 66`). Signed files:
+  `builds/android/HaunteHall-1.7.0-release.aab` (SHA-256
+  `307903ee03e0b2b309083436a431fbdc173ae464025746a0133592c81bc55a30`,
+  151,288,524 bytes) and `builds/android/HaunteHall-1.7.0-release.apk`
+  (SHA-256 `62974db785c847526fda2a689d8ad896dc1c25397afdf5a60341a6367184f1ed`,
+  157,187,941 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-BaO5irNk.js` and `assets/index-Bj4G3ggH.css`.
+- **Global leaderboard (Supabase API v6):** 11 boards (overall, cash, scrap,
+  gold, electric, lifetime, nights, kills, bosses, playtime, prestige), top
+  100 with the top 10 featured, your own rank, name search, your row
+  highlighted, rank movement, auto refresh and manual refresh, Online and
+  Local tabs, milestone rewards and offline queued scores. The server makes a
+  run session on run start and checks the submitted score against the run
+  time; an over-cap run is not ranked. Online rooms stay unaffected.
+- **Big-number currency:** cash, scrap, electric, gold, ore and research
+  use a new big-number format from 1,000 to Googol and beyond. Saves keep the
+  full number. The HUD and panels show the short names (K, M, B, T, then
+  named big numbers).
+- **Shawn and ×2 doublers:** Shawn gives ×2 to all currency and it stacks
+  with the new permanent ×2 doublers (up to 20, 1,000 echoes for the first,
+  ×3 cost each step). Doublers stay after prestige. The profile shows the
+  full currency multiplier.
+- **Local leaderboard:** works without an account. Solo and Endless runs
+  record local bests for the same categories.
+- Checks: 243 tests pass; `npm run verify` passes; live API v6 health and the
+  self-cleaning online smoke test pass. The Android build was not tested on
+  the emulator or a real phone.
+
 ## 9. Release notes — 1.6.28
 
 - Version 1.6.28 (`versionCode 57`). Signed files:
@@ -863,7 +895,13 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   and portraits for all characters, per-room wallpapers and floors, and
   Endless-only frame-rate tuning. It has tests and desktop-browser checks but
   was not tested on the emulator or a device. The live site serves the 1.6.24
-  build, split APK parts and `update.json`.
+  build, split APK parts and `update.json`. The 1.7.0 build is
+  `builds/android/HaunteHall-1.7.0-release.aab` and
+  `builds/android/HaunteHall-1.7.0-release.apk` (`versionCode 66`); it adds
+  the global leaderboard, big-number currency, permanent ×2 doublers and
+  Shawn's ×2 stack. It has tests and API smoke checks but was not tested on
+  the emulator or a real phone. The live site serves the 1.7.0 build, split
+  APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.
