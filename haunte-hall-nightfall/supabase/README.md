@@ -12,12 +12,26 @@ This folder holds only objects for HAUNTE HALL. It does not change the existing
   `hauntehall_runs`, indexes, RLS and revokes for `anon` / `authenticated`.
 - `migrations/0002_hauntehall_indexes.sql` — adds indexes for room expiry
   cleanup and per-player rate-limit lookups.
-- `functions/hauntehall-api/index.ts` — Edge Function `hauntehall-api` v3
+- `migrations/0003_hauntehall_safety_feedback.sql` — feedback and usage tables.
+- `migrations/0004_hauntehall_accounts.sql` — username/password accounts and
+  the legacy public cash/prestige board.
+- `migrations/0005_hauntehall_accounts_research.sql` — lifetime research on
+  accounts.
+- `migrations/0006_hauntehall_leaderboard.sql` — global leaderboard: ranked
+  `hauntehall_profiles`, exact-text view `hauntehall_profiles_text`,
+  `hauntehall_profile_ranks` (rank movement), `hauntehall_sessions`
+  (server-issued run sessions), `hauntehall_milestones` (rewards), the
+  `hauntehall_credit_run` writer and the overall-ranking functions; seeds
+  existing accounts once as grandfathered `legacy` rows. RLS on, anon and
+  authenticated revoked, service role only.
+- `functions/hauntehall-api/index.ts` — Edge Function `hauntehall-api` v6
   (`verify_jwt: false`). It is the only reader and writer of the tables and
   uses the built-in `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It carries
   real co-op for up to 3 guests (state up to 16 KB, guest `input` and `cmd`
   events), public player ids, cloud saves with backup-code restore, endless /
-  daily leaderboards, rate limits, strict run checks and a `usage` action.
+  daily leaderboards, accounts, the server-validated global leaderboard
+  (`progress.start`, `progress.submit`, `progress.prestige`, `leaderboard.get`,
+  `leaderboard.claim`), rate limits, strict run checks and a `usage` action.
 
 ## Public endpoint
 
@@ -33,9 +47,10 @@ curl -s "https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api?ac
 
 ## Apply the schema
 
-Run `migrations/0001_hauntehall.sql` and `migrations/0002_hauntehall_indexes.sql`
+Run `migrations/0001_hauntehall.sql` through `migrations/0006_hauntehall_leaderboard.sql`
 in the SQL editor or with `supabase db push`. They are safe to run again
-(`IF NOT EXISTS`). Both are already applied in the live project.
+(`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP VIEW IF EXISTS`). All are applied
+in the live project.
 
 ## Deploy the function
 

@@ -4,11 +4,16 @@ HAUNTE HALL has its own online API. It does not share tables or functions with
 other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
 
 - **API:** `https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api`
-  (public Edge Function, `verify_jwt: false`, no key in the game client, API v5)
-- **Tables (9):** `public.hauntehall_rooms`, `hauntehall_players`,
+  (public Edge Function, `verify_jwt: false`, no key in the game client, API v6)
+- **Tables (13):** `public.hauntehall_rooms`, `hauntehall_players`,
   `hauntehall_events`, `hauntehall_saves`, `hauntehall_runs`,
   `hauntehall_run_tokens`, `hauntehall_feedback`, `hauntehall_usage`,
-  `hauntehall_accounts`
+  `hauntehall_accounts`, `hauntehall_profiles`, `hauntehall_profile_ranks`,
+  `hauntehall_sessions`, `hauntehall_milestones`
+- **View (1):** `public.hauntehall_profiles_text` (exact decimal strings for the
+  big numeric leaderboard columns).
+- **Functions (4):** `public.hauntehall_credit_run`, `hauntehall_overall_scores`,
+  `hauntehall_overall_board`, `hauntehall_overall_rank`.
 - **Migrations:**
   [`0001_hauntehall.sql`](../supabase/migrations/0001_hauntehall.sql),
   [`0002_hauntehall_indexes.sql`](../supabase/migrations/0002_hauntehall_indexes.sql)
@@ -18,11 +23,14 @@ other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
   [`0004_hauntehall_accounts.sql`](../supabase/migrations/0004_hauntehall_accounts.sql)
   and
   [`0005_hauntehall_accounts_research.sql`](../supabase/migrations/0005_hauntehall_accounts_research.sql)
+  and
+  [`0006_hauntehall_leaderboard.sql`](../supabase/migrations/0006_hauntehall_leaderboard.sql)
 - **Function source:** [`supabase/functions/hauntehall-api/index.ts`](../supabase/functions/hauntehall-api/index.ts)
 
-All nine tables have RLS enabled with no anon/authenticated grants. Only the
-Edge Function touches them, with the service role. Existing `aegis_*`, `d1`
-and the `rapid-api` function are not changed.
+All thirteen tables have RLS enabled with no anon/authenticated grants. Only the
+Edge Function touches them, with the service role. The view and the four
+functions are revoked from `anon`, `authenticated` and `PUBLIC` too. Existing
+`aegis_*`, `d1` and the `rapid-api` function are not changed.
 
 ## What the game does with it
 
@@ -130,6 +138,74 @@ player key; the raw key never leaves the server.
 - `account.delete` removes the account and its board row when the owner sends
   the session token and password.
 
+### Global leaderboard (API v6, server-validated profiles)
+
+- The real global board lives in `hauntehall_profiles`. It has **11
+  categories**: **Overall Player Ranking** (`overall`, default) and the 10
+  ranked stats **Total Cash** (`cash`), **Total Scrap** (`scrap`), **Total
+  Gold** (`gold`), **Total Electric** (`electric`), **Total Lifetime Currency
+  Earned** (`lifetime` = cash + scrap + gold + electric), **Highest Night
+  Survived** (`night`, the game's waves are nights), **Total Monsters Killed**
+  (`kills`), **Total Bosses Killed** (`bosses`), **Total Playtime**
+  (`playtime`, in seconds) and **Highest Prestige** (`prestige`).
+- **No client totals for ranking.** The game never sends lifetime totals for
+  the new board. When a regular run starts while logged in, the game asks for
+  a run session with `progress.start` (server-issued UUID, mode, dorm,
+  survivor, started_at, 6-hour expiry). When the run ends, the game sends only
+  that run's deltas with `progress.submit`.
+- **Time validation.** The API compares each delta with the wall-clock time
+  since `progress.start`: nights ≤ `1 + floor(seconds / 20)` (max 10000),
+  playtime ≤ `ceil(seconds) + 5`, kills ≤ `5 + floor(seconds × 2)`, boss kills
+  ≤ `1 + floor(seconds / 15)`, cash ≤ `5000 + floor(seconds × 25000)`, scrap ≤
+  `500 + floor(seconds × 500)`, gold ≤ `100 + floor(seconds × 250)`, electric
+  ≤ `100 + floor(seconds × 500)` and research ≤ `100 + floor(seconds × 250)`.
+  If any delta is above its cap the whole run is marked `flagged`, returns
+  `verified: false` and adds nothing to the profile. A session can be posted
+  only once (409 after that). `progress.submit` also stores the run's survivor
+  as the profile's `character` and sets `verified = true`.
+- **Only one writer.** Ranked totals grow only through `hauntehall_credit_run`
+  (atomic increments inside Postgres, values cast to exact decimal strings in
+  the text view). The old `account.sync` and `account.board` stay as the legacy
+  profile board and never write to `hauntehall_profiles`.
+- **Legacy accounts.** On migration, every existing account is seeded once
+  into `hauntehall_profiles` with its old `cash_total`, `research_total` and
+  `prestige` (and `lifetime_currency = cash_total`) and `legacy = true`. These
+  grandfathered totals stay on the board and keep their place; new ranking
+  growth still comes only from verified runs. `verified` turns true after the
+  first verified run. Players without an account play and save locally and
+  appear only on the device-local board.
+- **Prestige** is checked with `progress.prestige`: a new level is accepted
+  only when `level × 10^13` is at most the profile's lifetime research. It is
+  never lowered.
+- **Ranks and movement.** `hauntehall_profile_ranks` stores the last seen rank
+  per account and category from the server. When a board is read, each changed
+  rank stores its previous rank and the response carries `movement` (positive
+  = moved up, negative = moved down, `null` = first sighting or unchanged).
+  The client never writes ranks.
+- **Overall ranking** is computed on read (not stored): every ranked category
+  gives up to 1000 points scaled by rank position (ties share a rank), for a
+  maximum of 10000 points.
+- **Milestones and rewards.** Reaching **Top 100**, **Top 10**, **Top 3** or
+  **Rank 1** in any category earns a milestone in `hauntehall_milestones`
+  worth **500**, **2500**, **6000** or **15000** echoes. `leaderboard.get`
+  returns the viewer's milestone states and `pendingRewards`; `leaderboard.claim`
+  marks one as claimed and returns its echoes for the game to add locally. Each
+  milestone can be claimed once; one milestone row is stored per account.
+- **Boards and search.** `leaderboard.get` returns the top `limit` rows (1–100,
+  default 100) ordered by the category column (ties by lowest account id),
+  the same top 10 as `featured`, the viewer's own row `me` (even outside the
+  top 100, by rank count), `total` ranked players and optional `searchResults`
+  (case-insensitive part of a username, max 10, wildcard characters stripped).
+  Values arrive as exact text strings, so huge Googol-scale totals lose no
+  digits.
+- **Verified vs local.** Global rows return `verified` (at least one
+  validated run) and `legacy` (grandfathered pre-v6 totals). Rows on the device
+  board (game side, `hauntehall.localboard.v1`) never claim to be verified
+  global records. Runs that end offline stay local; when a run was started
+  online it keeps its server session and the game retries `progress.submit`
+  after reconnecting (for up to 6 hours). Flagged runs are dropped from the
+  queue and never reach the competitive totals.
+
 ### Leaderboards
 
 - Two run boards: **ENDLESS** (all-time top 10) and **DAILY RUN** (today's runs,
@@ -193,7 +269,7 @@ from several hosts. Requests larger than 220 KB are rejected.
 
 | Action | Body | Notes |
 | --- | --- | --- |
-| `health` | – | Service check (`version: 5`) |
+| `health` | – | Service check (`version: 6`) |
 | `account.register` | `username, password, cash?, research?, prestige?` | Creates an account; username 3-20 chars, unique (case-insensitive); password 6-72 chars; blocked usernames rejected; max 6 sign-up tries per username per hour; returns `{ ok, token, account, expiresAt }` |
 | `account.login` | `username, password` | Returns `{ ok, token, account, expiresAt }`; a new login closes the old token; wrong details return 401; max 12 tries per username per minute |
 | `account.me` | `token` | Returns the signed-in account and its saved scores |
@@ -201,6 +277,11 @@ from several hosts. Requests larger than 220 KB are rejected.
 | `account.logout` | `token` | Closes the active session token |
 | `account.delete` | `token, password` | Deletes the account and its public board row |
 | `account.board` | `sort?, limit?` | Public top accounts; `sort`: `cash` (default), `research` or `prestige`; limit 1-25; returns `{ ok, sort, accounts: [{ rank, username, cash, research, prestige }] }` |
+| `progress.start` | `token, mode, mapId, survivorId?, character?` | Starts a server-validated run session for the global leaderboard; `mode`: `solo`, `endless` or `daily`; `mapId` known dorm; `survivorId`/`character` known survivor; max 60 sessions per account per hour; returns `{ ok, sessionId, startedAt, expiresAt, minSecondsPerNight: 20 }`. Requires a login token. |
+| `progress.submit` | `token, sessionId, mode, mapId, survivorId?, character?, nights, kills, bossKills, cash, scrap, gold, electric, research, playSeconds, win` | Posts one finished run's deltas for the matching open session; currency values are non-negative decimal strings; run data must match the session; every value is capped by elapsed wall-clock time (see Global leaderboard above); over-cap runs return `{ ok: true, verified: false, flagged: true, reasons, credited: null }` and add nothing; a session can be posted once; verified runs return `{ ok: true, verified: true, flagged: false, credited, profile, session }`; max 60 submits per account per hour |
+| `progress.prestige` | `token, prestige` | Sets a higher prestige on the verified profile only when `prestige × 10^13` ≤ lifetime research; returns `{ ok, verified, profile, reason? }` |
+| `leaderboard.get` | `category?, limit?, search?, token?` | Public global board; `category`: `overall` (default), `cash`, `scrap`, `gold`, `electric`, `lifetime`, `night`, `kills`, `bosses`, `playtime` or `prestige`; `limit` 1–100 (default 100); optional viewer by `token`; returns `{ ok, category, updatedAt, total, top, featured, me, searchResults }`; rows: `{ rank, username, character, score (exact text), verified, legacy, movement, you, stats }`; `me` adds `milestones` and `pendingRewards`; max 120 reads per minute per viewer (or anonymous) |
+| `leaderboard.claim` | `token, id` | Claims an earned milestone reward; `id`: `top100`, `top10`, `top3` or `rank1`; returns `{ ok, id, echoes }`; 404 when not reached, 409 when already claimed |
 | `usage` | `playerKey` | Your public id, recent use and current limits |
 | `room.create` | `playerKey, name, mapId, mode` | Creates a room; max 8 rooms per player per hour; map and mode must be known; blocked names rejected |
 | `room.join` | `playerKey, code, name` | Allowed in `lobby` and `playing` (drop-in), rejected in `ended`; max 4 players; an existing guest can rejoin; max 12 tries per minute; blocked names rejected |
@@ -242,12 +323,17 @@ instead of player keys in rooms, events, leaderboards and feedback/usage rows.
 
 ```bash
 npm test                       # unit tests incl. tests/online.test.mjs
-node scripts/online-smoke.mjs  # live API test: rooms, drop-in, host transfer, save, run tokens, boards, accounts, usage
+node scripts/online-smoke.mjs  # live API test: rooms, drop-in, host transfer, save, run tokens, boards, accounts, global leaderboard, usage
 ```
 
-The smoke test creates random rooms, a save, several board runs and a test
-account, then deletes its rooms, its save, every board row and the account in
-a `finally` block.
+The smoke test creates random rooms, a save, several board runs and test
+accounts, then deletes its rooms, its save, every board row and the accounts in
+a `finally` block. The leaderboard part registers a fresh account, submits one
+valid run (verified, exact totals) and one cheating run (flagged, nothing
+credited), checks public rows, viewer rank, milestones, search and reward
+claims, and confirms that legacy `account.sync` never changes the verified
+totals. Deleting the account also removes its profile, sessions, rank rows and
+milestones (ON DELETE CASCADE).
 Unused run tokens from rejected checks expire after 6 hours and are removed on
 later `run.start` calls. It exits with a non-zero code on any failed check or
 cleanup.
@@ -268,7 +354,7 @@ npm run live:check
   environment (never in a file), forces `verify_jwt: false`, and prints the
   health result. Set `SUPABASE_PROJECT_REF` to override the default project.
 - `npm run live:check` (script `scripts/live-check.mjs`) verifies the public
-  health check (API v5), runs the self-cleaning smoke test, and checks that the
+  health check (API v6), runs the self-cleaning smoke test, and checks that the
   live site serves the current package version.
 - `.github/workflows/live-check.yml` runs the live check on demand and weekly.
   `.github/workflows/deploy-api.yml` deploys on demand when the repository

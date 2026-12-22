@@ -1426,7 +1426,7 @@ body.reduce-motion .radial-slot, body.reduce-motion .radial-menu, body.reduce-mo
 :root { --gothic-serif: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
 
 /* Same gothic hall backdrop behind every screen (the skill/shop frame keeps its own). */
-#menu, #mode-select, #story-screen, #char-select, #map-select, #results, #pause, #online-screen, #info-screen, #expansion-screen, #academy-screen, #mutation, #asset-library {
+#menu, #mode-select, #story-screen, #char-select, #map-select, #results, #pause, #online-screen, #leaderboard-screen, #info-screen, #expansion-screen, #academy-screen, #mutation, #asset-library {
   background:
     radial-gradient(ellipse at 50% 26%, rgba(160, 34, 42, .24), transparent 56%),
     linear-gradient(180deg, rgba(5, 3, 7, .5) 0%, rgba(4, 3, 6, .8) 56%, rgba(3, 2, 5, .95) 100%),
@@ -1434,7 +1434,7 @@ body.reduce-motion .radial-slot, body.reduce-motion .radial-menu, body.reduce-mo
 }
 #menu .menu-bg { background-image: url('/gothic-skill-bg.svg'); opacity: .92; filter: saturate(.95) contrast(1.08) brightness(.8); }
 #menu .menu-bg::after { background: radial-gradient(ellipse at 50% 36%, rgba(0,0,0,0) 0%, rgba(4,3,6,.5) 58%, rgba(3,2,5,.92) 100%), linear-gradient(180deg, rgba(4,3,6,.2), rgba(4,3,6,.74)); }
-#menu::before, #mode-select::before, #char-select::before, #map-select::before, #story-screen::before, #results::before, #online-screen::before, #info-screen::before, #expansion-screen::before, #pause::before, #academy-screen::before, #mutation::before, #asset-library::before {
+#menu::before, #mode-select::before, #char-select::before, #map-select::before, #story-screen::before, #results::before, #online-screen::before, #leaderboard-screen::before, #info-screen::before, #expansion-screen::before, #pause::before, #academy-screen::before, #mutation::before, #asset-library::before {
   content: ""; position: fixed; inset: -12%; z-index: 0; pointer-events: none;
   background:
     radial-gradient(38% 34% at 18% 82%, rgba(160, 32, 40, .3), transparent 70%),
@@ -1444,7 +1444,7 @@ body.reduce-motion .radial-slot, body.reduce-motion .radial-menu, body.reduce-mo
   animation: gothicFogDrift 18s ease-in-out infinite;
 }
 #menu .menu-wrap, #mode-select .mode-panel, #char-select .panel, #map-select .panel, #story-screen .story-wrap,
-#results .panel, #pause .panel, #online-screen .panel, #info-screen .panel, #expansion-screen .panel, #academy-screen .panel, #mutation .panel, #asset-library .panel {
+#results .panel, #pause .panel, #online-screen .panel, #leaderboard-screen .panel, #info-screen .panel, #expansion-screen .panel, #academy-screen .panel, #mutation .panel, #asset-library .panel {
   position: relative; z-index: 3;
 }
 
@@ -1564,7 +1564,7 @@ body.reduce-motion .radial-slot, body.reduce-motion .radial-menu, body.reduce-mo
 #mode-select .menu-item.story-entry { box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 0 24px rgba(195, 42, 42, .32), inset 0 1px 0 rgba(255, 220, 180, .12); }
 
 /* ---------- Other screens: gothic panels, titles and buttons ---------- */
-#char-select .panel, #map-select .panel, #results .panel, #pause .panel, #online-screen .panel, #info-screen .panel, #expansion-screen .panel, #mutation .panel {
+#char-select .panel, #map-select .panel, #results .panel, #pause .panel, #online-screen .panel, #leaderboard-screen .panel, #info-screen .panel, #expansion-screen .panel, #mutation .panel {
   border: 1px solid #66515d; border-radius: 2px; color: #e8dfd0;
   background:
     linear-gradient(180deg, rgba(62, 22, 28, .28), transparent 24%),
@@ -1572,7 +1572,7 @@ body.reduce-motion .radial-slot, body.reduce-motion .radial-menu, body.reduce-mo
     linear-gradient(180deg, rgba(19, 15, 23, .975), rgba(8, 6, 11, .99));
   box-shadow: 0 0 0 1px #1a1218, 0 0 0 4px rgba(9, 7, 11, .92), 0 0 0 5px rgba(130, 99, 62, .42), 0 26px 80px rgba(0, 0, 0, .86), inset 0 0 70px rgba(0, 0, 0, .5);
 }
-#char-select h2, #map-select h2, #results h2, #pause h2, #online-screen h2, #info-screen h2, #expansion-screen h2, #mutation h2 {
+#char-select h2, #map-select h2, #results h2, #pause h2, #online-screen h2, #leaderboard-screen h2, #info-screen h2, #expansion-screen h2, #mutation h2 {
   font-family: var(--gothic-serif); color: #f2dfb7; letter-spacing: .14em; text-shadow: 0 0 18px rgba(200, 40, 40, .45), 0 2px 0 #000;
 }
 #char-select .panel-actions button, #map-select .panel-actions button, #results .panel-actions button, #pause button, #mutation .panel-actions button {

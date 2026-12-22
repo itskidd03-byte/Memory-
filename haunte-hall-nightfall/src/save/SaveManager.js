@@ -15,6 +15,8 @@ import { GLADIATOR_DEFAULT_SAVE, GLADIATOR_STRUCTURES, GLADIATOR_ROOM_LEVELS, gl
 import { defaultStorySave, sanitizeStory, storyDifficultyCleared } from '../data/story.js';
 import { defaultExpansionSave, sanitizeExpansion } from '../core/Expansion.js';
 import { SURVIVOR_ABILITY_IDS } from '../core/SkillTree.js';
+import { Big } from '../core/BigNum.js';
+import { productionDoublers, doublerCost as doublerCostFor, MAX_PRODUCTION_DOUBLERS } from '../core/Multipliers.js';
 import {
   PRESTIGE_COST, PRESTIGE_ABILITY_MAX, sanitizePrestige, prestigeShopMult, prestigeCharMult,
   prestigeMoneyMult, prestigeDamageMult, prestigeDurationMult, prestigeCooldownMult,
@@ -148,6 +150,8 @@ function defaults() {
     prestige: sanitizePrestige({}),
     academyBase: sanitizeAcademyBase({}),
     lastRun: { cash: 0, scrap: 0, power: 0, gold: 0 },
+    production: { doublers: 0 },
+    career: null,
     unlocks: { survivors: ['mara', 'ellis', 'ivo'], monsters: ['stalker', 'brute'], special: [] },
     selected: { survivor: 'mara', monster: 'stalker', map: 'blackwood', weapon: 'pipe', looks: { survivor: {}, monster: {} } },
     stats: {
@@ -173,6 +177,37 @@ function defaults() {
   };
 }
 
+/** Lossless storage string for a Big-able currency value. */
+function bigStorage(_raw, value) {
+  let b;
+  try { b = Big.from(value ?? 0); } catch { b = Big.zero; }
+  return b.sign < 0 ? '0' : b.toStorage();
+}
+function bigAdd(a, b) {
+  let x, y;
+  try { x = Big.from(a ?? 0); } catch { x = Big.zero; }
+  try { y = Big.from(b ?? 0); } catch { y = Big.zero; }
+  if (x.sign < 0) x = Big.zero;
+  if (y.sign < 0) y = Big.zero;
+  return x.add(y).toStorage();
+}
+const CAREER_BIG_KEYS = ['cash', 'scrap', 'gold', 'electric', 'research'];
+/** Repair the lifetime career block. Missing fields fall back to seeded lifetime values. */
+function sanitizeCareer(raw, fallback = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const out = {};
+  for (const key of CAREER_BIG_KEYS) {
+    let v;
+    try { v = Big.from(src ? (src[key] ?? 0) : (fallback[key] ?? 0)); } catch { v = Big.zero; }
+    out[key] = v.sign < 0 ? '0' : v.toStorage();
+  }
+  for (const key of ['highestNight', 'kills', 'bossesKilled', 'playSeconds', 'highestPrestige']) {
+    const n = Math.floor(Number(src ? src[key] : fallback[key]) || 0);
+    out[key] = Math.max(0, Number.isFinite(n) ? n : 0);
+  }
+  return out;
+}
+
 function sanitize(raw) {
   const base = defaults();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
@@ -183,7 +218,7 @@ function sanitize(raw) {
   out.profile.level = Math.max(1, Math.min(100, levelFromXp(out.profile.xp)));
   out.currency = { ...base.currency, ...(raw.currency || {}) };
   out.currency.echoes = Math.max(0, Number(out.currency.echoes) || 0);
-  out.currency.research = Math.max(0, Number(out.currency.research) || 0);
+  out.currency.research = bigStorage(raw.currency?.research, raw.currency?.research ?? 0);
   out.skillTree = sanitizeSkillTree(raw.skillTree);
   // Academy run levels are never loaded from the profile. Only Prestige 3+ keeps a base.
   delete out.academy;
@@ -192,7 +227,7 @@ function sanitize(raw) {
   out.expansion = sanitizeExpansion(raw.expansion);
   // Pending Gladiator research survives an app close: bank 10% of it on load.
   if (out.gladiator.pendingResearch > 0) {
-    out.currency.research += runResearchBanked(out.gladiator.pendingResearch);
+    out.currency.research = bigAdd(out.currency.research, runResearchBanked(out.gladiator.pendingResearch));
     out.gladiator.pendingResearch = 0;
   }
   const rawShop = raw.shop && typeof raw.shop === 'object' ? raw.shop : {};
@@ -235,6 +270,20 @@ function sanitize(raw) {
   if (bramGrant || storyDifficultyCleared(out.story, 'novice')) out.achievements.story_novice = out.achievements.story_novice || 1;
   if (bramGrant || storyDifficultyCleared(out.story, 'easy')) out.achievements.story_easy = out.achievements.story_easy || 1;
   out.badgeStats = cleanBadgeStats(raw.badgeStats);
+  out.production = { doublers: productionDoublers({ production: raw.production || {} }) };
+  {
+    const saved = out.badgeStats || {};
+    const cur = out.stats || {};
+    const seed = {
+      cash: (Number(saved.cashEarned) || 0) + (Number(cur.cashEarned) || 0),
+      research: (Number(saved.researchEarned) || 0) + (Number(cur.researchEarned) || 0),
+      kills: (Number(saved.kills) || 0) + (Number(cur.kills) || 0),
+      playSeconds: (Number(saved.playSeconds) || 0) + (Number(cur.playSeconds) || 0),
+      highestNight: Math.max(Number(saved.bestNight) || 0, Number(cur.bestNight) || 0, Number(saved.bestEndless) || 0, Number(cur.bestEndless) || 0),
+      highestPrestige: Math.max(0, Math.floor(Number(out.prestige?.level) || 0))
+    };
+    out.career = sanitizeCareer(raw.career, seed);
+  }
   out.continueRun = raw.continueRun && typeof raw.continueRun === 'object' && !Array.isArray(raw.continueRun)
     && raw.continueRun.v === 1 && raw.continueRun.opts && typeof raw.continueRun.opts.mapId === 'string'
     ? raw.continueRun : null;
@@ -438,15 +487,86 @@ export class SaveManager {
     this.markDirty();
   }
 
-  get research() { return Math.max(0, Number(this.data.currency?.research) || 0); }
+  get research() { return Math.max(0, Number(this.researchBig.toNumber()) || 0); }
+
+  /** Exact research balance as a Big value (keeps digits above 2^53). */
+  get researchBig() {
+    let b;
+    try { b = Big.from(this.data.currency?.research ?? 0); } catch { b = Big.zero; }
+    return b.sign < 0 ? Big.zero : b;
+  }
+
+  setResearchBig(value) {
+    const b = Big.from(value);
+    this.data.currency.research = (b.sign < 0 ? Big.zero : b).toStorage();
+    this.markDirty();
+  }
 
   addResearch(amount) {
-    const gain = Math.max(0, Math.round(Number(amount) || 0));
-    if (!gain) return 0;
-    this.data.currency.research = this.research + gain;
-    this.addStat('researchEarned', gain);
+    let gain;
+    try { gain = Big.from(amount).round(); } catch { gain = Big.zero; }
+    if (gain.sign <= 0 || gain.isZero()) return 0;
+    this.data.currency.research = this.researchBig.add(gain).toStorage();
+    const asNum = gain.toNumber();
+    const stat = Number.isFinite(asNum) ? asNum : Number.MAX_SAFE_INTEGER;
+    this.addStat('researchEarned', stat);
     this.markDirty();
-    return gain;
+    return stat;
+  }
+
+  /** Permanent x2 production doublers: 0..MAX_PRODUCTION_DOUBLERS. */
+  get doublers() { return productionDoublers(this); }
+  /** Echo cost of the next x2 production doubler, or null at the maximum. */
+  doublerCost() { return doublerCostFor(this); }
+  canBuyDoubler() { const cost = this.doublerCost(); return cost !== null && this.echoes >= cost; }
+  /** Buy one permanent x2 doubler with echoes. Each one doubles all currency production. */
+  buyDoubler() {
+    if (!this.canBuyDoubler()) return false;
+    const cost = this.doublerCost();
+    if (!this.data.production) this.data.production = { doublers: 0 };
+    this.data.currency.echoes = this.echoes - cost;
+    this.data.production.doublers = Math.min(MAX_PRODUCTION_DOUBLERS, this.doublers + 1);
+    this.markDirty();
+    return true;
+  }
+
+  /** Lifetime career totals for the leaderboards (never reset by prestige). */
+  get career() { return sanitizeCareer(this.data.career, {}); }
+
+  careerStats() {
+    const c = this.career;
+    const lifetime = Big.from(c.cash).add(c.scrap).add(c.gold).add(c.electric);
+    return {
+      ...c,
+      lifetime: lifetime.isZero() ? '0' : lifetime.toStorage(),
+      highestPrestige: Math.max(c.highestPrestige, this.prestigeLevel)
+    };
+  }
+
+  /** Add one finished run to the lifetime career totals. */
+  addCareer(summary = {}) {
+    const cur = this.career;
+    const addBig = (a, b) => {
+      let v;
+      try { v = Big.from(b ?? 0); } catch { v = Big.zero; }
+      if (v.sign < 0) v = Big.zero;
+      return Big.from(a || 0).add(v).toStorage();
+    };
+    const next = {
+      cash: addBig(cur.cash, summary.cash),
+      scrap: addBig(cur.scrap, summary.scrap),
+      gold: addBig(cur.gold, summary.gold),
+      electric: addBig(cur.electric, summary.electric ?? summary.power),
+      research: addBig(cur.research, summary.research),
+      highestNight: Math.max(cur.highestNight, Math.floor(Number(summary.nights ?? summary.highestNight) || 0)),
+      kills: cur.kills + Math.max(0, Math.floor(Number(summary.kills) || 0)),
+      bossesKilled: cur.bossesKilled + Math.max(0, Math.floor(Number(summary.bossKills) || 0)),
+      playSeconds: cur.playSeconds + Math.max(0, Math.floor(Number(summary.playSeconds) || 0)),
+      highestPrestige: Math.max(cur.highestPrestige, Math.floor(Number(summary.prestige ?? summary.highestPrestige) || 0), this.prestigeLevel)
+    };
+    this.data.career = next;
+    this.markDirty();
+    return next;
   }
 
   /** Current skill tree rank for this prestige cycle (0..10). */
@@ -482,7 +602,7 @@ export class SaveManager {
   upgradeSkill(id) {
     if (!this.canUpgradeSkill(id)) return false;
     this.data.skillTree[id] = this.skillTreeLevel(id) + 1;
-    this.data.currency.research = this.research - SKILL_COST;
+    this.data.currency.research = this.researchBig.sub(SKILL_COST).toStorage();
     this.addStat('skillsBought', 1);
     this.checkAchievements();
     this.markDirty();
@@ -613,6 +733,8 @@ export class SaveManager {
       createdAt: old.createdAt,
       achievements: JSON.parse(JSON.stringify(old.achievements || {})),
       badgeStats: this.badgeStats(),
+      production: JSON.parse(JSON.stringify(old.production || { doublers: 0 })),
+      career: { ...(old.career || {}), highestPrestige: Math.max(Number(old.career?.highestPrestige) || 0, nextLevel) },
       story: JSON.parse(JSON.stringify(old.story || defaultStorySave())),
       expansion: JSON.parse(JSON.stringify(old.expansion || defaultExpansionSave())),
       academyBase: JSON.parse(JSON.stringify(old.academyBase || {}))
@@ -667,13 +789,17 @@ export class SaveManager {
   /** Convert research points into echoes. Rounds down to whole 100s of research. */
   convertResearchToEchoes(researchAmount) {
     const want = Math.max(0, Math.floor(Number(researchAmount) || 0));
-    const spend = Math.min(Math.floor(this.research), Math.floor(want / RESEARCH_PER_ECHO) * RESEARCH_PER_ECHO);
-    if (spend < RESEARCH_PER_ECHO) return 0;
-    const gain = Math.floor(spend / RESEARCH_PER_ECHO);
-    this.data.currency.research = this.research - spend;
-    this.data.currency.echoes = this.echoes + gain;
+    const rate = Big.from(RESEARCH_PER_ECHO);
+    const curve = this.researchBig;
+    const maxSpend = curve.div(rate, 0).floor().mul(rate);
+    const wantSpend = Big.from(Math.floor(want / RESEARCH_PER_ECHO) * RESEARCH_PER_ECHO);
+    const spend = Big.min(wantSpend, maxSpend);
+    if (spend.cmp(rate) < 0) return 0;
+    const gain = spend.div(rate, 0).floor().toNumber();
+    this.data.currency.research = curve.sub(spend).toStorage();
+    this.data.currency.echoes = this.echoes + Math.max(0, Math.floor(Number(gain) || 0));
     this.markDirty();
-    return gain;
+    return Math.max(0, Math.floor(Number(gain) || 0));
   }
 
   /** Spend echoes on one shop item or one more helper hire. */

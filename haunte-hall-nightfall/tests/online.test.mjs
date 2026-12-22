@@ -4,6 +4,7 @@ import {
   OnlineClient, buildCoopSnapshot, cleanCode, cleanInput, cleanCommand, cleanBackupCode, roomFromSearch, buildInviteLink,
   DEFAULT_API, PUBLIC_SITE, STATE_LIMIT, STRUCT_IDS
 } from '../src/net/Online.js';
+import { Big } from '../src/core/BigNum.js';
 
 function mockFetch(handler) {
   const calls = [];
@@ -704,5 +705,170 @@ test('a second tab in the host browser joins with its own guest key', async () =
     else globalThis.localStorage = prevLS;
     if (prevSS === undefined) delete globalThis.sessionStorage;
     else globalThis.sessionStorage = prevSS;
+  }
+});
+
+test('validated leaderboard: progress runs are queued, submitted and credited', async () => {
+  const local = new Map();
+  const fake = {
+    getItem: (k) => (local.has(k) ? local.get(k) : null),
+    setItem: (k, v) => local.set(k, String(v)),
+    removeItem: (k) => local.delete(k)
+  };
+  const prevLS = globalThis.localStorage;
+  globalThis.localStorage = fake;
+  try {
+    const token = 'd'.repeat(64);
+    let submitMode = 'ok';
+    let startFails = false;
+    const { fetch, calls } = mockFetch((action, body) => {
+      if (action === 'account.login') return { ok: true, token, account: { username: 'Runner', cash: 0, research: 0, prestige: 0 } };
+      if (action === 'account.logout') return { ok: true };
+      if (action === 'progress.start') {
+        if (startFails) return { status: 500, data: { error: 'Server error. Try again.' } };
+        return { ok: true, sessionId: 'sess-1', startedAt: '2026-12-22T00:00:00.000Z', expiresAt: '2026-12-22T06:00:00.000Z', minSecondsPerNight: 20 };
+      }
+      if (action === 'progress.submit') {
+        if (submitMode === 'throw') throw new TypeError('offline');
+        if (submitMode === 'flag') return { ok: true, verified: false, flagged: true, reasons: ['nights'], credited: null };
+        return { ok: true, verified: true, flagged: false, credited: { cash: body.cash, scrap: body.scrap }, profile: { cash: body.cash }, session: { id: body.sessionId, status: 'accepted' } };
+      }
+      if (action === 'progress.prestige') {
+        const ok = body.prestige <= 1;
+        return { ok: true, verified: ok, profile: { prestige: body.prestige }, reason: ok ? '' : 'Not enough lifetime research for that prestige.' };
+      }
+      if (action === 'leaderboard.get') return { ok: true, category: body.category, updatedAt: '', total: 1, top: [], featured: [], me: null, searchResults: [] };
+      if (action === 'leaderboard.claim') return { ok: true, id: body.id, echoes: 500 };
+      return { ok: true };
+    });
+    const c = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    // Logged out: no session and nothing queued.
+    assert.equal(await c.beginProgressRun({ mode: 'solo', mapId: 'blackwood', survivorId: 'mara' }), null);
+    assert.equal(c.queueRunSummary({ sessionId: 'x' }).queued, false);
+    assert.equal(c.pendingRuns(), 0);
+
+    await c.loginAccount('Runner', 'secret1');
+    const started = await c.beginProgressRun({ mode: 'solo', mapId: 'blackwood', survivorId: 'mara', character: 'mara' });
+    assert.equal(started.sessionId, 'sess-1');
+    assert.equal(typeof started.expiresAt, 'string');
+    const startCall = calls.find((x) => x.action === 'progress.start');
+    assert.equal(startCall.body.token, token);
+    assert.equal(startCall.body.mode, 'solo');
+    assert.equal(startCall.body.mapId, 'blackwood');
+    assert.equal(startCall.body.survivorId, 'mara');
+    assert.equal(startCall.body.character, 'mara');
+    // A delayed token still resolves; an API error fails soft to null.
+    const slow = await c.beginProgressRun({ mode: 'solo', mapId: 'blackwood', survivorId: 'mara', delayMs: 5 });
+    assert.equal(slow.sessionId, 'sess-1');
+    startFails = true;
+    assert.equal(await c.beginProgressRun({ mode: 'solo' }), null);
+    startFails = false;
+
+    const credited = [];
+    const rejected = [];
+    c.onProgressCredited = (item, res) => credited.push({ item, res });
+    c.onProgressRejected = (item, reasons) => rejected.push({ item, reasons });
+
+    // Offline: the run stays queued and is saved.
+    submitMode = 'throw';
+    const queued = c.queueRunSummary({ sessionId: started.sessionId, mode: 'solo', mapId: 'blackwood', survivorId: 'mara', character: 'mara', name: 'Runner', nights: 2, kills: 3, bossKills: 0, cash: 460.9, scrap: 12.1, gold: 0, electric: 4, research: 12, playSeconds: 90, win: false });
+    assert.equal(queued.queued, true);
+    const first = await queued.flushed;
+    assert.equal(first.pending, 1);
+    assert.equal(first.verified, 0);
+    assert.equal(c.pendingRuns(), 1);
+    const stored = JSON.parse(local.get('hauntehall.runqueue.v1'));
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].token, token);
+
+    // A reload keeps the queue.
+    const c2 = new OnlineClient(null, { fetch, api: 'https://example.test/api' });
+    assert.equal(c2.pendingRuns(), 1);
+
+    // Back online: the queued run is verified and leaves the queue.
+    submitMode = 'ok';
+    let queueCount = -1;
+    c2.onQueueChange = (n) => { queueCount = n; };
+    c2.onProgressCredited = c.onProgressCredited;
+    c2.onProgressRejected = c.onProgressRejected;
+    const second = await c2.flushRunQueue();
+    assert.equal(second.verified, 1);
+    assert.equal(second.pending, 0);
+    assert.equal(queueCount, 0);
+    assert.equal(credited.length, 1);
+    assert.equal(credited[0].item.nights, 2);
+    const submit = calls.find((x) => x.action === 'progress.submit');
+    assert.equal(submit.body.token, token);
+    assert.equal(submit.body.sessionId, 'sess-1');
+    assert.equal(submit.body.cash, '460');
+    assert.equal(submit.body.scrap, '12');
+    assert.equal(submit.body.electric, '4');
+    assert.equal(submit.body.playSeconds, 90);
+
+    // A flagged run is removed and reported.
+    submitMode = 'flag';
+    const flagged = c2.queueRunSummary({ sessionId: 'sess-2', mode: 'solo', mapId: 'blackwood', survivorId: 'mara', nights: 50, kills: 0, cash: '1000', playSeconds: 30 });
+    await flagged.flushed;
+    assert.equal(rejected.length, 1);
+    assert.deepEqual(rejected[0].reasons, ['nights']);
+    assert.equal(c2.pendingRuns(), 0);
+
+    // A permanent 400/404/409 rejection also removes the run.
+    const bad = c2.queueRunSummary({ sessionId: 'sess-2b', mode: 'solo', mapId: 'blackwood', survivorId: 'mara', nights: 1, playSeconds: 30 });
+    submitMode = 'gone';
+    c2.call = ((orig) => async (action, body) => {
+      if (action === 'progress.submit' && submitMode === 'gone') { const e = new Error('That run was already posted.'); e.status = 409; throw e; }
+      return orig.call(c2, action, body);
+    })(c2.call);
+    await bad.flushed;
+    assert.equal(rejected.length, 2);
+    assert.equal(c2.pendingRuns(), 0);
+
+    // Big currency values are sent as plain digit strings.
+    submitMode = 'ok';
+    const bigRun = c2.queueRunSummary({ sessionId: 'sess-3', mode: 'solo', mapId: 'blackwood', survivorId: 'shawn', nights: 1, kills: 1, cash: Big.from('12345678901234567890'), research: Big.from(2).mul('1e30'), playSeconds: 60 });
+    await bigRun.flushed;
+    const bigSubmit = calls.filter((x) => x.action === 'progress.submit').pop();
+    assert.equal(bigSubmit.body.cash, '12345678901234567890');
+    assert.equal(bigSubmit.body.research, '2000000000000000000000000000000');
+
+    // A different account never submits the previous account's queued run.
+    c2.runQueue = [c2._cleanRunItem({ sessionId: 'sess-old', token, mode: 'solo', mapId: 'blackwood', name: 'Runner', nights: 1 })];
+    c2._saveRunQueue();
+    c2.account = { ...c2.account, token: 'e'.repeat(64) };
+    const before = calls.length;
+    const other = await c2.flushRunQueue();
+    assert.equal(other.sent, 0);
+    assert.equal(c2.pendingRuns(), 0);
+    assert.equal(calls.length, before);
+
+    // Prestige, leaderboard reads and reward claims.
+    c2._setAccount(token, { username: 'Runner' });
+    const pres = await c2.syncPrestige(1);
+    assert.equal(pres.verified, true);
+    const presBad = await c2.syncPrestige(500);
+    assert.equal(presBad.verified, false);
+    assert.match(presBad.reason, /Not enough/);
+    const board = await c2.fetchLeaderboard({ category: 'kills', limit: 100, search: 'run' });
+    assert.equal(board.category, 'kills');
+    const getCall = calls.filter((x) => x.action === 'leaderboard.get').pop();
+    assert.equal(getCall.body.category, 'kills');
+    assert.equal(getCall.body.limit, 100);
+    assert.equal(getCall.body.search, 'run');
+    assert.equal(getCall.body.token, token);
+    const claim = await c2.claimLeaderboardReward('top100');
+    assert.deepEqual(claim, { ok: true, id: 'top100', echoes: 500 });
+
+    // Logged out: no progress.start call, nothing queued or flushed.
+    c2.logoutAccount();
+    const n = calls.length;
+    assert.equal(await c2.beginProgressRun({ mode: 'solo' }), null);
+    assert.equal(await c2.syncPrestige(2), null);
+    await assert.rejects(() => c2.claimLeaderboardReward('top100'), /Log in first/);
+    assert.equal(c2.flushRunQueue && (await c2.flushRunQueue()).sent, 0);
+    assert.equal(calls.length, n);
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
   }
 });

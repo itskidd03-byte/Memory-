@@ -2,6 +2,7 @@
  * main.js — boot the game, hide the loader, show the menu.
  */
 import './styles.css';
+import './leaderboard.css';
 import { Game } from './core/Game.js';
 import { ModelLibrary } from './core/ModelLibrary.js';
 import { MaterialLibrary } from './core/MaterialLibrary.js';

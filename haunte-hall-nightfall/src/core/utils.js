@@ -1,4 +1,5 @@
 /** Small math and helper utilities used across the game. */
+import { formatBig } from './BigNum.js';
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 /** Most any resource can reach: one googol (1 followed by 100 zeros). This is a practical no-cap limit. */
@@ -26,17 +27,11 @@ export function doublingCost(base, level) {
 /** Frame-rate independent smoothing factor. */
 export const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 
-const FMT_UNITS = [[1e100, ' googol'], [1e12, 't'], [1e9, 'b'], [1e6, 'm'], [1e3, 'k']];
-export const fmt = (n, digits = 0) => {
-  const v = Number(n) || 0;
-  const abs = Math.abs(v);
-  if (abs >= 1000) {
-    for (const [unit, suffix] of FMT_UNITS) {
-      if (abs >= unit) return `${(v / unit).toFixed(1)}${suffix}`;
-    }
-  }
-  return v.toFixed(digits);
-};
+/**
+ * Compact currency text for the HUD and menus. Uses the exact BigNum formatter:
+ * 1,000 / 100K / 1.5M / 1.25B / 1T / 1Qa ... 1Vg / 1 Googol / 1,000 Googol.
+ */
+export const fmt = (n, _digits = 0) => formatBig(n);
 
 export const fmtTime = (sec) => {
   const s = Math.max(0, Math.ceil(sec));

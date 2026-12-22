@@ -285,9 +285,232 @@ function cleanInputPayload(raw: any) {
   return { mx: axis(p.mx), mz: axis(p.mz), sp: (p.sp || p.sprint) ? 1 : 0 };
 }
 
+// ---- Global leaderboard (API v6): server-validated profiles ----
+// The client never sends totals for ranking. Ranked totals grow only from
+// per-run deltas in progress.submit, checked against elapsed wall-clock time.
+const LEADERBOARD_CATEGORIES = ['overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+const RANKED_CATEGORIES = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+/** Category -> numeric base column used for ordering and rank counts. */
+const CATEGORY_SORT_BASE: Record<string, string> = {
+  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime_currency',
+  night: 'highest_night', kills: 'monsters_killed', bosses: 'bosses_killed', playtime: 'play_seconds', prestige: 'prestige',
+};
+/** Category -> exact text column in the hauntehall_profiles_text view. */
+const CATEGORY_VIEW_FIELD: Record<string, string> = {
+  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime',
+  night: 'highest_night', kills: 'monsters_killed', bosses: 'bosses_killed', playtime: 'play_seconds', prestige: 'prestige',
+};
+/** Category -> numeric sort column exposed by the hauntehall_profiles_text view. */
+const CATEGORY_SORT_VIEW: Record<string, string> = {
+  cash: 'cash_sort', scrap: 'scrap_sort', gold: 'gold_sort', electric: 'electric_sort', lifetime: 'lifetime_sort',
+  night: 'night_sort', kills: 'kills_sort', bosses: 'bosses_sort', playtime: 'playtime_sort', prestige: 'prestige_sort',
+};
+const PROFILE_TEXT_COLS = 'account_id, username, character_id, cash, scrap, gold, electric, lifetime, research, highest_night, monsters_killed, bosses_killed, play_seconds, prestige, verified, legacy, created_at, updated_at';
+const MILESTONES = [
+  { id: 'top100', label: 'Top 100 in any category', maxRank: 100, echoes: 500 },
+  { id: 'top10', label: 'Top 10 in any category', maxRank: 10, echoes: 2500 },
+  { id: 'top3', label: 'Top 3 in any category', maxRank: 3, echoes: 6000 },
+  { id: 'rank1', label: 'Rank 1 in any category', maxRank: 1, echoes: 15000 },
+];
+const PRESTIGE_RESEARCH_COST = 10_000_000_000_000n;
+const PROGRESS_MODES = new Set(['solo', 'endless', 'daily']);
+const PROGRESS_LIMITS = { sessionsPerHour: 60, submitsPerHour: 60, leaderboardPerMinute: 120 };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Non-negative integer as a canonical decimal string, or null when invalid. */
+function decimalString(v: unknown, maxDigits = 60): string | null {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v) || !Number.isInteger(v) || v < 0 || v > Number.MAX_SAFE_INTEGER) return null;
+    return BigInt(v).toString();
+  }
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!/^\d+$/.test(s)) return null;
+  const d = s.replace(/^0+/, '') || '0';
+  if (d.length > maxDigits) return null;
+  return d;
+}
+
+/** Exact text score for a view row and category. */
+function categoryScore(row: any, category: string): string {
+  const field = CATEGORY_VIEW_FIELD[category];
+  if (!field) return '0';
+  const v = row?.[field];
+  return v === undefined || v === null ? '0' : String(v);
+}
+
+function profileTextOut(row: any) {
+  return {
+    username: row.username,
+    character: row.character_id || 'mara',
+    cash: String(row.cash ?? '0'),
+    scrap: String(row.scrap ?? '0'),
+    gold: String(row.gold ?? '0'),
+    electric: String(row.electric ?? '0'),
+    lifetime: String(row.lifetime ?? '0'),
+    research: String(row.research ?? '0'),
+    highestNight: Number(row.highest_night) || 0,
+    monstersKilled: Number(row.monsters_killed) || 0,
+    bossesKilled: Number(row.bosses_killed) || 0,
+    playSeconds: Number(row.play_seconds) || 0,
+    prestige: Number(row.prestige) || 0,
+    verified: Boolean(row.verified),
+    legacy: Boolean(row.legacy),
+    updatedAt: row.updated_at,
+  };
+}
+
+async function readProfileText(accountId: number) {
+  const { data, error } = await db
+    .from('hauntehall_profiles_text')
+    .select(PROFILE_TEXT_COLS)
+    .eq('account_id', accountId)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+function entryOut(row: any, category: string, rank: number, movement: number | null, viewerId: number | null, scoreOverride: string | null = null) {
+  return {
+    rank,
+    username: row.username,
+    character: row.character_id || 'mara',
+    score: scoreOverride !== null ? scoreOverride : categoryScore(row, category),
+    verified: Boolean(row.verified),
+    legacy: Boolean(row.legacy),
+    movement: movement === null || movement === undefined ? null : Number(movement),
+    you: viewerId !== null && Number(row.account_id) === Number(viewerId),
+    stats: {
+      cash: String(row.cash ?? '0'),
+      scrap: String(row.scrap ?? '0'),
+      gold: String(row.gold ?? '0'),
+      electric: String(row.electric ?? '0'),
+      lifetime: String(row.lifetime ?? '0'),
+      research: String(row.research ?? '0'),
+      highestNight: Number(row.highest_night) || 0,
+      monstersKilled: Number(row.monsters_killed) || 0,
+      bossesKilled: Number(row.bosses_killed) || 0,
+      playSeconds: Number(row.play_seconds) || 0,
+      prestige: Number(row.prestige) || 0,
+    },
+  };
+}
+
+/** Rank of one profile row in a category (view row with text values). */
+async function rankForProfile(profile: any, category: string): Promise<{ rank: number; score: string } | null> {
+  const accountId = Number(profile?.account_id);
+  if (!accountId) return null;
+  if (category === 'overall') {
+    const { data, error } = await db.rpc('hauntehall_overall_rank', { p_account: accountId });
+    if (error) throw error;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || row.rnk === null || row.rnk === undefined) return null;
+    return { rank: Number(row.rnk), score: String(row.points ?? 0) };
+  }
+  const col = CATEGORY_SORT_BASE[category];
+  if (!col) return null;
+  const value = categoryScore(profile, category);
+  const greater = await db.from('hauntehall_profiles').select('account_id', { count: 'exact', head: true }).gt(col, value);
+  if (greater.error) throw greater.error;
+  const earlier = await db.from('hauntehall_profiles').select('account_id', { count: 'exact', head: true }).eq(col, value).lt('account_id', accountId);
+  if (earlier.error) throw earlier.error;
+  return { rank: 1 + (greater.count ?? 0) + (earlier.count ?? 0), score: value };
+}
+
+/**
+ * Load the stored rank for each listed account in one category, return the
+ * movement (positive = moved up, negative = moved down, null = new/first
+ * sighting) and store the changed ranks. Only changed rows are written.
+ */
+async function applyRankMovement(category: string, rows: Array<{ account_id: number; rank: number }>) {
+  const movement = new Map<number, number | null>();
+  const ids = rows.map((r) => Number(r.account_id));
+  if (!ids.length) return movement;
+  const { data: stored, error } = await db
+    .from('hauntehall_profile_ranks')
+    .select('account_id, category, rank, prev_rank')
+    .eq('category', category)
+    .in('account_id', ids);
+  if (error) throw error;
+  const byId = new Map((stored ?? []).map((r: any) => [Number(r.account_id), r]));
+  const upserts: any[] = [];
+  const at = nowIso();
+  for (const row of rows) {
+    const id = Number(row.account_id);
+    const rank = Number(row.rank);
+    const prev: any = byId.get(id);
+    if (!prev) {
+      movement.set(id, null);
+      upserts.push({ account_id: id, category, rank, prev_rank: null, updated_at: at });
+    } else if (Number(prev.rank) === rank) {
+      movement.set(id, prev.prev_rank === null || prev.prev_rank === undefined ? null : Number(prev.prev_rank) - rank);
+    } else {
+      movement.set(id, Number(prev.rank) - rank);
+      upserts.push({ account_id: id, category, rank, prev_rank: Number(prev.rank), updated_at: at });
+    }
+  }
+  if (upserts.length) {
+    const { error: upErr } = await db.from('hauntehall_profile_ranks').upsert(upserts, { onConflict: 'account_id,category' });
+    if (upErr) throw upErr;
+  }
+  return movement;
+}
+
+/** Record any milestone reached at this rank. Missing rows only; never duplicates. */
+async function refreshMilestones(accountId: number, category: string, rank: number) {
+  if (!(rank > 0)) return;
+  const hits = MILESTONES.filter((m) => rank <= m.maxRank);
+  if (!hits.length) return;
+  const { data: existing, error } = await db
+    .from('hauntehall_milestones')
+    .select('milestone_id')
+    .eq('account_id', accountId);
+  if (error) throw error;
+  const have = new Set((existing ?? []).map((r: any) => r.milestone_id));
+  const rows = hits.filter((m) => !have.has(m.id)).map((m) => ({
+    account_id: accountId,
+    milestone_id: m.id,
+    category,
+    reward_echoes: m.echoes,
+  }));
+  if (!rows.length) return;
+  const { error: insErr } = await db.from('hauntehall_milestones').upsert(rows, { onConflict: 'account_id,milestone_id', ignoreDuplicates: true });
+  if (insErr) throw insErr;
+}
+
+async function milestonesFor(accountId: number, currentCategory: string, currentRank: number) {
+  const { data, error } = await db
+    .from('hauntehall_milestones')
+    .select('milestone_id, category, reward_echoes, earned_at, claimed_at')
+    .eq('account_id', accountId);
+  if (error) throw error;
+  const byId = new Map((data ?? []).map((r: any) => [r.milestone_id, r]));
+  let pendingRewards = 0;
+  const milestones = MILESTONES.map((m) => {
+    const row: any = byId.get(m.id);
+    const earned = Boolean(row);
+    const claimed = Boolean(row?.claimed_at);
+    const reached = earned || (currentRank > 0 && currentRank <= m.maxRank);
+    if (earned && !claimed) pendingRewards += Number(row.reward_echoes ?? m.echoes) || 0;
+    return {
+      id: m.id,
+      label: m.label,
+      maxRank: m.maxRank,
+      echoes: m.echoes,
+      reached,
+      earned,
+      claimed,
+      category: row?.category ?? (reached ? currentCategory : null),
+      earnedAt: row?.earned_at ?? null,
+      claimedAt: row?.claimed_at ?? null,
+    };
+  });
+  return { milestones, pendingRewards };
+}
+
 async function handle(action: string, body: any): Promise<Response> {
   if (action === 'health') {
-    return json({ ok: true, service: 'hauntehall-api', version: 5, time: nowIso() });
+    return json({ ok: true, service: 'hauntehall-api', version: 6, time: nowIso() });
   }
 
   if (action === 'usage') {
@@ -824,6 +1047,323 @@ async function handle(action: string, body: any): Promise<Response> {
         prestige: Math.max(0, Number(r.prestige) || 0),
       })),
     });
+  }
+
+  // ---- Global leaderboard: validated progress, boards and rewards ----
+  if (action === 'progress.start') {
+    const row = await accountFromToken(accountToken(body.token));
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    const mode = txt(body.mode, 16) || 'solo';
+    const mapId = txt(body.mapId, 32) || 'blackwood';
+    const survivorId = txt(body.survivorId, 24) || null;
+    const character = txt(body.character, 24) || survivorId || 'mara';
+    if (!PROGRESS_MODES.has(mode)) return json({ error: 'Bad game mode.' }, 400);
+    if (!MAP_IDS.has(mapId)) return json({ error: 'Bad map.' }, 400);
+    if (survivorId && !SURVIVOR_IDS.has(survivorId)) return json({ error: 'Bad survivor.' }, 400);
+    if (!SURVIVOR_IDS.has(character)) return json({ error: 'Bad survivor.' }, 400);
+    if (rateLimited('progress.start', String(row.id), PROGRESS_LIMITS.sessionsPerHour, 3600 * 1000)) {
+      return json({ error: 'Too many runs. Wait a few minutes and try again.' }, 429);
+    }
+    const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+    const { count, error: countErr } = await db
+      .from('hauntehall_sessions')
+      .select('id', { count: 'exact', head: true })
+      .eq('account_id', row.id)
+      .gte('started_at', hourAgo);
+    if (countErr) throw countErr;
+    if ((count ?? 0) >= PROGRESS_LIMITS.sessionsPerHour) {
+      return json({ error: 'Too many runs. Wait a few minutes and try again.' }, 429);
+    }
+    const now = nowIso();
+    await db.from('hauntehall_sessions').update({ status: 'expired' }).eq('account_id', row.id).eq('status', 'open').lt('expires_at', now);
+    const id = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+    const { error } = await db.from('hauntehall_sessions').insert({
+      id,
+      account_id: row.id,
+      mode,
+      map_id: mapId,
+      survivor_id: survivorId || character,
+      started_at: now,
+      expires_at: expiresAt,
+      status: 'open',
+    });
+    if (error) throw error;
+    return json({ ok: true, sessionId: id, startedAt: now, expiresAt, minSecondsPerNight: MIN_SECONDS_PER_NIGHT });
+  }
+
+  if (action === 'progress.submit') {
+    const row = await accountFromToken(accountToken(body.token));
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    if (rateLimited('progress.submit', String(row.id), PROGRESS_LIMITS.submitsPerHour, 3600 * 1000)) {
+      return json({ error: 'Too many score updates. Slow down.' }, 429);
+    }
+    const sessionId = txt(body.sessionId, 64);
+    if (!UUID_RE.test(sessionId)) return json({ error: 'Run session not found. Start the run first.' }, 400);
+    const { data: session, error: sessErr } = await db
+      .from('hauntehall_sessions')
+      .select('*')
+      .eq('id', sessionId)
+      .eq('account_id', row.id)
+      .maybeSingle();
+    if (sessErr) throw sessErr;
+    if (!session) return json({ error: 'Run session not found. Start the run first.' }, 404);
+    if (session.status !== 'open') return json({ error: 'That run was already posted.' }, 409);
+    if (Date.parse(session.expires_at) <= Date.now()) return json({ error: 'This run token has expired. Start a new run.' }, 400);
+    const mode = txt(body.mode, 16) || 'solo';
+    const mapId = txt(body.mapId, 32) || 'blackwood';
+    const survivorId = txt(body.survivorId, 24) || null;
+    const same = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+    if (!same(session.mode, mode) || !same(session.map_id, mapId) ||
+        (survivorId && session.survivor_id && !same(session.survivor_id, survivorId))) {
+      return json({ error: 'Run data does not match the run start.' }, 400);
+    }
+    const character = txt(body.character, 24) || session.survivor_id || survivorId || 'mara';
+    if (!SURVIVOR_IDS.has(character)) return json({ error: 'Bad survivor.' }, 400);
+    const nights = clampInt(body.nights, 0, 10000);
+    const kills = clampInt(body.kills, 0, 1_000_000_000);
+    const bossKills = clampInt(body.bossKills, 0, 1_000_000);
+    const playSeconds = clampInt(body.playSeconds, 0, 86400);
+    const cash = decimalString(body.cash ?? '0', 60);
+    const scrap = decimalString(body.scrap ?? '0', 60);
+    const gold = decimalString(body.gold ?? '0', 60);
+    const electric = decimalString(body.electric ?? '0', 60);
+    const research = decimalString(body.research ?? '0', 60);
+    if (cash === null || scrap === null || gold === null || electric === null || research === null) {
+      return json({ error: 'Bad run data.' }, 400);
+    }
+    // Wall-clock bounds: a run can only claim what its elapsed time allows.
+    const elapsed = Math.max(0, (Date.now() - Date.parse(session.started_at)) / 1000);
+    const caps: Record<string, bigint> = {
+      nights: BigInt(Math.min(10000, 1 + Math.floor(elapsed / MIN_SECONDS_PER_NIGHT))),
+      playSeconds: BigInt(Math.ceil(elapsed) + 5),
+      kills: BigInt(5 + Math.floor(elapsed * 2)),
+      bossKills: BigInt(1 + Math.floor(elapsed / 15)),
+      cash: BigInt(5000 + Math.floor(elapsed * 25000)),
+      scrap: BigInt(500 + Math.floor(elapsed * 500)),
+      gold: BigInt(100 + Math.floor(elapsed * 250)),
+      electric: BigInt(100 + Math.floor(elapsed * 500)),
+      research: BigInt(100 + Math.floor(elapsed * 250)),
+    };
+    const claimed: Record<string, bigint> = {
+      nights: BigInt(nights),
+      playSeconds: BigInt(playSeconds),
+      kills: BigInt(kills),
+      bossKills: BigInt(bossKills),
+      cash: BigInt(cash),
+      scrap: BigInt(scrap),
+      gold: BigInt(gold),
+      electric: BigInt(electric),
+      research: BigInt(research),
+    };
+    const reasons = Object.keys(caps).filter((k) => claimed[k] > caps[k]);
+    if (reasons.length) {
+      // Invalid run: it stays out of the competitive totals.
+      const { error: flagErr } = await db
+        .from('hauntehall_sessions')
+        .update({ status: 'flagged', submitted_at: nowIso(), detail: { reasons } })
+        .eq('id', sessionId)
+        .eq('status', 'open');
+      if (flagErr) throw flagErr;
+      return json({ ok: true, verified: false, flagged: true, reasons, credited: null });
+    }
+    const lifetime = (BigInt(cash) + BigInt(scrap) + BigInt(gold) + BigInt(electric)).toString();
+    const { error: creditErr } = await db.rpc('hauntehall_credit_run', {
+      p_account: row.id,
+      p_username: row.username,
+      p_character: character,
+      p_cash: cash,
+      p_scrap: scrap,
+      p_gold: gold,
+      p_electric: electric,
+      p_research: research,
+      p_night: nights,
+      p_kills: kills,
+      p_bosses: bossKills,
+      p_play: playSeconds,
+    });
+    if (creditErr) throw creditErr;
+    const { error: accErr } = await db
+      .from('hauntehall_sessions')
+      .update({ status: 'accepted', submitted_at: nowIso(), detail: { nights, kills, bossKills, playSeconds, cash, scrap, gold, electric, research } })
+      .eq('id', sessionId)
+      .eq('status', 'open');
+    if (accErr) throw accErr;
+    const fresh = await readProfileText(row.id);
+    if (fresh) {
+      for (const cat of RANKED_CATEGORIES) {
+        const r = await rankForProfile(fresh, cat);
+        if (r) await refreshMilestones(row.id, cat, r.rank);
+      }
+    }
+    return json({
+      ok: true,
+      verified: true,
+      flagged: false,
+      reasons: [],
+      credited: { cash, scrap, gold, electric, lifetime, research, nights, kills, bossKills, playSeconds },
+      profile: fresh ? profileTextOut(fresh) : null,
+      session: { id: sessionId, status: 'accepted' },
+    });
+  }
+
+  if (action === 'progress.prestige') {
+    const row = await accountFromToken(accountToken(body.token));
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    const prestige = clampInt(body.prestige, 0, 1_000_000);
+    const profile = await readProfileText(row.id);
+    if (!profile) return json({ error: 'No verified runs yet.' }, 404);
+    if (prestige <= Number(profile.prestige || 0)) {
+      return json({ ok: true, verified: false, profile: profileTextOut(profile) });
+    }
+    // Each prestige level needs PRESTIGE_RESEARCH_COST of lifetime research.
+    const research = BigInt(decimalString(profile.research, 200) ?? '0');
+    if (BigInt(prestige) * PRESTIGE_RESEARCH_COST > research) {
+      return json({ ok: true, verified: false, reason: 'Not enough lifetime research for that prestige.', profile: profileTextOut(profile) });
+    }
+    const { error: upErr } = await db.from('hauntehall_profiles').update({ prestige, updated_at: nowIso() }).eq('account_id', row.id);
+    if (upErr) throw upErr;
+    const next = await readProfileText(row.id);
+    if (next) {
+      const r = await rankForProfile(next, 'prestige');
+      if (r) await refreshMilestones(row.id, 'prestige', r.rank);
+    }
+    return json({ ok: true, verified: true, profile: next ? profileTextOut(next) : null });
+  }
+
+  if (action === 'leaderboard.get') {
+    const category = txt(body.category, 24) || 'overall';
+    if (!LEADERBOARD_CATEGORIES.includes(category)) return json({ error: 'Unknown leaderboard category.' }, 400);
+    const limit = clampInt(body.limit === undefined ? 100 : body.limit, 1, 100);
+    let viewer: any = null;
+    const viewerToken = accountToken(body.token);
+    if (viewerToken) {
+      try { viewer = await accountFromToken(viewerToken); } catch { viewer = null; }
+    }
+    const viewerId: number | null = viewer ? Number(viewer.id) : null;
+    if (rateLimited('leaderboard.get', viewerId ? `a${viewerId}` : 'anon', PROGRESS_LIMITS.leaderboardPerMinute, 60 * 1000)) {
+      return json({ error: 'Too many leaderboard refreshes. Slow down.' }, 429);
+    }
+    const totalRes = await db.from('hauntehall_profiles').select('account_id', { count: 'exact', head: true });
+    if (totalRes.error) throw totalRes.error;
+    const total = totalRes.count ?? 0;
+    let entries: any[] = [];
+
+    if (category === 'overall') {
+      const { data: board, error: boardErr } = await db.rpc('hauntehall_overall_board', { p_limit: limit, p_offset: 0 });
+      if (boardErr) throw boardErr;
+      const rows = Array.isArray(board) ? board : [];
+      const ids = rows.map((r: any) => Number(r.account_id));
+      const byId = new Map<number, any>();
+      if (ids.length) {
+        const { data: profs, error: pErr } = await db.from('hauntehall_profiles_text').select(PROFILE_TEXT_COLS).in('account_id', ids);
+        if (pErr) throw pErr;
+        for (const p of profs ?? []) byId.set(Number((p as any).account_id), p);
+      }
+      const moved = await applyRankMovement('overall', rows.map((r: any) => ({ account_id: Number(r.account_id), rank: Number(r.rnk) })));
+      entries = rows.map((r: any) => {
+        const id = Number(r.account_id);
+        const prof = byId.get(id) || {
+          account_id: id, username: r.username, character_id: r.character_id,
+          cash: '0', scrap: '0', gold: '0', electric: '0', lifetime: '0', research: '0',
+          highest_night: 0, monsters_killed: 0, bosses_killed: 0, play_seconds: 0, prestige: 0,
+          verified: false, legacy: false,
+        };
+        return entryOut(prof, 'overall', Number(r.rnk), moved.get(id) ?? null, viewerId, String(r.points ?? '0'));
+      });
+    } else {
+      const sortCol = CATEGORY_SORT_VIEW[category];
+      const { data, error } = await db
+        .from('hauntehall_profiles_text')
+        .select(PROFILE_TEXT_COLS)
+        .order(sortCol, { ascending: false })
+        .order('account_id', { ascending: true })
+        .limit(limit);
+      if (error) throw error;
+      const rows = data ?? [];
+      const moved = await applyRankMovement(category, rows.map((r: any, i: number) => ({ account_id: Number(r.account_id), rank: i + 1 })));
+      entries = rows.map((r: any, i: number) => entryOut(r, category, i + 1, moved.get(Number(r.account_id)) ?? null, viewerId));
+    }
+
+    let me: any = null;
+    if (viewerId) {
+      const vProfile = await readProfileText(viewerId);
+      if (vProfile) {
+        const r = await rankForProfile(vProfile, category);
+        if (r) {
+          let movement: number | null = null;
+          const inTop = entries.find((e) => e.you);
+          if (inTop) {
+            movement = inTop.movement;
+          } else {
+            const moved = await applyRankMovement(category, [{ account_id: viewerId, rank: r.rank }]);
+            movement = moved.get(viewerId) ?? null;
+          }
+          await refreshMilestones(viewerId, category, r.rank);
+          const ms = await milestonesFor(viewerId, category, r.rank);
+          const entry = entryOut(vProfile, category, r.rank, movement, viewerId, category === 'overall' ? r.score : null);
+          me = { ...entry, milestones: ms.milestones, pendingRewards: ms.pendingRewards };
+        }
+      }
+    }
+
+    let searchResults: any[] = [];
+    const q = cleanDisplay(body.search, 24).toLowerCase().replace(/[%_\\]/g, ' ').trim();
+    if (q.length >= 1) {
+      const sortCol = category === 'overall' ? 'lifetime_sort' : CATEGORY_SORT_VIEW[category];
+      const { data: found, error: sErr } = await db
+        .from('hauntehall_profiles_text')
+        .select(PROFILE_TEXT_COLS)
+        .ilike('username_lower', `%${q}%`)
+        .order(sortCol, { ascending: false })
+        .order('account_id', { ascending: true })
+        .limit(10);
+      if (sErr) throw sErr;
+      const rows = found ?? [];
+      const scored = await Promise.all(rows.map(async (r: any) => ({ row: r, rk: await rankForProfile(r, category) })));
+      const ok = scored.filter((x) => x.rk);
+      const moved = await applyRankMovement(category, ok.map((x) => ({ account_id: Number(x.row.account_id), rank: x.rk!.rank })));
+      searchResults = ok.map((x) => entryOut(x.row, category, x.rk!.rank, moved.get(Number(x.row.account_id)) ?? null, viewerId, category === 'overall' ? x.rk!.score : null));
+    }
+
+    return json({
+      ok: true,
+      category,
+      updatedAt: nowIso(),
+      total,
+      top: entries,
+      featured: entries.slice(0, 10),
+      me,
+      searchResults,
+    });
+  }
+
+  if (action === 'leaderboard.claim') {
+    const row = await accountFromToken(accountToken(body.token));
+    if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
+    const id = txt(body.id, 24);
+    const def = MILESTONES.find((m) => m.id === id);
+    if (!def) return json({ error: 'Unknown reward.' }, 400);
+    const { data: ms, error: msErr } = await db
+      .from('hauntehall_milestones')
+      .select('milestone_id, reward_echoes, claimed_at')
+      .eq('account_id', row.id)
+      .eq('milestone_id', id)
+      .maybeSingle();
+    if (msErr) throw msErr;
+    if (!ms) return json({ error: 'Reach this milestone first.' }, 404);
+    if (ms.claimed_at) return json({ error: 'Reward already claimed.' }, 409);
+    const { data: claimed, error: upErr } = await db
+      .from('hauntehall_milestones')
+      .update({ claimed_at: nowIso() })
+      .eq('account_id', row.id)
+      .eq('milestone_id', id)
+      .is('claimed_at', null)
+      .select('milestone_id')
+      .maybeSingle();
+    if (upErr) throw upErr;
+    if (!claimed) return json({ error: 'Reward already claimed.' }, 409);
+    return json({ ok: true, id, echoes: Number(ms.reward_echoes) || def.echoes });
   }
 
   if (action === 'run.start') {

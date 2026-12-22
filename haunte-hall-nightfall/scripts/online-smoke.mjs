@@ -1,4 +1,4 @@
-// Smoke test for the stand-alone Haunte Hall online API (hauntehall-api, v5).
+// Smoke test for the stand-alone Haunte Hall online API (hauntehall-api, v6).
 // Usage: node scripts/online-smoke.mjs
 // Creates random rooms, a test save, test runs and a test account, then deletes all of them.
 const API = process.env.ONLINE_API || 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api';
@@ -37,7 +37,7 @@ let tag = '';
 
 try {
   const health = await (await fetch(`${API}?action=health`)).json();
-  check(health.ok === true && health.service === 'hauntehall-api' && health.version === 5, 'public health (no key needed), API v5');
+  check(health.ok === true && health.service === 'hauntehall-api' && health.version === 6, 'public health (no key needed), API v6');
 
   const hostKey = `host_${rnd()}${rnd()}`;
   const guestKey = `guest_${rnd()}${rnd()}`;
@@ -229,6 +229,62 @@ try {
   const loggedOut = await post('account.logout', { token: acctLogin.token });
   check(loggedOut.ok, 'account logout closes the session');
   await mustFail('account.me', { token: acctLogin.token }, 'logged-out token is rejected', /Login expired/);
+
+  // Global leaderboard v6: server-validated run progress, boards, search, rewards.
+  const lbName = `Lb${rnd()}${rnd()}`.slice(0, 19);
+  const lbPass = `Pw_${rnd()}${rnd()}`;
+  const lbAcct = await post('account.register', { username: lbName, password: lbPass });
+  check(lbAcct.ok && /^[0-9a-f]{64}$/.test(lbAcct.token), 'leaderboard test account created');
+  accountCleanups.push({ username: lbName, password: lbPass });
+  const lbToken = lbAcct.token;
+  await mustFail('progress.start', { token: '0'.repeat(64), mode: 'solo', mapId: 'blackwood' }, 'progress.start with a bad token is rejected', /Login expired/);
+  await mustFail('progress.start', { token: lbToken, mode: 'monster', mapId: 'blackwood' }, 'progress.start with a bad mode is rejected', /Bad game mode/);
+  const sess1 = await post('progress.start', { token: lbToken, mode: 'solo', mapId: 'blackwood', survivorId: 'mara' });
+  check(sess1.ok && /^[0-9a-f-]{36}$/i.test(sess1.sessionId) && sess1.minSecondsPerNight === 20, 'progress.start issues a run session');
+  const goodRun = { token: lbToken, sessionId: sess1.sessionId, mode: 'solo', mapId: 'blackwood', survivorId: 'mara', character: 'mara', nights: 0, kills: 1, bossKills: 0, cash: '10', scrap: '2', gold: '0', electric: '0', research: '0', playSeconds: 2, win: false };
+  const run1 = await post('progress.submit', goodRun);
+  check(run1.ok && run1.verified === true && run1.flagged === false, 'valid run is verified');
+  check(run1.profile && run1.profile.cash === '10' && run1.profile.scrap === '2' && run1.profile.lifetime === '12' && run1.profile.verified === true && run1.profile.legacy === false, 'verified run credits exact totals to the profile');
+  check(run1.credited && run1.credited.lifetime === '12' && run1.credited.nights === 0 && run1.credited.kills === 1, 'progress.submit reports the credited run');
+  await mustFail('progress.submit', goodRun, 'a run session cannot be posted twice', /already posted/);
+  await mustFail('progress.submit', { ...goodRun, sessionId: '00000000-0000-4000-8000-000000000000' }, 'unknown run session is rejected', /Run session not found/);
+  const sess2 = await post('progress.start', { token: lbToken, mode: 'solo', mapId: 'blackwood', survivorId: 'mara' });
+  await mustFail('progress.submit', { ...goodRun, sessionId: sess2.sessionId, mode: 'endless' }, 'run data that does not match the session is rejected', /does not match/);
+  const cheatRun = await post('progress.submit', { ...goodRun, sessionId: sess2.sessionId, nights: 5, kills: 200, playSeconds: 9999, cash: '99999999999999999999' });
+  check(cheatRun.ok && cheatRun.verified === false && cheatRun.flagged === true && Array.isArray(cheatRun.reasons) && cheatRun.reasons.includes('cash') && cheatRun.credited === null, 'cheating run is flagged and not credited');
+  await mustFail('progress.submit', { ...goodRun, sessionId: sess2.sessionId }, 'a flagged run session cannot be posted again', /already posted/);
+  const sess3 = await post('progress.start', { token: lbToken, mode: 'solo', mapId: 'blackwood', survivorId: 'mara' });
+  await mustFail('progress.submit', { ...goodRun, sessionId: sess3.sessionId, cash: '-5' }, 'negative currency is rejected', /Bad run data/);
+  const lbAnon = await post('leaderboard.get', { category: 'cash' });
+  check(lbAnon.ok && lbAnon.category === 'cash' && Array.isArray(lbAnon.top) && Array.isArray(lbAnon.featured) && typeof lbAnon.total === 'number', 'public leaderboard is readable without a login');
+  check(lbAnon.featured.length <= 10 && lbAnon.top.every((e, i, a) => i === 0 || BigInt(a[i - 1].score) >= BigInt(e.score)), 'leaderboard is ordered by score and featured has at most 10 rows');
+  check(lbAnon.top.every((e) => typeof e.rank === 'number' && typeof e.username === 'string' && typeof e.score === 'string' && e.stats && typeof e.stats.cash === 'string' && typeof e.verified === 'boolean' && typeof e.legacy === 'boolean'), 'leaderboard rows carry exact text scores, stats and verified flags');
+  const lbDefault = await post('leaderboard.get', {});
+  check(lbDefault.ok && lbDefault.category === 'overall' && Array.isArray(lbDefault.top), 'leaderboard defaults to overall ranking');
+  await mustFail('leaderboard.get', { category: 'nope' }, 'unknown leaderboard category is rejected', /Unknown leaderboard category/);
+  const lbMe = await post('leaderboard.get', { category: 'cash', token: lbToken });
+  const rowMe = lbMe.top.find((e) => e.you);
+  check(lbMe.ok && lbMe.me && lbMe.me.username === lbName && lbMe.me.stats.cash === '10' && lbMe.me.stats.lifetime === '12' && lbMe.me.verified === true && rowMe && rowMe.username === lbName, 'leaderboard shows the viewer rank, stats and highlighted row');
+  check(Array.isArray(lbMe.me.milestones) && lbMe.me.milestones.length === 4 && typeof lbMe.me.pendingRewards === 'number' && lbMe.me.milestones.every((m) => typeof m.reached === 'boolean' && typeof m.earned === 'boolean' && typeof m.claimed === 'boolean'), 'leaderboard returns milestone states for the viewer');
+  const lbSearch = await post('leaderboard.get', { category: 'cash', token: lbToken, search: lbName.toLowerCase() });
+  check(Array.isArray(lbSearch.searchResults) && lbSearch.searchResults.some((e) => e.username === lbName && e.you === true), 'leaderboard search finds the player by username');
+  const legacySync = await post('account.sync', { token: lbToken, cash: 99999999, research: 0, prestige: 0 });
+  check(legacySync.ok && legacySync.account.cash === 99999999, 'legacy account.sync still updates the old profile totals');
+  const lbAfterSync = await post('leaderboard.get', { category: 'cash', token: lbToken });
+  check(lbAfterSync.me && lbAfterSync.me.stats.cash === '10' && lbAfterSync.me.stats.lifetime === '12', 'legacy account.sync never changes the verified leaderboard totals');
+  const badPrestige = await post('progress.prestige', { token: lbToken, prestige: 3 });
+  check(badPrestige.ok === true && badPrestige.verified === false && badPrestige.profile && badPrestige.profile.prestige === 0, 'prestige above earned lifetime research is rejected');
+  await mustFail('leaderboard.claim', { token: lbToken, id: 'nope' }, 'unknown reward is rejected', /Unknown reward/);
+  const earnedReward = (lbMe.me.milestones || []).find((m) => m.earned && !m.claimed);
+  if (earnedReward) {
+    const claimed = await post('leaderboard.claim', { token: lbToken, id: earnedReward.id });
+    check(claimed.ok && claimed.id === earnedReward.id && claimed.echoes > 0, `milestone reward ${earnedReward.id} can be claimed`);
+    await mustFail('leaderboard.claim', { token: lbToken, id: earnedReward.id }, 'a claimed milestone reward cannot be claimed again', /already claimed/);
+  } else {
+    const unearned = (lbMe.me.milestones || []).find((m) => !m.earned) || { id: 'rank1' };
+    await mustFail('leaderboard.claim', { token: lbToken, id: unearned.id }, 'an unreached milestone reward cannot be claimed', /Reach this milestone first/);
+  }
+  await mustFail('leaderboard.claim', { token: '0'.repeat(64), id: 'top100' }, 'reward claim with a bad token is rejected', /Login expired/);
 
   // Feedback and usage actions exist and validate without adding smoke rows.
   await mustFail('feedback.submit', { playerKey: hostKey, kind: 'nope', text: 'hello' }, 'bad feedback kind is rejected');

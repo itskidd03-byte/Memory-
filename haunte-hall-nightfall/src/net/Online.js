@@ -6,6 +6,7 @@
  * Every call fails soft when offline; the rest of the game keeps working.
  */
 import { SURVIVORS, MONSTERS, STRUCTURES } from '../data/content.js';
+import { Big } from '../core/BigNum.js';
 
 export const DEFAULT_API = 'https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api';
 export const PUBLIC_SITE = 'https://itskidd03-byte.github.io/Memory-/';
@@ -15,6 +16,32 @@ const ROOM_SLOT = 'hauntehall.room.v1';
 const HOST_SLOT = 'hauntehall.hostroom.v1';
 const TAB_KEY_SLOT = 'hauntehall.tabkey.v1';
 const ACCOUNT_SLOT = 'hauntehall.account.v1';
+const RUN_QUEUE_SLOT = 'hauntehall.runqueue.v1';
+const RUN_QUEUE_MAX = 25;
+
+/** Plain non-negative digit string (max `maxDigits` digits) for validated run payloads. */
+function plainDigits(v, maxDigits = 60) {
+  try {
+    if (v === null || v === undefined || v === '') return '0';
+    const b = Big.from(v);
+    if (b.sign <= 0) return '0';
+    const s = b.floor().toString();
+    if (!/^\d+$/.test(s)) return '0';
+    const trimmed = s.replace(/^0+(?=\d)/, '');
+    return trimmed.length > maxDigits ? trimmed.slice(0, maxDigits) : trimmed;
+  } catch { return '0'; }
+}
+
+function plainCount(v, max = 1000000000) {
+  const n = Math.floor(Number(v) || 0);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(max, n);
+}
+
+function cleanRunName(v) {
+  const s = String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  return s || 'Survivor';
+}
 const POLL_EVERY = 1.5;
 const COOP_POLL_EVERY = 0.3;
 const PUBLISH_EVERY = 1.25;
@@ -271,6 +298,12 @@ export class OnlineClient {
     this._fails = 0;
     this._offline = false;
     this._closed = false;
+    // Server-validated run queue for the global leaderboard (works offline).
+    this.runQueue = this._loadRunQueue();
+    this._flushing = false;
+    this.onProgressCredited = null; // (item, response) => void
+    this.onProgressRejected = null; // (item, reasons) => void
+    this.onQueueChange = null;      // (pending) => void
     // A guest on a phone or browser can come back after an app switch, a short
     // network drop or a page reload. Poll again as soon as the page is visible.
     if (typeof document !== 'undefined' && document.addEventListener) {
@@ -279,7 +312,10 @@ export class OnlineClient {
       });
     }
     if (typeof window !== 'undefined' && window.addEventListener) {
-      window.addEventListener('online', () => this._wake());
+      window.addEventListener('online', () => {
+        this._wake();
+        this.flushRunQueue().catch(() => {});
+      });
     }
   }
 
@@ -904,6 +940,195 @@ export class OnlineClient {
     const s = sort === 'prestige' ? 'prestige' : sort === 'research' ? 'research' : 'cash';
     const res = await this.call('account.board', { sort: s, limit });
     return Array.isArray(res.accounts) ? res.accounts : [];
+  }
+
+  /* ------------------ validated leaderboard (API v6) ------------------ */
+
+  _cleanRunItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const rnd = Math.random().toString(36).slice(2, 10);
+    return {
+      id: String(raw.id || `run-${Date.now().toString(36)}-${rnd}`).slice(0, 64),
+      token: typeof raw.token === 'string' ? raw.token.slice(0, 128) : '',
+      sessionId: typeof raw.sessionId === 'string' ? raw.sessionId.slice(0, 64) : '',
+      mode: String(raw.mode || 'solo').slice(0, 16),
+      mapId: String(raw.mapId || 'blackwood').slice(0, 32),
+      survivorId: String(raw.survivorId || '').slice(0, 24),
+      character: String(raw.character || raw.survivorId || '').slice(0, 24),
+      name: cleanRunName(raw.name),
+      nights: plainCount(raw.nights),
+      kills: plainCount(raw.kills),
+      bossKills: plainCount(raw.bossKills),
+      cash: plainDigits(raw.cash),
+      scrap: plainDigits(raw.scrap),
+      gold: plainDigits(raw.gold),
+      electric: plainDigits(raw.electric),
+      research: plainDigits(raw.research),
+      playSeconds: plainCount(raw.playSeconds),
+      win: Boolean(raw.win),
+      queuedAt: plainCount(raw.queuedAt, 9000000000000000)
+    };
+  }
+
+  _loadRunQueue() {
+    try {
+      const raw = this._load(RUN_QUEUE_SLOT);
+      if (!raw) return [];
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      return list.slice(0, RUN_QUEUE_MAX).map((x) => this._cleanRunItem(x)).filter(Boolean);
+    } catch { return []; }
+  }
+
+  _saveRunQueue() {
+    try { this._store(RUN_QUEUE_SLOT, JSON.stringify(this.runQueue.slice(0, RUN_QUEUE_MAX))); } catch { /* private mode */ }
+  }
+
+  /** Number of finished runs waiting to be validated by the server. */
+  pendingRuns() { return this.runQueue.length; }
+
+  /**
+   * Open a server-side session for one regular-mode run. The server issues the
+   * session id and timestamps it, so the run can later be validated against
+   * wall-clock time. Fails soft: returns null when logged out or offline.
+   */
+  async beginProgressRun({ mode = 'solo', mapId = 'blackwood', survivorId = '', character = '', delayMs = 0 } = {}) {
+    const token = this.account?.token || '';
+    if (!token) return null;
+    const run = async () => {
+      try {
+        const res = await this.call('progress.start', {
+          token, mode, mapId,
+          survivorId: survivorId || '',
+          character: character || survivorId || ''
+        });
+        if (!res?.sessionId) return null;
+        return { sessionId: String(res.sessionId), startedAt: res.startedAt || '', expiresAt: res.expiresAt || '' };
+      } catch { return null; }
+    };
+    if (Number(delayMs) > 0) {
+      return new Promise((resolve) => setTimeout(() => { run().then(resolve); }, Number(delayMs)));
+    }
+    return run();
+  }
+
+  /**
+   * Queue one finished run for server validation. Runs need a session id from
+   * beginProgressRun() and a logged-in account. A queued run is sent right
+   * away; when offline it stays queued and is sent when the link returns.
+   */
+  queueRunSummary(summary = {}) {
+    const token = this.account?.token || '';
+    const sessionId = typeof summary.sessionId === 'string' ? summary.sessionId : '';
+    if (!token || !sessionId) return { queued: false, reason: 'no-session', flushed: Promise.resolve(null) };
+    const item = this._cleanRunItem({ ...summary, token, sessionId });
+    if (!item) return { queued: false, reason: 'bad-run', flushed: Promise.resolve(null) };
+    this.runQueue = this.runQueue.filter((x) => !(x.sessionId === item.sessionId && x.token === item.token));
+    this.runQueue.push(item);
+    if (this.runQueue.length > RUN_QUEUE_MAX) this.runQueue = this.runQueue.slice(-RUN_QUEUE_MAX);
+    this._saveRunQueue();
+    try { this.onQueueChange?.(this.runQueue.length); } catch { /* ignore */ }
+    return { queued: true, item, flushed: this.flushRunQueue() };
+  }
+
+  /**
+   * Send queued runs to progress.submit. Verified or flagged runs leave the
+   * queue; network errors keep them for a later try.
+   */
+  async flushRunQueue() {
+    const token = this.account?.token || '';
+    const stats = { sent: 0, verified: 0, rejected: 0, pending: this.runQueue.length };
+    if (this._flushing || !token) return stats;
+    this._flushing = true;
+    let changed = false;
+    try {
+      // Runs queued under another login can never be credited to this account.
+      const before = this.runQueue.length;
+      this.runQueue = this.runQueue.filter((item) => item.token === token);
+      if (this.runQueue.length !== before) changed = true;
+      for (const item of [...this.runQueue]) {
+        if (item.token !== token) {
+          this.runQueue = this.runQueue.filter((x) => x.id !== item.id);
+          changed = true;
+          continue;
+        }
+        stats.sent++;
+        try {
+          const res = await this.call('progress.submit', {
+            token, sessionId: item.sessionId, mode: item.mode, mapId: item.mapId,
+            survivorId: item.survivorId, character: item.character, name: item.name,
+            nights: item.nights, kills: item.kills, bossKills: item.bossKills,
+            cash: item.cash, scrap: item.scrap, gold: item.gold, electric: item.electric,
+            research: item.research, playSeconds: item.playSeconds, win: item.win
+          });
+          this.runQueue = this.runQueue.filter((x) => x.id !== item.id);
+          changed = true;
+          if (res?.verified === true) {
+            stats.verified++;
+            try { this.onProgressCredited?.(item, res); } catch { /* ignore */ }
+          } else {
+            stats.rejected++;
+            try { this.onProgressRejected?.(item, Array.isArray(res?.reasons) ? res.reasons : []); } catch { /* ignore */ }
+          }
+        } catch (err) {
+          const status = Number(err?.status);
+          if ([400, 404, 409].includes(status)) {
+            this.runQueue = this.runQueue.filter((x) => x.id !== item.id);
+            changed = true;
+            stats.rejected++;
+            try { this.onProgressRejected?.(item, [err?.message || 'Run rejected.']); } catch { /* ignore */ }
+            continue;
+          }
+          // Network error, expired login, rate limit or server error: keep it and try later.
+          break;
+        }
+      }
+    } finally {
+      this._flushing = false;
+      if (changed) {
+        this._saveRunQueue();
+        try { this.onQueueChange?.(this.runQueue.length); } catch { /* ignore */ }
+      }
+      stats.pending = this.runQueue.length;
+    }
+    return stats;
+  }
+
+  /**
+   * Report a new prestige level. The server accepts it only when the account's
+   * lifetime research covers PRESTIGE_COST for every prestige level.
+   */
+  async syncPrestige(prestige) {
+    const token = this.account?.token || '';
+    if (!token) return null;
+    const level = Math.max(0, Math.floor(Number(prestige) || 0));
+    try {
+      const res = await this.call('progress.prestige', { token, prestige: level });
+      return {
+        verified: res?.verified === true,
+        profile: res?.profile || null,
+        reason: res?.reason || ''
+      };
+    } catch { return null; }
+  }
+
+  /** Global leaderboard: category, top list, featured top 10, personal rank and search. */
+  async fetchLeaderboard({ category = 'overall', limit = 100, search = '' } = {}) {
+    const body = { category, limit, search };
+    if (this.account?.token) body.token = this.account.token;
+    return this.call('leaderboard.get', body);
+  }
+
+  /** Claim one earned leaderboard milestone reward (echoes). */
+  async claimLeaderboardReward(id) {
+    const token = this.account?.token || '';
+    if (!token) throw new Error('Log in first.');
+    const res = await this.call('leaderboard.claim', { token, id: String(id || '') });
+    return {
+      ok: res?.ok === true,
+      id: res?.id || String(id || ''),
+      echoes: Math.max(0, Math.floor(Number(res?.echoes) || 0))
+    };
   }
 
   async uploadSave(profile) {

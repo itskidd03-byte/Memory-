@@ -24,6 +24,10 @@ import { installStoryUI, refreshStoryHud, handleStoryActionClick } from './Story
 import { installExpansionUI, refreshExpansionHud } from './ExpansionUI.js';
 import { installChapter6UI } from './Chapter6UI.js';
 import { selectedTitle, titleDisplayName, difficultyUnlocked, loreUnlockedByStory } from '../core/Expansion.js';
+import { renderLeaderboard, leaderboardSig } from './LeaderboardUI.js';
+import { multiplierSummaryText, multiplierLabel, MAX_PRODUCTION_DOUBLERS } from '../core/Multipliers.js';
+import { Big, formatBig } from '../core/BigNum.js';
+import { localBoardTop, localBoardOverall } from '../core/LocalLeaderboard.js';
 
 /** Illustrated SVG icons for the skill-tree branches (graphics only). */
 const SKILL_GLYPH = {
@@ -140,6 +144,10 @@ export class UI {
     this.accountBoard = { sort: 'cash', list: null, error: '', loading: false };
     this.accountNotice = { text: '', bad: false };
     this._accountBoardSeq = 0;
+    this.lb = null;
+    this._lbSig = '';
+    this._lbTimer = 0;
+    this._lbSearchTimer = 0;
     this.buildEls = new Map();
     this.struct = null;
     this.upgradeBulk = 1;
@@ -208,6 +216,7 @@ export class UI {
       }
     });
     $('btn-online').addEventListener('click', () => this.game.showOnlineInfo());
+    $('btn-leaderboards')?.addEventListener('click', () => { this.game.audio.play('click'); this.openLeaderboard(); });
     $('btn-continue')?.addEventListener('click', () => { this.game.audio.play('click'); this.game.continueRun(); });
     $('btn-online-back')?.addEventListener('click', async () => {
       const online = this.game.online;
@@ -877,6 +886,13 @@ export class UI {
       setText('gold', $('res-gold'), fmt(st.gold || 0));
     }
     if (st.mode === 'monster' || st.storyInfo?.isWayne) setText('blood', $('res-blood'), `${st.blood ?? 0}`);
+    const multEl = $('hud-mult');
+    if (multEl) {
+      const mb = this.game.currencyMultiplierBreakdown?.();
+      const show = st.mode === 'solo' && mb && mb.total > 1;
+      setText('mult', multEl, show ? `MULT ${mb.label}` : '');
+      if (L.multShow !== Boolean(show)) { multEl.classList.toggle('hidden', !show); L.multShow = Boolean(show); }
+    }
     setText('night', $('txt-night'), st.mode === 'monster' ? 'MONSTER MODE' : st.storyInfo ? (st.storyInfo.isWayne ? `NIGHT ${st.storyInfo.wave} / 10 · WAYNE` : `CHAPTER ${st.storyInfo.chapter} · WAVE ${st.storyInfo.wave} / 10`) : st.gladiator ? `WAVE ${st.night} / ${st.gladiatorInfo?.maxWaves || '∞'} · GLADIATOR` : st.horde ? `WAVE ${st.night} · HORDE` : st.endless ? `NIGHT ${st.night} · ENDLESS` : `NIGHT ${st.night} / ${st.maxNights}`);
     if (st.expInfo) setText('night', $('txt-night'), `${st.expInfo.title} · ${st.expInfo.line}`);
     this.refreshHordeHud(st);
@@ -1852,6 +1868,10 @@ export class UI {
     this.renderOnline(true);
     const online = this.game.online;
     this.loadAccountBoard(this.accountBoard.sort);
+    try {
+      const q = online?.flushRunQueue?.();
+      if (q && typeof q.then === 'function') q.then(() => { if (this.currentScreen === 'online-screen') this.loadAccountBoard(this.accountBoard.sort); }).catch(() => {});
+    } catch { /* offline */ }
     if (online?.account?.token) {
       const token = online.account.token;
       online.resumeAccount().then(async (account) => {
@@ -2101,7 +2121,7 @@ export class UI {
           <p class="online-note" id="account-msg" style="color:${accountNotice.bad ? 'var(--blood)' : 'var(--teal)'}">${esc(accountNotice.text || '')}</p>
           <h4>PUBLIC SCORE BOARD</h4>
           <p class="muted small">Everyone can see this board. Ranked by money made in regular modes, research points or prestige, with each player's username.</p>
-          <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-board-cash" class="${boardSort === 'cash' ? 'primary' : ''}">MOST CASH</button><button id="btn-account-board-research" class="${boardSort === 'research' ? 'primary' : ''}">MOST RESEARCH</button><button id="btn-account-board-prestige" class="${boardSort === 'prestige' ? 'primary' : ''}">MOST PRESTIGE</button></div>
+          <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-board-cash" class="${boardSort === 'cash' ? 'primary' : ''}">MOST CASH</button><button id="btn-account-board-research" class="${boardSort === 'research' ? 'primary' : ''}">MOST RESEARCH</button><button id="btn-account-board-prestige" class="${boardSort === 'prestige' ? 'primary' : ''}">MOST PRESTIGE</button><button id="btn-open-leaderboards" class="primary">GLOBAL LEADERBOARDS</button></div>
           <div id="account-board" class="online-board">${this._accountBoardHtml()}</div>
         </div>
       </div>`;
@@ -2210,6 +2230,7 @@ export class UI {
         for (const b of buttons) if (b) b.disabled = false;
       }
     };
+    $('btn-open-leaderboards')?.addEventListener('click', () => this.openLeaderboard());
     $('btn-account-login')?.addEventListener('click', () => submitAccount('login'));
     $('btn-account-register')?.addEventListener('click', () => submitAccount('register'));
     $('account-password')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAccount('login'); });
@@ -2280,8 +2301,223 @@ export class UI {
     await this.copyText(text, 'Invite copied. Send it to a friend.');
   }
 
+  /* ---------------------------- leaderboards ---------------------------- */
+  _lbState() {
+    const online = this.game.online;
+    const b = this.game.currencyMultiplierBreakdown?.() || { label: 'x1', survivorId: '', character: 1, doublers: 1, doublerLevel: 0, total: 1 };
+    const lb = this.lb || {};
+    const refreshIn = lb.nextRefreshAt ? Math.max(0, Math.ceil((lb.nextRefreshAt - Date.now()) / 1000)) : 0;
+    return {
+      tab: lb.tab === 'local' ? 'local' : 'online',
+      category: lb.category || 'overall',
+      loading: Boolean(lb.loading),
+      error: lb.error || '',
+      offline: Boolean(lb.offline),
+      online: lb.online || { top: [], featured: [], total: 0, updatedAt: '', searchResults: [], me: null },
+      local: lb.local || { top: [], me: null, total: 0 },
+      search: lb.search || '',
+      notice: lb.notice || { text: '', bad: false },
+      account: online?.account?.username ? { username: online.account.username } : null,
+      sync: { pending: Number(online?.pendingRuns?.() || 0), syncing: Boolean(online?._flushingRuns) },
+      refreshIn,
+      multiplier: b
+    };
+  }
+
+  openLeaderboard() {
+    const wasOpen = this.currentScreen === 'leaderboard-screen' && this.lb;
+    if (!this.lb) {
+      this.lb = {
+        tab: 'online', category: 'overall', loading: false, error: '', offline: false,
+        online: null, local: null, search: '', notice: { text: '', bad: false }, nextRefreshAt: 0
+      };
+    }
+    this.lb.notice = { text: wasOpen ? '' : 'Rankings use server-checked runs from regular solo, Endless and Daily runs.', bad: false };
+    this.showScreen('leaderboard-screen');
+    this._bindLeaderboard();
+    this.loadLocalBoard();
+    // Upload any runs that finished offline, then reload the rankings when they land.
+    try {
+      const p = this.game.online?.flushRunQueue?.();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (this.lb && this.currentScreen === 'leaderboard-screen') {
+            const pending = Number(this.game.online?.pendingRuns?.() || 0);
+            if (pending === 0) this.refreshLeaderboard(true);
+          }
+        }).catch(() => {});
+      }
+    } catch { /* offline */ }
+    this.refreshLeaderboard(true);
+    if (this._lbTimer) clearInterval(this._lbTimer);
+    this._lbTimer = setInterval(() => {
+      if (this.currentScreen !== 'leaderboard-screen' || !this.lb) {
+        clearInterval(this._lbTimer);
+        this._lbTimer = 0;
+        return;
+      }
+      const active = document.activeElement;
+      if (active && active.id === 'lb-search') return;
+      if (this.lb.nextRefreshAt && Date.now() >= this.lb.nextRefreshAt && !this.lb.loading) {
+        this.refreshLeaderboard(false);
+        return;
+      }
+      this.renderLeaderboardScreen();
+    }, 1000);
+  }
+
+  closeLeaderboard() {
+    if (this._lbTimer) { clearInterval(this._lbTimer); this._lbTimer = 0; }
+    if (this._lbSearchTimer) { clearTimeout(this._lbSearchTimer); this._lbSearchTimer = 0; }
+    this.showMenu();
+  }
+
+  loadLocalBoard() {
+    if (!this.lb) return;
+    const name = String(this.game.save?.data?.profile?.name || 'Survivor');
+    const category = this.lb.category || 'overall';
+    try {
+      this.lb.local = category === 'overall'
+        ? localBoardOverall(100, { you: name })
+        : localBoardTop(category, 100, { you: name });
+    } catch {
+      this.lb.local = { top: [], me: null, total: 0 };
+    }
+  }
+
+  async refreshLeaderboard(force = false) {
+    const lb = this.lb;
+    if (!lb) return;
+    if (lb.loading && !force) return;
+    lb.nextRefreshAt = Date.now() + 20000;
+    lb.loading = true;
+    lb.error = '';
+    this.renderLeaderboardScreen(true);
+    if ((lb.tab || 'online') === 'online') {
+      const online = this.game.online;
+      const q = String(lb.search || '').trim();
+      try {
+        const res = await online.fetchLeaderboard({
+          category: lb.category || 'overall',
+          limit: 100,
+          search: q.length >= 2 ? q : ''
+        });
+        if (this.lb !== lb) return;
+        lb.online = {
+          top: Array.isArray(res?.top) ? res.top : [],
+          featured: Array.isArray(res?.featured) ? res.featured : [],
+          total: Math.max(0, Math.floor(Number(res?.total) || 0)),
+          updatedAt: res?.updatedAt || '',
+          searchResults: Array.isArray(res?.searchResults) ? res.searchResults : [],
+          me: res?.me || null
+        };
+        lb.offline = false;
+        if (online?.account?.token && !online.loggedIn) {
+          lb.notice = { text: 'Your login expired. Log in again to see your personal rank.', bad: true };
+        }
+      } catch (err) {
+        if (this.lb !== lb) return;
+        lb.offline = true;
+        lb.error = err?.message || 'Cannot reach the global leaderboard. Show the Local tab for this device.';
+      }
+    }
+    lb.loading = false;
+    this.loadLocalBoard();
+    this.renderLeaderboardScreen(true);
+  }
+
+  renderLeaderboardScreen(force = false) {
+    const body = $('leaderboard-body');
+    if (!body || !this.lb) return;
+    const state = this._lbState();
+    const sig = leaderboardSig(state);
+    if (!force && sig === this._lbSig) return;
+    this._lbSig = sig;
+    body.innerHTML = renderLeaderboard(state);
+  }
+
+  async _claimLeaderboardReward(id) {
+    const online = this.game.online;
+    if (!this.lb || !id) return;
+    this.lb.notice = { text: 'Claiming reward…', bad: false };
+    this.renderLeaderboardScreen(true);
+    try {
+      const res = await online.claimLeaderboardReward(id);
+      const echoes = Math.max(0, Math.floor(Number(res?.echoes) || 0));
+      if (echoes > 0) {
+        this.game.save.addEchoes(echoes);
+        this.game.save.save?.();
+      }
+      this.lb.notice = { text: `Reward claimed: +${formatBig(echoes)} echoes added to this device.`, bad: false };
+      this.game.audio.play('win');
+      await this.refreshLeaderboard(true);
+    } catch (err) {
+      if (!this.lb) return;
+      this.lb.notice = { text: err?.message || 'Could not claim this reward. Try again when online.', bad: true };
+      this.renderLeaderboardScreen(true);
+    }
+  }
+
+  _bindLeaderboard() {
+    const body = $('leaderboard-body');
+    if (!body || body._lbBound) return;
+    body._lbBound = true;
+    body.addEventListener('click', (e) => {
+      const t = e.target?.closest?.('[data-lb-tab],[data-lb-cat],[data-lb-refresh],[data-lb-close],[data-lb-claim],[data-lb-search-clear]');
+      const lb = this.lb;
+      if (!t || !lb) return;
+      if (t.hasAttribute('data-lb-close')) { this.game.audio.play('click'); this.closeLeaderboard(); return; }
+      if (t.hasAttribute('data-lb-refresh')) { this.game.audio.play('click'); this.refreshLeaderboard(true); return; }
+      if (t.hasAttribute('data-lb-search-clear')) {
+        this.game.audio.play('click');
+        lb.search = '';
+        this.refreshLeaderboard(true);
+        return;
+      }
+      if (t.dataset.lbTab) {
+        const tab = t.dataset.lbTab === 'local' ? 'local' : 'online';
+        if (tab === (lb.tab || 'online')) return;
+        this.game.audio.play('click');
+        lb.tab = tab;
+        lb.error = '';
+        lb.notice = tab === 'local'
+          ? { text: 'Local board: records from this device only. It works with no internet.', bad: false }
+          : { text: '', bad: false };
+        this.loadLocalBoard();
+        this.renderLeaderboardScreen(true);
+        if (tab === 'online') this.refreshLeaderboard(true);
+        return;
+      }
+      if (t.dataset.lbCat && t.dataset.lbCat !== (lb.category || 'overall')) {
+        this.game.audio.play('click');
+        lb.category = t.dataset.lbCat;
+        this.loadLocalBoard();
+        this.renderLeaderboardScreen(true);
+        this.refreshLeaderboard(true);
+        return;
+      }
+      if (t.dataset.lbClaim) { this._claimLeaderboardReward(t.dataset.lbClaim); }
+    });
+    body.addEventListener('input', (e) => {
+      if (e.target?.id !== 'lb-search' || !this.lb) return;
+      this.lb.search = String(e.target.value || '').slice(0, 24);
+      if (this._lbSearchTimer) clearTimeout(this._lbSearchTimer);
+      this._lbSearchTimer = setTimeout(() => {
+        this._lbSearchTimer = 0;
+        if (!this.lb || this.currentScreen !== 'leaderboard-screen') return;
+        this.refreshLeaderboard(true).then(() => {
+          const el = $('lb-search');
+          if (el && this.currentScreen === 'leaderboard-screen' && document.activeElement !== el) {
+            el.focus();
+            try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* not a text input */ }
+          }
+        });
+      }, 350);
+    });
+  }
+
   _accountCash(n) {
-    return Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
+    try { return formatBig(Big.from(n ?? 0)); } catch { return '0'; }
   }
 
   _accountBoardHtml() {
@@ -3176,6 +3412,28 @@ export class UI {
   }
 
   /** Prestige ritual with an explicit two-step confirmation before the reset. */
+  /** Permanent x2 production doubler card for the prestige panel. */
+  _prestigeDoublerHtml(s) {
+    const owned = Math.max(0, Math.floor(Number(s.doublers) || 0));
+    const cost = s.doublerCost ? s.doublerCost() : null;
+    const can = Boolean(s.canBuyDoubler?.());
+    const echoes = Math.max(0, Number(s.echoes) || 0);
+    const survivor = s.data?.selected?.survivor || 'mara';
+    const now = multiplierSummaryText(s, survivor);
+    return `
+      <h4>DOUBLE ALL PRODUCTION</h4>
+      <p>A permanent x2 to all cash, scrap, gold, electric and research gain. Each doubler stacks multiplicatively with Shawn's permanent x2 and with every other bonus.</p>
+      <div class="stats-list">
+        <div class="row"><span>Current multiplier</span><b>${esc(now)}</b></div>
+        <div class="row"><span>x2 doublers owned</span><b>${owned} / ${MAX_PRODUCTION_DOUBLERS}</b></div>
+        <div class="row"><span>Next doubler</span><b>${cost === null ? 'MAX' : `${formatBig(cost)} echoes`}</b></div>
+        <div class="row"><span>Echoes</span><b>${formatBig(echoes)}</b></div>
+      </div>
+      <div class="panel-actions">
+        <button class="primary" id="btn-buy-doubler" ${can ? '' : 'disabled'}>${cost === null ? 'ALL DOUBLERS OWNED' : `BUY x2 DOUBLER · ${formatBig(cost)} ECHOES`}</button>
+      </div>`;
+  }
+
   openPrestigePanel(message = '') {
     const s = this.game.save;
     const level = prestigeLevel(s);
@@ -3210,6 +3468,7 @@ export class UI {
       </div>
       <h4>NEXT PRESTIGE REWARD</h4>
       <p>${esc(nextReward)}. This unlocks automatically. Each prestige adds +10% to store item base stats, character stats and perks, and ability mastery. From Prestige 6, each prestige also adds +10% base damage and +10% cash, gold, electric and scrap gain; no new mythic set unlocks. Wayne loses 10% stats and damage instead, but gets the money bonus.</p>
+      ${this._prestigeDoublerHtml(s)}
       <h4>WHAT RESETS</h4>
       <p>Research, echoes, current skill tree ranks, shop items, unlocks, level and XP, normal stats, daily and weekly scores, raid layout, and saved run reset to the start. At Prestige ${SKILL_KEEP_PRESTIGE} and above, your skill tree ranks become permanent base stats before the tree resets, so each new cycle can buy all ranks again on top of that base. Prestige level, permanent skill base, ability mastery upgrades, mythic rewards, achievements and badges stay. Story progress, Story difficulty rewards (including the Hell completion buff) and collected lore stay too.</p>
       ${message ? `<p class="prestige-message">${esc(message)}</p>` : ''}
@@ -3235,6 +3494,16 @@ export class UI {
         this._shopCategory = 'prestige';
         this.openPrestigePanel(`Prestige complete. You are now Prestige ${prestigeLevel(s)}.`);
       }
+    });
+    $('btn-buy-doubler')?.addEventListener('click', () => {
+      if (!s.buyDoubler?.()) {
+        this.openPrestigePanel('Not enough echoes for the next x2 doubler yet.');
+        return;
+      }
+      s.save?.();
+      this.game.audio.play('win');
+      this.refreshMenuProfile();
+      this.openPrestigePanel(`x2 doubler bought. All currency production is now ${multiplierLabel(s.doublers ? Math.pow(2, s.doublers) : 1)} from doublers.`);
     });
     $('btn-prestige-cancel')?.addEventListener('click', () => {
       this._prestigeArmed = false;
@@ -3333,6 +3602,7 @@ export class UI {
       <div class="stats-list">
         <div class="row"><span>Level</span><b>${s.level} / 100</b></div>
         <div class="row"><span>Prestige</span><b>${prestigeLevel(s)}</b></div>
+        <div class="row"><span>Currency multiplier</span><b>${esc(multiplierSummaryText(s, s.data?.selected?.survivor || 'mara'))}</b></div>
         <div class="row"><span>Experience</span><b>${s.xp} XP</b></div>
         <div class="row"><span>To next level</span><b>${next ? `${next} XP` : 'MAX'}</b></div>
         <div class="row"><span>Matches</span><b>${st.matches || 0}</b></div>

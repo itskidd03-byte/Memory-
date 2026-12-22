@@ -24,6 +24,10 @@ import { applyControlLayout } from '../core/ControlLayout.js';
 import { SURVIVOR_ABILITY_INFO, SKILL_ABILITY_IDS, SHOP_ABILITY_IDS, MYTHIC_ABILITY_IDS } from '../core/SkillTree.js';
 import { prestigeLevel, prestigeDurationMult, prestigeCooldownMult, prestigeCharMult, prestigeMythicMult, prestigeShopMult, prestigeMoneyMult } from '../core/Prestige.js';
 import { clamp, damp, dist, lerp, CURRENCY_CAP } from '../core/utils.js';
+import { Wallet } from './Wallet.js';
+import { Big } from './BigNum.js';
+import { currencyMultiplier, multiplierBreakdown, multiplierLabel, CURRENCY_RESOURCE_KEYS, productionDoublers } from './Multipliers.js';
+import { recordLocalRun } from './LocalLeaderboard.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
 import { CoopGuest } from '../net/CoopGuest.js';
 import { Telemetry } from '../core/Telemetry.js';
@@ -92,7 +96,7 @@ const NIGHT_LEN = 78;
 const MAX_SURVIVORS = 9;
 // When a player takes the hunter in Monster Mode, 8 AI survivors fill the dorm.
 const HUNTER_MODE_AI_SURVIVORS = 8;
-const newMatchStats = () => ({ nights: 0, kills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false, turretBuilt: false, noTurretNights: 0 });
+const newMatchStats = () => ({ nights: 0, kills: 0, bossKills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false, turretBuilt: false, noTurretNights: 0, earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 } });
 
 /** ISO 8601 UTC week label and a stable slot that changes every week. */
 function utcWeekInfo(now = new Date()) {
@@ -585,12 +589,12 @@ export class Game {
     this.academyBase = sanitizeAcademyBase(this.save?.data?.academyBase || {});
     this._academyKept = false;
     this.expMods = combinedMods(this.save, { corruption: Boolean(this.story?.isCorruption) });
-    this.resources = { cash: 500, scrap: 100, power: 0, research: 0, gold: 0 };
+    this.resources = new Wallet({ cash: 500, scrap: 100, power: 0, research: 0, gold: 0 });
     if (opts.mode === 'expedition') {
       // Roguelike Expedition: limited starting kit. No bank carry and no permanent loadout.
-      this.resources = { cash: 180, scrap: 30, power: 0, research: 0, gold: 0 };
+      this.resources = new Wallet({ cash: 180, scrap: 30, power: 0, research: 0, gold: 0 });
     } else {
-      this.resources.cash += Math.round(this.expMods.startCash || 0);
+      this.resources.add('cash', Math.round(this.expMods.startCash || 0));
     }
     this.blood = 0;
     if (this.gladiator) {
@@ -604,10 +608,10 @@ export class Game {
         this.save.save?.();
       }
       const bonus = gladiatorStartBonus(this.save);
-      this.resources = {
+      this.resources = new Wallet({
         cash: bonus.total, scrap: 0, power: 0, research: 0, gold: 0,
         ore: Math.max(0, Math.floor(Number(gs.ore) || 0))
-      };
+      });
       this.gladiator.bonus = bonus;
       this.gladiator.roomLevel = this.world.playerRoom.roomLevel;
       this.gladiator.startOre = this.resources.ore;
@@ -618,8 +622,8 @@ export class Game {
       this.addResource('cash', 50 * charMultFor(this, 'mara'));
     }
     // Shawn funds Wayne's campaign: extra starting cash on top of doubled resource gain.
-    if (this.story?.isWayne) this.resources.cash += 250;
-    if (this.scenario?.startResources) this.resources = { ...this.resources, ...this.scenario.startResources };
+    if (this.story?.isWayne) this.resources.add('cash', 250);
+    if (this.scenario?.startResources) this.resources.merge(this.scenario.startResources);
     // Bank skill: keep a share of the last run's currency (5% per Bank slot). Gladiator uses its own start bonus instead.
     if (this.mode === 'solo' && !this.gladiator && !expMode && !c6Unlocked) {
       const carry = this.save?.carryCurrency?.();
@@ -628,7 +632,7 @@ export class Game {
         for (const k of ['cash', 'scrap', 'power', 'gold']) {
           const v = Math.max(0, Math.floor(Number(carry[k]) || 0));
           if (!v) continue;
-          this.resources[k] = (this.resources[k] || 0) + v;
+          this.resources.add(k, v);
           kept += v;
         }
         if (kept > 0) this.ui?.toast?.(`Bank kept ${Math.round(carry.pct * 100)}% of your last run.`, 'good');
@@ -636,10 +640,12 @@ export class Game {
     }
     // Cursed difficulty tiers reduce starting resources.
     if (this.difficulty?.scarcity && opts.mode !== 'expedition' && !this.story) {
-      this.resources.cash = Math.round(this.resources.cash * this.difficulty.scarcity);
-      this.resources.scrap = Math.round(this.resources.scrap * this.difficulty.scarcity);
+      this.resources.mul('cash', this.difficulty.scarcity);
+      this.resources.roundInt('cash');
+      this.resources.mul('scrap', this.difficulty.scarcity);
+      this.resources.roundInt('scrap');
     }
-    for (const k of Object.keys(this.resources)) this.resources[k] = clamp(Number(this.resources[k]) || 0, 0, CURRENCY_CAP);
+    this.resources.clampAll(0, CURRENCY_CAP);
     this.monsters = [];
     this.corpses = [];
     this.aiSurvivors = [];
@@ -793,6 +799,7 @@ export class Game {
         survivorId: this.survivorDef.id, monsterId: this.monsterDef?.id || null
       }, matchGen);
     }
+    this._startProgressSession();
     this.telemetry?.track('run_start', {
       mode: this.gladiator ? 'gladiator' : this.daily ? 'daily' : this.horde ? 'horde' : this.endless ? 'endless' : this.mode,
       mapId: this.mapDef.id, survivorId: this.survivorDef.id
@@ -882,7 +889,7 @@ export class Game {
       horde: this.horde ? { wave: this.night, kills: this.hordeKills || 0, bossKills: this.hordeBossKills || 0 } : null,
       night: this.night, maxNights: this.maxNights, phase: this.phase === 'night' ? 'night' : 'prep',
       timer: Math.max(0, this.timer), phaseLen: this.phaseLen, time: this.time,
-      resources: { ...this.resources }, blood: this.blood,
+      resources: this.resources?.toStorage ? this.resources.toStorage() : { ...this.resources }, blood: this.blood,
       matchStats: { ...this.matchStats }, monsterKillBuffs: { ...this.monsterKillBuffs },
       genieUses: this.genieUses, survivorAbilityCd: { ...this.survivorAbilityCd },
       wayneDiamondUnlocked: Boolean(this.wayneDiamondUnlocked),
@@ -1057,9 +1064,7 @@ export class Game {
       p.room = this.playerRoom;
       p.mesh?.position?.set(p.x, 0, p.z);
     }
-    for (const k of Object.keys(this.resources)) {
-      this.resources[k] = clamp(Number(snap.resources?.[k]) || 0, 0, CURRENCY_CAP);
-    }
+    this.resources = Wallet.from(snap.resources || {}).clampAll(0, CURRENCY_CAP);
     this.blood = Math.max(0, Number(snap.blood) || 0);
     this.matchStats = { ...this.matchStats, ...(snap.matchStats || {}) };
     this.monsterKillBuffs = snap.monsterKillBuffs && typeof snap.monsterKillBuffs === 'object' ? { ...snap.monsterKillBuffs } : {};
@@ -1142,6 +1147,75 @@ export class Game {
       this.tempObjects.push(bot.mesh);
     }
     this.refreshAssaultTeam?.();
+  }
+
+  /**
+   * Open a server-validated leaderboard session for this run (regular solo,
+   * endless and daily modes, logged-in players). The session id lets the API
+   * cap the run's stats by elapsed time when the run ends.
+   */
+  _startProgressSession() {
+    this.progressSessionPromise = null;
+    this._progressMode = this.daily ? 'daily' : (this.endless ? 'endless' : 'solo');
+    const regular = this.mode === 'solo' && !this.coopGuest && !this.story && !this.gladiator
+      && !this.chapter6 && !this.expedition && !this.bossRush && !this.corruption;
+    if (!regular || !this.online?.beginProgressRun || !this.online?.loggedIn) return;
+    try {
+      const p = this.online.beginProgressRun({
+        mode: this._progressMode,
+        mapId: this.mapDef?.id || 'blackwood',
+        survivorId: this.survivorDef?.id || 'mara',
+        character: this.survivorDef?.id || 'mara'
+      });
+      if (p) this.progressSessionPromise = Promise.resolve(p).then((sess) => sess || null).catch(() => null);
+    } catch { this.progressSessionPromise = null; }
+  }
+
+  /**
+   * Record a finished run for the leaderboards:
+   * - lifetime career totals and the on-device local board (always, offline too)
+   * - a validated online submission when the run had a server session
+   */
+  _recordRunForLeaderboards(win, bankedResearch = 0) {
+    if (this.mode === 'monster' || this.coopGuest) return null;
+    const ms = this.matchStats || {};
+    const earned = ms.earned || {};
+    const pts = (v) => {
+      const n = Number(v) || 0;
+      return n > 0 ? Big.from(n).floor().toString() : '0';
+    };
+    const summary = {
+      name: String(this.save?.data?.profile?.name || 'Survivor').slice(0, 24) || 'Survivor',
+      character: this.survivorDef?.id || 'mara',
+      nights: Math.max(0, Math.floor(Number(ms.nights) || 0)),
+      kills: Math.max(0, Math.floor(Number(ms.kills) || 0)),
+      bossKills: Math.max(0, Math.floor(Number(ms.bossKills) || 0)),
+      cash: pts(earned.cash),
+      scrap: pts(earned.scrap),
+      gold: pts(earned.gold),
+      electric: pts(earned.power),
+      research: pts(bankedResearch),
+      playSeconds: Math.min(86400, Math.max(0, Math.round(Number(this.time) || 0))),
+      prestige: typeof this.save?.prestigeLevel === 'number' ? this.save.prestigeLevel : 0,
+      win: Boolean(win)
+    };
+    try { this.save?.addCareer?.(summary); } catch { /* keep the run playable */ }
+    try { recordLocalRun(summary); } catch { /* storage may be full or blocked */ }
+    this.lastRunSummary = summary;
+    const pending = this.progressSessionPromise;
+    const mode = this._progressMode || 'solo';
+    const mapId = this.mapDef?.id || 'blackwood';
+    if (pending && this.online?.queueRunSummary) {
+      Promise.resolve(pending).then((sess) => {
+        if (!sess?.sessionId || typeof this.online?.queueRunSummary !== 'function') return;
+        this.online.queueRunSummary({
+          ...summary, sessionId: sess.sessionId, mode, mapId,
+          survivorId: summary.character
+        });
+      }).catch(() => { /* offline: the run stays on the local board */ });
+    }
+    this.progressSessionPromise = null;
+    return summary;
   }
 
   /** Ask the API for a one-time run token that binds this run's details. */
@@ -1623,7 +1697,7 @@ export class Game {
         this._bankedResearch = Math.round(Number(s.addResearch(researchGain)) || 0);
         this._researchBanked = true;
       }
-      if (this.resources) this.resources.research = 0;
+      if (this.resources) this.resources.set('research', 0);
       const resArr = Array.isArray(state.res) ? state.res : [];
       s.setLastRun({
         cash: Number(resArr[0] ?? state.cash) || 0,
@@ -1731,12 +1805,24 @@ export class Game {
     };
   }
 
-  /** Send the score to the logged-in account. Fails soft when offline or logged out. */
+  /**
+   * Sync the account: legacy profile totals and the validated prestige level,
+   * then flush any runs that are waiting to upload. Fails soft offline.
+   */
   async syncAccountProgress() {
     const online = this.online;
     if (!online?.account?.token || typeof online.syncAccount !== 'function') return null;
+    const progress = this.accountProgress();
     try {
-      return await online.syncAccount(this.accountProgress());
+      const p = online.syncPrestige?.(progress.prestige);
+      if (p && typeof p.catch === 'function') p.catch(() => null);
+    } catch { /* the validated prestige check is optional */ }
+    try {
+      const q = online.flushRunQueue?.();
+      if (q && typeof q.catch === 'function') q.catch(() => null);
+    } catch { /* queued runs retry on the next online event */ }
+    try {
+      return await online.syncAccount(progress);
     } catch {
       return null;
     }
@@ -2647,11 +2733,36 @@ export class Game {
   skillMult(id, perLevel) { return 1 + this.skillLevel(id) * perLevel; }
   achievementBuff(key) { return this.save?.achievementBuff?.(key) || 0; }
 
-  /** Shawn doubles every resource gain. Skill branches add their own share. */
+  /** The survivor whose permanent currency multiplier applies to this match. */
+  currencySurvivorId() {
+    if (this.mode && this.mode !== 'solo') return '';
+    if (this.hasPlayerSurvivor('shawn')) return 'shawn';
+    return this.survivorDef?.id || this.player?.def?.id || this.save?.data?.selected?.survivor || 'mara';
+  }
+
+  /** Multiplier breakdown for the HUD and profile (character x doublers). */
+  currencyMultiplierBreakdown() {
+    const b = multiplierBreakdown(this.save, this.currencySurvivorId());
+    return { ...b, label: multiplierLabel(b.total) };
+  }
+
+  /**
+   * Every currency gain goes through this one function. The stack is
+   * multiplicative: character (Shawn x2) x permanent x2 doublers x prestige
+   * money bonus (Prestige 6+) x story reward x skill/achievement bonuses.
+   * Non-currency resources (ore, blood) only get the story reward.
+   */
   resourceGainMult(key) {
     let mult = 1;
-    if (this.hasPlayerSurvivor('shawn') && ['cash', 'scrap', 'power', 'gold', 'research'].includes(key)) {
-      mult *= SHAWN.resourceMult * charMultFor(this, 'shawn');
+    const isCurrency = CURRENCY_RESOURCE_KEYS.includes(key);
+    if (isCurrency) {
+      let survivorId = '';
+      if (typeof this.currencySurvivorId === 'function') survivorId = this.currencySurvivorId();
+      else if (!this.mode || this.mode === 'solo') {
+        survivorId = this.hasPlayerSurvivor?.('shawn') ? 'shawn' : (this.survivorDef?.id || this.player?.def?.id || this.save?.data?.selected?.survivor || 'mara');
+      }
+      if (survivorId) mult *= currencyMultiplier(this.save, survivorId, key);
+      if (this.hasPlayerSurvivor?.('shawn')) mult *= charMultFor(this, 'shawn');
     }
     // Prestige 6+: cash, gold, electric and scrap gain +10% per extra prestige for everyone, including Wayne.
     if (['cash', 'gold', 'power', 'scrap'].includes(key)) mult *= moneyMultFor(this);
@@ -2661,6 +2772,18 @@ export class Game {
     else if (key === 'scrap') mult *= (1 + (this.save?.skillLevel?.('scavenging') || 0) * 0.08) * (1 + (this.save?.achievementBuff?.('scrap') || 0));
     else if (key === 'research') mult *= (1 + (this.save?.skillLevel?.('research') || 0) * 0.10) * (1 + (this.save?.achievementBuff?.('research') || 0));
     return mult;
+  }
+
+  /** Lossless storage text for one run resource (HUD and API payloads). */
+  _resText(key) {
+    if (this.resources?.text) return this.resources.text(key);
+    return String(this.resources?.[key] ?? 0);
+  }
+
+  /** Exact run research as a Big value. */
+  _runResearchBig() {
+    if (this.resources?.getBig) return this.resources.getBig('research');
+    try { return Big.from(this.resources?.research ?? 0); } catch { return Big.zero; }
   }
 
   /** Tiff doubles all damage from the player's side in the shared room. */
@@ -2675,12 +2798,22 @@ export class Game {
     if (!this.resources || this.mode === 'monster' || this.coopGuest) return 0;
     if (this._researchBanked) return this._bankedResearch || 0;
     this._researchBanked = true;
-    const runResearch = Math.max(0, Number(this.resources.research) || 0);
-    const gain = runResearchBanked(runResearch);
-    this.resources.research = 0;
+    // 10% of the exact run research, rounded down, keeps every digit for huge values.
+    let runResearch;
+    try {
+      runResearch = this.resources?.getBig
+        ? this.resources.getBig('research')
+        : Big.from(this.resources?.research ?? 0);
+    } catch { runResearch = Big.zero; }
+    const gainBig = runResearch.floor().divNum(10, 0).floor();
+    if (this.resources?.set) this.resources.set('research', 0);
+    else this.resources.research = 0;
     this._bankedResearch = 0;
-    if (gain > 0) {
-      this._bankedResearch = Math.round(Number(this.save?.addResearch?.(gain)) || 0);
+    if (gainBig.sign > 0) {
+      const gainNum = gainBig.toNumber();
+      const arg = Number.isFinite(gainNum) ? gainNum : gainBig.toStorage();
+      const added = Number(this.save?.addResearch?.(arg)) || 0;
+      this._bankedResearch = Math.max(0, Math.round(Number.isFinite(added) ? added : 0));
       this.save?.save?.();
     }
     if (this.gladiator && this.save?.data?.gladiator) {
@@ -2690,28 +2823,51 @@ export class Game {
     return this._bankedResearch;
   }
 
-  /** Add to a shared run resource and keep it between 0 and 999t. Unspent research banks at run end. */
+  /**
+   * Add to a shared run resource, keep it between 0 and the cap, and record
+   * the exact credited amount for the lifetime stats and the leaderboards.
+   */
   addResource(key, amount) {
     if (!this.resources) return 0;
     let gain = Number(amount) || 0;
     if (gain > 0) gain *= (this.resourceGainMult?.(key) ?? 1);
-    const cur = Number(this.resources[key]) || 0;
     const cap = key === 'ore' && this.gladiator ? (this.playerRoom?.storage || CURRENCY_CAP) : CURRENCY_CAP;
-    const next = clamp(cur + gain, 0, cap);
-    if (key === 'cash' && next > cur) this.save?.addStat?.('cashEarned', next - cur);
-    this.resources[key] = next;
+    let delta = 0;
+    if (this.resources instanceof Wallet) {
+      const d = this.resources.add(key, gain, cap).toNumber();
+      delta = Number.isFinite(d) ? d : 0;
+    } else {
+      const cur = Number(this.resources[key]) || 0;
+      const next = clamp(cur + (Number.isFinite(gain) ? gain : 0), 0, cap);
+      this.resources[key] = next;
+      delta = next - cur;
+    }
+    if (delta > 0) {
+      if (key === 'cash') this.save?.addStat?.('cashEarned', delta);
+      const ms = this.matchStats;
+      if (ms) {
+        if (!ms.earned) ms.earned = { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 };
+        if (key in ms.earned) ms.earned[key] += delta;
+      }
+    }
     if (key === 'research' && this.gladiator && this.save?.data?.gladiator) {
-      this.save.data.gladiator.pendingResearch = Math.floor(next);
+      this.save.data.gladiator.pendingResearch = Math.floor(this.resources.research || 0);
       this.save.markDirty?.();
     }
-    return next - cur;
+    return delta;
   }
 
   canAfford(cost) {
+    if (this.resources instanceof Wallet) {
+      return this.resources.hasAtLeast('cash', cost.cash || 0)
+        && this.resources.hasAtLeast('scrap', cost.scrap || 0)
+        && this.resources.hasAtLeast('power', cost.power || 0)
+        && this.resources.hasAtLeast('ore', cost.ore || 0)
+        && this.resources.hasAtLeast('gold', cost.gold || 0);
+    }
     return this.resources.cash >= (cost.cash || 0)
       && this.resources.scrap >= (cost.scrap || 0)
       && this.resources.power >= (cost.power || 0)
-      && (this.resources.ore || 0) >= (cost.ore || 0)
       && (this.resources.gold || 0) >= (cost.gold || 0);
   }
 
@@ -2726,6 +2882,14 @@ export class Game {
       this.ui.toast(`Need ${need.join(' and ')}.`, 'bad');
       return false;
     }
+    if (this.resources instanceof Wallet) {
+      if (cost.cash) this.resources.sub('cash', cost.cash);
+      if (cost.scrap) this.resources.sub('scrap', cost.scrap);
+      if (cost.power) this.resources.sub('power', cost.power);
+      if (cost.ore) this.resources.sub('ore', cost.ore);
+      if (cost.gold) this.resources.sub('gold', cost.gold);
+      return true;
+    }
     this.resources.cash -= cost.cash || 0;
     this.resources.scrap -= cost.scrap || 0;
     this.resources.power -= cost.power || 0;
@@ -2737,6 +2901,12 @@ export class Game {
   usePower(amount) {
     const cut = Math.min(0.5, this.save?.achievementBuff?.('power') || 0);
     const need = amount * (1 - cut);
+    if (this.resources instanceof Wallet) {
+      const needBig = Big.from(need);
+      if (!this.resources.hasAtLeast('power', needBig)) return false;
+      this.resources.sub('power', needBig);
+      return true;
+    }
     if (this.resources.power < need) return false;
     this.resources.power -= need;
     return true;
@@ -3876,6 +4046,7 @@ export class Game {
       g.kills = (g.kills || 0) + 1;
       g.waveKills = (g.waveKills || 0) + 1;
       this.matchStats.kills = (this.matchStats.kills || 0) + 1;
+      if (monster.isBoss || monster.isSecretBoss) this.matchStats.bossKills = (this.matchStats.bossKills || 0) + 1;
       this.save.addStat('kills');
       const reward = gladiatorKillReward(this.night);
       const cashAdded = Math.max(0, this.addResource('cash', reward.cash));
@@ -3919,6 +4090,7 @@ export class Game {
     }
     this.caption(`${monster?.name || 'A monster'} is destroyed`);
     this.matchStats.kills++;
+    if (monster?.isBoss || monster?.isSecretBoss) this.matchStats.bossKills = (this.matchStats.bossKills || 0) + 1;
     this.save.addStat('kills');
     this._checkAchievements?.();
     if (this.mode === 'solo') {
@@ -4747,7 +4919,7 @@ export class Game {
     const state = this.academyState();
     if (!buyAcademyUpgrade(state, id)) return false;
     this.academyLevels = state.academyLevels;
-    if (this.resources) this.resources.research = state.research;
+    if (this.resources) this.resources.set('research', state.research);
     this.applyAcademyToPlayer();
     this.save?.addStat?.('academyUpgrades', 1);
     this.save?.addStat?.('skillsBought', 1);
@@ -5343,13 +5515,13 @@ export class Game {
       hp: actor.hp,
       maxHp: actor.maxHp,
       stamina: clamp(actor.stamina / (actor.maxStamina || 100), 0, 1),
-      cash: this.resources?.cash || 0,
-      scrap: this.resources?.scrap || 0,
-      power: this.resources?.power || 0,
-      research: this.gladiator ? Math.floor(this.resources?.research || 0) : Math.floor((this.resources?.research || 0) + (this.save?.research || 0)),
-      researchRun: this.resources?.research || 0,
-      ore: Math.floor(this.resources?.ore || 0),
-      gold: this.resources?.gold || 0,
+      cash: this._resText('cash'),
+      scrap: this._resText('scrap'),
+      power: this._resText('power'),
+      research: this.gladiator ? this._resText('research') : this._runResearchBig().add(this.save?.researchBig || Big.from(this.save?.research || 0)).toStorage(),
+      researchRun: this._resText('research'),
+      ore: this._resText('ore'),
+      gold: this._resText('gold'),
       blood: Math.floor(this.blood || 0),
       night: this.night,
       maxNights: this.maxNights,
@@ -7234,6 +7406,7 @@ export class Game {
     if (!isMonster) {
       // 10% of unspent run research goes to the home-screen skill tree. Dying or quitting banks it too.
       bankedResearch = this.bankRunResearch();
+      this._recordRunForLeaderboards(Boolean(win), bankedResearch);
       // At Prestige 3+ run Academy levels become permanent base stats, and the next run can buy again.
       keptAcademy = this.keepAcademyBase();
       if (!isGladiator) {

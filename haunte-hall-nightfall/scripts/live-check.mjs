@@ -29,10 +29,10 @@ async function main() {
   if (!health || health.ok !== true || health.service !== 'hauntehall-api') {
     throw new Error(`Public health is not healthy: ${JSON.stringify(health)}`);
   }
-  if (health.version !== 5) {
-    throw new Error(`Public health reports API version ${health.version}, expected 5.`);
+  if (health.version !== 6) {
+    throw new Error(`Public health reports API version ${health.version}, expected 6.`);
   }
-  console.log('ok - public health (API v5, no key needed)');
+  console.log('ok - public health (API v6, no key needed)');
 
   console.log('Running online smoke test (creates and deletes its own test rows)...');
   const smoke = spawnSync(process.execPath, ['scripts/online-smoke.mjs'], { stdio: 'inherit', env: process.env });

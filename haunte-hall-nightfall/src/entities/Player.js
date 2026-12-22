@@ -11,6 +11,7 @@ import { clamp, damp } from '../core/utils.js';
 import { WAYNE, SHAWN, TIFF, JESS, MELEE_WEAPONS, ALL_PLAYER_WEAPONS, armorReductionFor, MAX_ARMOR_REDUCTION, tierMods } from '../data/content.js';
 import { academyBonuses, FIRE_RATE_MIN_FACTOR, FIRE_RATE_MIN_SECONDS } from '../data/academy.js';
 import { prestigeCharMult, prestigeShopMult, prestigeMoneyMult, prestigeDamageMult } from '../core/Prestige.js';
+import { characterCurrencyMult, doublerMult } from '../core/Multipliers.js';
 import { modsForGame, masteryPerkCount, characterBuildDef, selectedCharacterCosmetic, applyCharacterCosmetic, getExp, expansionEvent } from '../core/Expansion.js';
 
 /** Imported CC0 weapon models (Mint and Quaternius). Missing keys use the code-built model. */
@@ -879,7 +880,7 @@ export class Player {
     this.shopStatMult = prestigeShopMult(save) * storyMult;
     const expMods = modsForGame(game);
     this.expRevive = (expMods.revive || 0) > 0 ? 1 : 0;
-    this.resourceMult = (def.id === 'shawn' ? SHAWN.resourceMult : 1) * this.charMult * prestigeMoneyMult(save);
+    this.resourceMult = characterCurrencyMult(def.id, 'cash', save) * doublerMult(save) * this.charMult * prestigeMoneyMult(save);
     this.damageMult = (def.id === 'tiff' ? TIFF.damageMult : 1) * this.charMult * prestigeDamageMult(save, def.id);
     this.doorShield = (def.id === 'jess' ? JESS.shieldHp : 0) * this.charMult;
     const skill = (id) => save?.skillLevel?.(id) || 0;
