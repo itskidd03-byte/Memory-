@@ -8,7 +8,7 @@ import { buildStructure } from '../core/Assets.js';
 import { ModelLibrary } from '../core/ModelLibrary.js';
 import { STRUCTURES, buildCategory, tierMods, isTurretKind } from '../data/content.js';
 import { modsForGame, selectedStructureCosmetic, applyStructureCosmetic } from '../core/Expansion.js';
-import { clamp, doublingCost, CURRENCY_CAP } from '../core/utils.js';
+import { clamp, doublingCost } from '../core/utils.js';
 import { armoryGunFor, helperShopBonus, helperModelKey, ARMORY_GUN_LEVEL } from '../core/Shop.js';
 import { prestigeShopMult, prestigeMythicMult } from '../core/Prestige.js';
 
@@ -1300,4 +1300,3 @@ export class Structure {
   }
 }
 
-export const STRUCTURE_POWER_CAP = CURRENCY_CAP;

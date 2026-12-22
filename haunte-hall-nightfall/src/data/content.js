@@ -895,8 +895,11 @@ export function isTrapKind(kind) {
 /** Ore buildings. They cost electric and make cash. */
 export const ORE_KINDS = ['copperOre', 'silverOre', 'goldOre', 'crystalOre'];
 
+/** Turret types that NPC survivors may place. No shop-only, story, mythic or prestige turrets. */
+export const BOT_TURRET_KINDS = ['turret', 'frostTurret', 'railTurret', 'missile', 'heavyTurret', 'longshotTurret'];
+
 /** Basic items that NPC survivors and Assault Team helpers may build. No shop, legendary, mythic or prestige gear. */
-export const BOT_BASIC_BUILDS = ['bed', 'barricade', 'turret', 'generator', 'goldOre', 'alarm', 'slowTrap', 'electricTrap', 'repairStation', 'medStation', 'researchStation'];
+export const BOT_BASIC_BUILDS = ['bed', 'barricade', ...BOT_TURRET_KINDS, 'generator', 'goldOre', 'alarm', 'slowTrap', 'electricTrap', 'repairStation', 'medStation', 'researchStation'];
 export function isBasicBotBuild(id) { return BOT_BASIC_BUILDS.includes(id); }
 
 /** Security systems. */

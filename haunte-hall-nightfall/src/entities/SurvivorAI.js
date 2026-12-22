@@ -4,7 +4,7 @@
  * repair, scavenge, flee, hide and help each other.
  */
 import { buildSurvivor } from '../core/Assets.js';
-import { STRUCTURES, ROOM_TRAITS, ORE_KINDS, isBasicBotBuild, doorUpgradeCost } from '../data/content.js';
+import { STRUCTURES, ROOM_TRAITS, ORE_KINDS, BOT_TURRET_KINDS, isBasicBotBuild, isTurretKind, doorUpgradeCost } from '../data/content.js';
 import { clamp, damp, dist } from '../core/utils.js';
 
 export const PERSONALITIES = {
@@ -64,6 +64,11 @@ export class SurvivorAI {
     this.char.setAnim('idle');
     this.spawn = { ...spawn };
     this.raider = false;
+    // Hostile NPCs tried to take the player's room. The player can fight back.
+    this.hostile = false;
+    this.raidRoom = null;
+    this.raidOwner = null;
+    this._raidPath = null;
   }
 
   get isPlayer() { return false; }
@@ -179,6 +184,8 @@ export class SurvivorAI {
 
     if (this.state === 'fight') {
       this._updateFight(dt);
+    } else if (this.state === 'raidDoor' || this.state === 'killOwner') {
+      this._updateRaid(dt);
     } else {
       this._followPath(dt);
     }
@@ -196,25 +203,33 @@ export class SurvivorAI {
     // 0. Hold the line while a monster is still close. Brave survivors fight on.
     if (this.state === 'fight') {
       const near = this.nearestMonster;
-      const huntAll = this.wayneConverted && !(game.world?.rooms || []).some((r) => !r.owner);
+      const huntAll = this.wayneConverted && !(game.world?.rooms || []).some((r) => this._canClaim(r));
       const hold = this.wayneConverted ? (huntAll || (near && near.dist < 20)) : (near && near.dist < 8);
       if (hold && this.hp > this.maxHp * 0.25) return;
       this.state = 'idle';
     }
+    // A raid runs in _updateRaid; think must not replace it.
+    if (this.state === 'raidDoor' || this.state === 'killOwner') return;
+
+    const claimable = (game.world?.rooms || []).some((r) => this._canClaim(r));
 
     // Converted NPCs: claim a free room and build. When every room is claimed, they hunt zombies.
-    if (this.wayneConverted) {
-      const free = (game.world?.rooms || []).filter((r) => !r.owner);
-      if (!free.length) {
-        const near = this.nearestMonster;
-        if (near) { this._startFight(near.monster); return; }
-        if (!this.room) { if (this.state !== 'idle') this.state = 'idle'; return; }
-      }
+    if (this.wayneConverted && !claimable) {
+      if (!this.room && this._tryRaid(game)) return;
+      const near = this.nearestMonster;
+      if (near) { this._startFight(near.monster); return; }
+      if (!this.room) { if (this.state !== 'idle') this.state = 'idle'; return; }
     }
 
-    // 1. A safe room is the first goal.
+    // 1. A safe room is the first goal. A dead owner's room is free to take.
     if (!this.room) {
-      this._seekRoom();
+      if (claimable) { this._seekRoom(); return; }
+      // Every room is claimed: raid one in prep, or fight monsters in the hall at night.
+      if (this._tryRaid(game)) return;
+      if (game.mode === 'monster') { this._moveTo(this.spawn.x, this.spawn.z, 'idle'); return; }
+      const near = this.nearestMonster;
+      if (near) { this._startFight(near.monster); return; }
+      if (this.state !== 'idle') this.state = 'idle';
       return;
     }
 
@@ -320,9 +335,17 @@ export class SurvivorAI {
     this._moveTo(wander.x, wander.z, 'idle');
   }
 
+  /** A room is free when it has no owner or its owner is dead. */
+  _canClaim(r) {
+    if (!r || r.wayneOwned || r.owner === 'wayne') return false;
+    if (!r.owner) return true;
+    if (r.ownerDead) return true;
+    return r.owner === 'bot' && Boolean(r.ai) && r.ai.alive === false;
+  }
+
   _seekRoom() {
     const game = this.game;
-    const free = game.world.rooms.filter((r) => !r.owner);
+    const free = (game.world?.rooms || []).filter((r) => this._canClaim(r));
     if (!free.length) {
       this._moveTo(this.spawn.x, this.spawn.z, 'idle');
       return;
@@ -337,20 +360,26 @@ export class SurvivorAI {
       if (r.trait === 'rich') score -= 4;
       if (r.trait === 'quiet') score -= 5;
       if (r.trait === 'cursed') score += 5;
+      if (r.ownerDead) score -= 3; // lived-in rooms have walls and defences already
       if (score < bestScore) { bestScore = score; best = r; }
     }
     this._moveTo(best.center.x, best.center.z, 'claimRoom', () => {
-      if (!best.owner) {
+      if (this._canClaim(best)) {
         game.claimRoom(best, this);
-        this.room = best;
-        this.state = 'idle';
+        if (best.ai === this) {
+          this.room = best;
+          this.hostile = false;
+          this.state = 'idle';
+        } else {
+          this.thinkTimer = 0.2;
+        }
       } else {
         this.thinkTimer = 0.2;
       }
     });
   }
 
-  /** Ordered wish list for the room. Basic items only: bed, turrets, generator, gold ore, then simple defence. */
+  /** Ordered wish list for the room: bed, gun turret, generator, gold node, research table, more turret types, then defence. */
   _buildPlanList() {
     const room = this.room;
     if (!room) return [];
@@ -364,31 +393,31 @@ export class SurvivorAI {
       plans.push({ id, cost: STRUCTURES[id].cost, buildTime: STRUCTURES[id].buildTime });
     };
     if (!has('bed')) { add('bed'); return plans; }
-    if (count('turret') < 2) add('turret');
+    // Core survival kit: a gun, power, a gold node and a research table.
+    if (count('turret') < 1) add('turret');
     if (!has('generator')) add('generator');
     if (!has('goldOre')) add('goldOre');
+    if (!has('researchStation')) add('researchStation');
+    // More turret types, then a second gun turret.
+    for (const kind of BOT_TURRET_KINDS) if (kind !== 'turret' && !has(kind)) add(kind);
+    if (count('turret') < 2) add('turret');
+    // Simple defence and comfort.
     if (count('barricade') < 2) add('barricade');
     if (!has('alarm')) add('alarm');
     if (!has('slowTrap')) add('slowTrap');
-    if (has('generator')) {
-      if (!has('electricTrap')) add('electricTrap');
-      if (!has('repairStation')) add('repairStation');
-    }
-    if (t.gadget >= 2 && !has('researchStation')) add('researchStation');
+    if (!has('electricTrap')) add('electricTrap');
+    if (!has('repairStation')) add('repairStation');
     if ((t.heal || t.sleep >= 1.8) && !has('medStation')) add('medStation');
     return plans;
   }
 
   /** Save for the first wish-list item. Never skip ahead to a cheaper item. */
   _nextBuild() {
-    const game = this.game;
     const plans = this._buildPlanList();
     for (const p of plans) {
       if (p.id === 'goldOre') {
-        // Only one ore building per run: skip gold ore when another ore building exists.
-        const oreLive = (s) => s && !s.dead && ORE_KINDS.includes(s.kind);
-        const taken = (game?.structures || []).some(oreLive)
-          || (game?.world?.rooms || []).some((r) => (r.structures || []).some(oreLive));
+        // One ore node per room: skip the gold node when this room has another ore node.
+        const taken = (this.room?.structures || []).some((s) => s && !s.dead && ORE_KINDS.includes(s.kind));
         if (taken) continue;
       }
       const cost = p.cost || {};
@@ -397,30 +426,34 @@ export class SurvivorAI {
     return null;
   }
 
-  /** Raise every built basic structure the survivor can pay for, most important first. */
+  /** Raise every built basic structure the survivor can pay for. Turrets go first. */
   _nextUpgrade() {
     const room = this.room;
-    if (!room || this.cash < 450) return null;
-    const rank = ['turret', 'generator', 'goldOre', 'bed', 'barricade', 'alarm', 'electricTrap', 'slowTrap', 'repairStation', 'medStation', 'researchStation'];
+    if (!room) return null;
     const built = (room.structures || []).filter((s) => s && !s.dead && s.built && s.def?.upgrade
-      && typeof s.upgrade === 'function' && !s.upgradeCost?.gold && !s.upgradeCost?.power);
-    for (const kind of rank) {
-      const picks = built.filter((s) => s.kind === kind && s.upgradeCost
-        && this.cash >= (s.upgradeCost.cash || 0) && this.scrap >= (s.upgradeCost.scrap || 0));
-      if (picks.length) {
-        picks.sort((a, b) => (a.upgradeCost.cash || 0) - (b.upgradeCost.cash || 0));
-        return { structure: picks[0], cost: picks[0].upgradeCost };
-      }
-    }
-    return null;
+      && typeof s.upgrade === 'function' && !s.upgradeCost?.gold && !s.upgradeCost?.power
+      && this.cash >= (s.upgradeCost.cash || 0) && this.scrap >= (s.upgradeCost.scrap || 0));
+    if (!built.length) return null;
+    const rank = (s) => {
+      if (isTurretKind(s.kind)) return 0;
+      if (s.kind === 'generator') return 1;
+      if (ORE_KINDS.includes(s.kind)) return 2;
+      if (s.kind === 'researchStation') return 3;
+      if (s.kind === 'bed') return 4;
+      return 5;
+    };
+    built.sort((a, b) => rank(a) - rank(b) || (a.upgradeCost.cash || 0) - (b.upgradeCost.cash || 0));
+    const pick = built[0];
+    return { structure: pick, cost: pick.upgradeCost };
   }
 
-  /** Brave personalities fight for their room; others run. */
+  /** Brave personalities fight for their room; others run. A survivor with no room fights from the hall. */
   _shouldFight(near) {
     if (!near || !near.monster) return false;
     // Converted NPCs fight zombies on sight, even without a room.
     if (this.wayneConverted) return near.dist < 20 && this.hp > this.maxHp * 0.15;
     const t = this.traits;
+    if (!this.room) return this.game?.mode !== 'monster' && near.dist < 20 && this.hp > this.maxHp * 0.15;
     if (t.fight < 1.4) return false;
     if (this.hp < this.maxHp * 0.3) return false;
     const room = this.room;
@@ -429,6 +462,205 @@ export class SurvivorAI {
     const atRoom = dist(m.x, m.z, room.center.x, room.center.z) < 7.5;
     const onMe = near.dist < 3;
     return (atRoom || onMe) && near.dist < 6.5;
+  }
+
+  /* ------------------------------ room raids ------------------------------ */
+  /** The living owner of a room: the player or the NPC that owns it. */
+  _roomOwnerEntity(room) {
+    if (!room) return null;
+    if (room.owner === 'player') return this.game.player?.alive ? this.game.player : null;
+    if (room.owner === 'bot' && room.ai?.alive) return room.ai;
+    return null;
+  }
+
+  /** Pick a claimed room to take. Converted allies never turn on the player's rooms. */
+  _pickRaidRoom() {
+    const game = this.game;
+    const rooms = game.world?.rooms || [];
+    let best = null, bestScore = -Infinity;
+    for (const r of rooms) {
+      if (!r || !r.door || r.owner === 'wayne' || r.wayneOwned) continue;
+      if (!r.owner || r.ownerDead) continue;
+      if (r === this.room) continue;
+      if (r.door.diamond) continue;
+      if (this.wayneConverted && r.owner === 'player') continue;
+      const owner = this._roomOwnerEntity(r);
+      if (!owner) continue;
+      const d = dist(r.door.x, r.door.z, this.x, this.z);
+      const hp = Math.max(1, Number(r.door.hp) || 0), max = Math.max(1, Number(r.door.maxHp) || hp);
+      const weak = 1 - Math.max(0, Math.min(1, hp / max));
+      const npcBias = r.owner === 'bot' ? 4 : 0; // weaker neighbours before the player's home
+      const score = npcBias - d * 0.12 + weak * 6;
+      if (score > bestScore) { bestScore = score; best = r; }
+    }
+    return best;
+  }
+
+  /** During prep, a survivor with no room tries to break in and take a claimed one. */
+  _tryRaid(game) {
+    if (!game || game.phase !== 'prep') return false;
+    const room = this._pickRaidRoom();
+    if (!room) return false;
+    this._startRaid(room);
+    return true;
+  }
+
+  _startRaid(room) {
+    this.raidRoom = room;
+    this.raidOwner = null;
+    this.state = 'raidDoor';
+    this.stateTimer = 0;
+    this.sleeping = false;
+    this.hidden = false;
+    this.busy = 0;
+    this.goal = null;
+    this.path = null;
+    this._raidPath = null;
+    this._raidRepath = 0;
+    this.hostile = room.owner === 'player';
+    if (room.owner === 'player') {
+      this.game.ui?.toast?.(`${this.name} wants your room. Hold the door!`, 'bad');
+      this.game.caption?.(`${this.name} is breaking into ${room.name || 'your room'}`);
+    }
+  }
+
+  _endRaid() {
+    this.raidRoom = null;
+    this.raidOwner = null;
+    this._raidPath = null;
+    this.hostile = false;
+  }
+
+  /** Walk toward a raid point without changing the raid state. */
+  _walkRaid(tx, tz, dt, speedMult = 1) {
+    const world = this.game.world;
+    if (!world) return;
+    this._raidRepath = (this._raidRepath || 0) - dt;
+    let gx = tx, gz = tz;
+    const los = world.lineOfSight ? world.lineOfSight(this.x, this.z, tx, tz) : true;
+    if (!los) {
+      if (!this._raidPath || this._raidRepath <= 0) {
+        this._raidRepath = 0.7;
+        this._raidPath = world.path ? world.path({ x: this.x, z: this.z }, { x: tx, z: tz }, false) : null;
+        this._raidPathIdx = 0;
+      }
+      if (this._raidPath && this._raidPath.length) {
+        let wp = this._raidPath[this._raidPathIdx];
+        while (wp && dist(this.x, this.z, wp.x, wp.z) < 0.45 && this._raidPathIdx < this._raidPath.length - 1) {
+          this._raidPathIdx++;
+          wp = this._raidPath[this._raidPathIdx];
+        }
+        if (wp) { gx = wp.x; gz = wp.z; }
+      }
+    } else {
+      this._raidPath = null;
+    }
+    const dx = gx - this.x, dz = gz - this.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-4) { this.speed = 0; return; }
+    const step = Math.min(this.maxSpeed * speedMult * dt, d);
+    const res = world.moveWithCollision
+      ? world.moveWithCollision(this.x, this.z, (dx / d) * step, (dz / d) * step, this.radius, false)
+      : { x: this.x + (dx / d) * step, z: this.z + (dz / d) * step };
+    this.x = res.x;
+    this.z = res.z;
+    this.speed = this.maxSpeed * speedMult;
+    const want = Math.atan2(dx, dz);
+    const diff = ((want - this.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    this.facing += diff * damp(12, dt);
+    this.footTimer -= dt;
+    if (this.footTimer <= 0) {
+      this.footTimer = 0.55;
+      this.game.emitNoise?.(this.x, this.z, 6, 'footstep');
+    }
+  }
+
+  _claimRaidRoom(dt, room) {
+    const game = this.game;
+    const c = room.center || { x: room.door.x, z: room.door.z };
+    this._walkRaid(c.x, c.z, dt, 1.0);
+    if (dist(this.x, this.z, c.x, c.z) > 1.6) return;
+    game.claimRoom?.(room, this);
+    if (room.ai === this) {
+      this.room = room;
+      this.state = 'idle';
+    } else {
+      this.state = 'idle';
+      this.thinkTimer = 0.2;
+    }
+    this._endRaid();
+  }
+
+  /** Prep raid: break the door, then fight the owner until the room is free to claim. */
+  _updateRaid(dt) {
+    const game = this.game;
+    const room = this.raidRoom;
+    if (!room || !room.door) { this._endRaid(); this.state = 'idle'; return; }
+    // Night falls (or the mode has no prep): stop the raid and fight monsters from the hall.
+    const phase = game.phase;
+    if (phase && phase !== 'prep') {
+      this._endRaid();
+      this.state = 'idle';
+      this.thinkTimer = 0.2;
+      return;
+    }
+    if (!room.owner) { this._endRaid(); this.state = 'idle'; this.thinkTimer = 0.2; return; }
+    const door = room.door;
+    const owner = this._roomOwnerEntity(room);
+    if (!owner) { this._claimRaidRoom(dt, room); return; }
+    if (this.state === 'raidDoor') {
+      if (door.broken) {
+        this.state = 'killOwner';
+        this.raidOwner = owner;
+        this._raidPath = null;
+        this._raidRepath = 0;
+        return;
+      }
+      // Stand at the hall side of the door before hitting it.
+      const ax = Number.isFinite(door.approachX) ? door.approachX : door.x;
+      const az = Number.isFinite(door.approachZ) ? door.approachZ : door.z;
+      if (dist(this.x, this.z, ax, az) >= 1.3) {
+        this._walkRaid(ax, az, dt, 1.4);
+        return;
+      }
+      this.speed = 0;
+      this.facing = Math.atan2(door.x - this.x, door.z - this.z);
+      this.char.setAnim('attack');
+      if (this.attackCd > 0) return;
+      this.attackCd = 1.0;
+      const dmg = 14 + (this.personality === 'Fighter' ? 6 : 0);
+      const broke = game.world.attackDoor?.(room, dmg) ?? false;
+      game.audio?.play?.('doorHit', { volume: 0.8 });
+      game.effects?.spawnBurst?.(door.x, 1.1, door.z, '#8a6a42', 8, 2);
+      game.emitNoise?.(door.x, door.z, 22, 'door');
+      game.shake?.(0.08);
+      if (broke) {
+        game.audio?.play?.('doorBreak');
+        game.onDoorBroken?.(room, null);
+        this.state = 'killOwner';
+        this.raidOwner = owner;
+        this._raidPath = null;
+        this._raidRepath = 0;
+      }
+      return;
+    }
+    if (this.state === 'killOwner') {
+      this.raidOwner = owner;
+      if (dist(this.x, this.z, owner.x, owner.z) > 1.9) {
+        this._walkRaid(owner.x, owner.z, dt, 1.4);
+        return;
+      }
+      this.speed = 0;
+      this.facing = Math.atan2(owner.x - this.x, owner.z - this.z);
+      this.char.setAnim('attack');
+      if (this.attackCd > 0) return;
+      this.attackCd = 1.05;
+      const dmg = 9 + (this.personality === 'Fighter' ? 5 : 0);
+      game.effects?.spawnBurst?.(owner.x, 1.1, owner.z, '#c8382f', 6, 1.6);
+      game.emitNoise?.(this.x, this.z, 12, 'combat');
+      game.audio?.play?.('hit', { volume: 0.5 });
+      owner.takeDamage?.(dmg, 'survivor', this);
+    }
   }
 
   _repairDoor() {
@@ -471,6 +703,10 @@ export class SurvivorAI {
     this.sleeping = false;
     this.hidden = false;
     this.busy = 0;
+    this.raidRoom = null;
+    this.raidOwner = null;
+    this.hostile = false;
+    this._raidPath = null;
     this.state = 'fight';
     this.stateTimer = 0;
     this.goal = null;
@@ -493,7 +729,8 @@ export class SurvivorAI {
       const nodes = live.filter((m) => m.isNode && m.team === 'wayne');
       if (nodes.length) live = nodes;
     }
-    let monster = this.danger && this.danger.alive ? this.danger : null;
+    let monster = this.fightTarget && this.fightTarget.alive && live.includes(this.fightTarget) ? this.fightTarget : null;
+    if (!monster) monster = this.danger && this.danger.alive ? this.danger : null;
     if (monster?.isStoryWayne) monster = null;
     if (!monster) {
       let bd = 49;
@@ -506,6 +743,7 @@ export class SurvivorAI {
       this.state = 'idle';
       this.goal = null;
       this.path = null;
+      this.fightTarget = null;
       this.thinkTimer = 0.2;
       return;
     }

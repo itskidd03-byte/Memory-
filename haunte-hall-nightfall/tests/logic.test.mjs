@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 import {
-  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP, CURRENCY_CAP_BIG
+  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap
 } from '../src/core/utils.js';
+import { Big } from '../src/core/BigNum.js';
+import { Wallet } from '../src/core/Wallet.js';
 import {
   STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, SHAWN, TIFF, JESS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
   CHAIN_UPGRADES, chainUpgradeCost, BLOOD_REWARD, DOOR_UPGRADE, doorUpgradeCost, isBasicBotBuild,
@@ -59,11 +61,34 @@ test('format helpers', () => {
   assert.equal(fmt(250000), '250K');
   assert.equal(fmt(2.5e6), '2.5M');
   assert.equal(fmt(3.2e9), '3.2B');
-  assert.equal(fmt(CURRENCY_CAP), '999.99B Googol');
-  assert.ok(CURRENCY_CAP_BIG.gt('1e100'));
-  assert.equal(CURRENCY_CAP_BIG.sub('999999999999e100').toString(), '1000000');
+  assert.equal(fmt(Big.from('1e100')), '1 Googol');
+  assert.equal(fmt(Big.from('1.5e100')), '1.5 Googol');
+  assert.equal(fmt(Big.from('1e200')), '1 Googol Googol');
   assert.equal(fmtTime(65), '1:05');
   assert.equal(fmtTime(9), '9s');
+});
+
+test('shared resources have no cap and keep growing past Googol', () => {
+  const g = Object.assign(Object.create(Game.prototype), {
+    save: { addStat() {}, data: {} },
+    resources: new Wallet({ cash: 0, scrap: 0, power: 0, gold: 0, ore: 0, research: 0 }),
+    matchStats: { earned: {} }, resourceGainMult: () => 1
+  });
+  const oldCap = Big.from('999999999999e100').add(1000000);
+  g.resources.set('cash', oldCap);
+  g.addResource('cash', 1000);
+  assert.equal(Big.compare(g.resources.getBig('cash'), oldCap.add(1000)), 0, 'cash passes the old cap');
+  g.resources.set('research', Big.from('9'.repeat(120)));
+  g.addResource('research', 5);
+  assert.equal(Big.compare(g.resources.getBig('research'), Big.from('9'.repeat(120)).add(5)), 0, 'research keeps every digit');
+  g.resources.set('gold', Big.from('1e250'));
+  g.addResource('gold', 1);
+  assert.equal(Big.compare(g.resources.getBig('gold'), Big.from('1e250').add(1)), 0, 'gold keeps building past Googol');
+  g.resources.set('scrap', Big.from('1e400'));
+  g.addResource('scrap', 2);
+  assert.equal(Big.compare(g.resources.getBig('scrap'), Big.from('1e400').add(2)), 0, 'scrap has no upper limit');
+  assert.equal(g.addResource('scrap', 1), 1, 'a small gain still credits to a huge exact balance');
+  assert.ok(g.resources.text('scrap').startsWith('1.000000000000000000'));
 });
 
 test('seeded rng is stable and in range', () => {
@@ -1369,23 +1394,31 @@ test('AI brain plans basic items in order, upgrades key structures and fighters 
   );
   const bed = { kind: 'bed', built: true, dead: false };
   const turretS = { kind: 'turret', built: true, dead: false };
-  // Basic items only: bed first, then turrets, generator, gold ore and simple defence.
+  // Basic items only: bed first, then a gun turret, generator, gold node, research table, more turret types and defence.
   const early = SurvivorAI.prototype._buildPlanList.call(mk([bed]));
-  assert.deepEqual(early.slice(0, 4).map((p) => p.id), ['turret', 'generator', 'goldOre', 'barricade']);
+  assert.deepEqual(early.slice(0, 5).map((p) => p.id), ['turret', 'generator', 'goldOre', 'researchStation', 'frostTurret']);
   assert.ok(early.every((p) => isBasicBotBuild(p.id)), 'only basic build items');
-  assert.ok(!early.some((p) => ['railTurret', 'godTurret', 'waynesRevenge', 'plasmaCannon'].includes(p.id)));
+  const planned = early.map((p) => p.id);
+  for (const k of ['frostTurret', 'railTurret', 'missile', 'heavyTurret', 'longshotTurret']) {
+    assert.ok(planned.includes(k), `plans ${k}`);
+  }
+  assert.ok(!early.some((p) => ['godTurret', 'waynesRevenge', 'plasmaCannon', 'wayneTurret'].includes(p.id)));
   assert.equal(SurvivorAI.prototype._buildPlanList.call(mk([bed, turretS, turretS, { kind: 'generator', dead: false }]))[0].id, 'goldOre');
-  assert.equal(SurvivorAI.prototype._buildPlanList.call(mk([bed, turretS, turretS, { kind: 'generator', dead: false }, { kind: 'goldOre', dead: false }]))[0].id, 'barricade');
+  assert.equal(SurvivorAI.prototype._buildPlanList.call(mk([bed, turretS, turretS, { kind: 'generator', dead: false }, { kind: 'goldOre', dead: false }]))[0].id, 'researchStation');
+  const allTurrets = ['turret', 'frostTurret', 'railTurret', 'missile', 'heavyTurret', 'longshotTurret'].map((kind) => ({ kind, dead: false }));
+  assert.equal(SurvivorAI.prototype._buildPlanList.call(mk([bed, ...allTurrets, { kind: 'generator', dead: false }, { kind: 'goldOre', dead: false }, { kind: 'researchStation', dead: false }]))[0].id, 'turret', 'a second gun turret comes after every turret type');
 
-  // Saves for the first plan: a turret costs 250, so 100 is not enough.
+  // Saves for the first plan: the generator costs 300, so 100 is not enough.
   const oneTurret = [bed, { kind: 'turret', built: true, dead: false }];
   const plan = SurvivorAI.prototype._nextBuild.call(mk(oneTurret, PERSONALITIES.Builder, 300));
-  assert.equal(plan.id, 'turret');
+  assert.equal(plan.id, 'generator');
   assert.equal(SurvivorAI.prototype._nextBuild.call(mk(oneTurret, PERSONALITIES.Builder, 100)), null);
-  // Gold ore is skipped when another ore building already exists in the run.
+  // Another room's ore node does not block this room's gold node; a room that already has ore skips it.
   const oreMk = mk([bed, turretS, turretS, { kind: 'generator', dead: false }], PERSONALITIES.Builder, 300);
   oreMk.game.structures.push({ kind: 'copperOre', dead: false });
-  assert.equal(SurvivorAI.prototype._nextBuild.call(oreMk).id, 'barricade');
+  assert.equal(SurvivorAI.prototype._nextBuild.call(oreMk).id, 'goldOre');
+  const roomOreMk = mk([bed, turretS, turretS, { kind: 'generator', dead: false }, { kind: 'copperOre', dead: false }], PERSONALITIES.Builder, 300);
+  assert.equal(SurvivorAI.prototype._nextBuild.call(roomOreMk).id, 'researchStation');
 
   // Rich survivors upgrade key structures they can pay for, then the rest.
   const upgradeCost = { cash: 220 };
@@ -1399,6 +1432,9 @@ test('AI brain plans basic items in order, upgrades key structures and fighters 
   const goldCost = { cash: 1600 };
   const goldOre = { kind: 'goldOre', built: true, dead: false, def: { upgrade: goldCost }, upgradeCost: goldCost, upgrade() { return true; } };
   assert.equal(SurvivorAI.prototype._nextUpgrade.call(mk([bed, goldOre], PERSONALITIES.Builder, 2000)).structure, goldOre);
+  // A turret upgrade comes before a cheaper bed upgrade.
+  const cheapBed = { kind: 'bed', built: true, dead: false, def: { upgrade: { cash: 100 } }, upgradeCost: { cash: 100 }, upgrade() { return true; } };
+  assert.equal(SurvivorAI.prototype._nextUpgrade.call(mk([cheapBed, turret], PERSONALITIES.Builder, 500)).structure, turret);
   // Bot door upgrades cost cash only and stop before gold and power levels.
   assert.equal(typeof Game.prototype.upgradeDoorForBot, 'function');
 
@@ -1408,6 +1444,10 @@ test('AI brain plans basic items in order, upgrades key structures and fighters 
   assert.equal(SurvivorAI.prototype._shouldFight.call(fighter, near), true);
   assert.equal(SurvivorAI.prototype._shouldFight.call({ ...fighter, hp: 20 }, near), false);
   assert.equal(SurvivorAI.prototype._shouldFight.call({ ...fighter, traits: PERSONALITIES.Coward }, near), false);
+  // A survivor with no room fights monsters from the hall.
+  const homeless = { traits: PERSONALITIES.Coward, hp: 100, maxHp: 100, room: null, game: { mode: 'solo' } };
+  assert.equal(SurvivorAI.prototype._shouldFight.call(homeless, near), true);
+  assert.equal(SurvivorAI.prototype._shouldFight.call({ ...homeless, game: { mode: 'monster' } }, near), false, 'hunter mode keeps the old flee rule');
 });
 
 test('there are 107 achievements with unique ids and stronger buffs for harder tiers', () => {
@@ -1597,18 +1637,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.7.1 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.0 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.7.1');
+  assert.equal(pkg.version, '1.8.0');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+67/);
-  assert.match(gradle, /versionName\s+"1\.7\.1"/);
+  assert.match(gradle, /versionCode\s+68/);
+  assert.match(gradle, /versionName\s+"1\.8\.0"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.7.1'));
-  assert.ok(html.includes('HAUNTE HALL v1.7.1'));
+  assert.ok(html.includes('v1.8.0'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.0'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));

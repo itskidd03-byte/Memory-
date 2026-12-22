@@ -23,7 +23,7 @@ import { TILE } from '../core/Assets.js';
 import { applyControlLayout } from '../core/ControlLayout.js';
 import { SURVIVOR_ABILITY_INFO, SKILL_ABILITY_IDS, SHOP_ABILITY_IDS, MYTHIC_ABILITY_IDS } from '../core/SkillTree.js';
 import { prestigeLevel, prestigeDurationMult, prestigeCooldownMult, prestigeCharMult, prestigeMythicMult, prestigeShopMult, prestigeMoneyMult } from '../core/Prestige.js';
-import { clamp, damp, dist, lerp, CURRENCY_CAP, CURRENCY_CAP_BIG } from '../core/utils.js';
+import { clamp, damp, dist, lerp } from '../core/utils.js';
 import { Wallet } from './Wallet.js';
 import { Big } from './BigNum.js';
 import { currencyMultiplier, multiplierBreakdown, multiplierLabel, CURRENCY_RESOURCE_KEYS, productionDoublers } from './Multipliers.js';
@@ -645,7 +645,7 @@ export class Game {
       this.resources.mul('scrap', this.difficulty.scarcity);
       this.resources.roundInt('scrap');
     }
-    this.resources.clampAll(0, CURRENCY_CAP_BIG);
+    this.resources.clampAll(0);
     this.monsters = [];
     this.corpses = [];
     this.aiSurvivors = [];
@@ -1064,7 +1064,7 @@ export class Game {
       p.room = this.playerRoom;
       p.mesh?.position?.set(p.x, 0, p.z);
     }
-    this.resources = Wallet.from(snap.resources || {}).clampAll(0, CURRENCY_CAP_BIG);
+    this.resources = Wallet.from(snap.resources || {}).clampAll(0);
     this.blood = Math.max(0, Number(snap.blood) || 0);
     this.matchStats = { ...this.matchStats, ...(snap.matchStats || {}) };
     this.monsterKillBuffs = snap.monsterKillBuffs && typeof snap.monsterKillBuffs === 'object' ? { ...snap.monsterKillBuffs } : {};
@@ -2832,16 +2832,17 @@ export class Game {
     if (!this.resources) return 0;
     let gain = Number(amount) || 0;
     if (gain > 0) gain *= (this.resourceGainMult?.(key) ?? 1);
+    // Shared resources have no cap: values keep building past Googol with exact Big numbers.
+    // Gladiator ore still respects the room storage limit.
     const oreCap = key === 'ore' && this.gladiator ? this.playerRoom?.storage : null;
-    const cap = oreCap || CURRENCY_CAP;
-    const capBig = oreCap ? Big.from(oreCap) : CURRENCY_CAP_BIG;
     let delta = 0;
     if (this.resources instanceof Wallet) {
-      const d = this.resources.add(key, gain, capBig).toNumber();
+      const d = this.resources.add(key, gain, oreCap ? Big.from(oreCap) : null).toNumber();
       delta = Number.isFinite(d) ? d : 0;
     } else {
       const cur = Number(this.resources[key]) || 0;
-      const next = clamp(cur + (Number.isFinite(gain) ? gain : 0), 0, cap);
+      let next = Math.max(0, cur + (Number.isFinite(gain) ? gain : 0));
+      if (oreCap) next = Math.min(oreCap, next);
       this.resources[key] = next;
       delta = next - cur;
     }
@@ -3209,15 +3210,20 @@ export class Game {
         return null;
       }
     }
-    // Ore buildings share one slot for the whole run: only one ore structure total.
+    const botPayer = payer !== 'player';
+    // Ore buildings: one per run for the player, one per room for NPCs.
     if (ORE_KINDS.includes(kind)) {
-      const orePlaced = (this.structures || []).filter((s) => !s.dead && ORE_KINDS.includes(s.kind)).length;
-      if (orePlaced >= 1) {
-        if (payer === 'player') this.ui.toast('Only one ore building can be placed in a run.', 'bad');
+      const roomOre = (room.structures || []).some((s) => s && !s.dead && ORE_KINDS.includes(s.kind));
+      const placed = (this.structures || []).filter((s) => s && !s.dead && ORE_KINDS.includes(s.kind)).length;
+      if (botPayer ? roomOre : placed >= 1) {
+        if (!botPayer) this.ui.toast('Only one ore building can be placed in a run.', 'bad');
         return null;
       }
     }
-    const limit = this.structureLimit ? this.structureLimit(kind) : Infinity;
+    // NPCs keep one generator, research station, Armory and Academy in each room.
+    if (botPayer && ['generator', 'researchStation', 'armory', 'academy'].includes(kind)
+      && (room.structures || []).some((s) => s && !s.dead && s.kind === kind)) return null;
+    const limit = botPayer ? Infinity : (this.structureLimit ? this.structureLimit(kind) : Infinity);
     if (Number.isFinite(limit)) {
       const placed = (this.structures || []).filter((s) => s.kind === kind && !s.dead).length;
       if (placed >= limit) {
@@ -3248,8 +3254,9 @@ export class Game {
   buildForBot(bot, room, kind) {
     // AI survivors build basic items only: never shop, legendary, mythic or prestige gear.
     if (!isBasicBotBuild(kind)) return null;
-    if (kind === 'goldOre' && (this.structures || []).some((s) => s && !s.dead && ORE_KINDS.includes(s.kind))) return null;
-    const slot = room.slots.find((s) => !s.structure);
+    // One ore node per NPC room.
+    if (ORE_KINDS.includes(kind) && (room.structures || []).some((s) => s && !s.dead && ORE_KINDS.includes(s.kind))) return null;
+    const slot = (room.slots || []).find((s) => !s.structure);
     if (!slot) return null;
     return this.createStructure(room, kind, slot, bot);
   }
@@ -3265,10 +3272,11 @@ export class Game {
 
   claimRoom(room, actor, openPanel = true) {
     const isPlayer = actor === 'player';
-    const deadTakeover = Boolean(room && room.owner && room.ownerDead && isPlayer && this.securityUnlocked?.());
+    // The player needs the security room to take over a dead owner's room. NPCs can take it at any time.
+    const deadTakeover = Boolean(room && room.owner && room.ownerDead && (isPlayer ? this.securityUnlocked?.() : true));
     if (!room || (room.owner && !deadTakeover)) return false;
     const prevOwnerName = deadTakeover ? (room.ai?.name || 'the dead owner') : null;
-    if (deadTakeover) room.door.broken = false;
+    if (deadTakeover) { room.door.broken = false; room.door.locked = false; }
     const ownedBefore = isPlayer ? (this.world?.rooms || []).filter((r) => r !== room && r.owner === 'player') : [];
     room.owner = isPlayer ? 'player' : 'bot';
     room.ownerIsPlayer = isPlayer;
@@ -3340,7 +3348,9 @@ export class Game {
         }
       }
     } else {
-      this.ui.toast(`${actor.name} claimed ${room.name}.`, '');
+      this.ui.toast(deadTakeover
+        ? `${actor.name} took over ${room.name} from ${prevOwnerName}.`
+        : `${actor.name} claimed ${room.name}.`, '');
     }
     return true;
   }
@@ -3705,6 +3715,11 @@ export class Game {
     return bot;
   }
 
+  /** Survivors the player can hit: Wayne's raiders in his campaign, or hostile NPCs who raided a room. */
+  _playerTargetableNpc(b) {
+    return Boolean(b && b.alive && !b.wayneConverted && (this.story?.isWayne || b.hostile));
+  }
+
   resolvePlayerAttack(p = this.player) {
     if (this.chapter6) { this.chapter6.onPlayerAttack(p); return; }
     if (this.coopGuest || !p) return;
@@ -3782,10 +3797,10 @@ export class Game {
         if (diff > cone) continue;
         if (d < bd) { bd = d; best = m; }
       }
-      // In Wayne's campaign the player can also shoot the survivor raiders.
-      if (!best && this.story?.isWayne) {
+      // The player can also shoot Wayne's raiders and any hostile NPC.
+      if (!best) {
         for (const b of this.aiSurvivors || []) {
-          if (!b || !b.alive || b.wayneConverted) continue;
+          if (!this._playerTargetableNpc(b)) continue;
           const d = dist(p.x, p.z, b.x, b.z);
           if (d > range) continue;
           const ang = Math.atan2(b.x - p.x, b.z - p.z);
@@ -3850,23 +3865,21 @@ export class Game {
       if (crit) this.effects.spawnBurst(m.x, 1.3, m.z, '#ffe07a', 8, 1.4);
       this.shake?.(0.08);
     }
-    // Wayne can also strike the survivor raiders with his weapon.
-    if (this.story?.isWayne) {
-      for (const b of [...(this.aiSurvivors || [])]) {
-        if (!b || !b.alive || b.wayneConverted) continue;
-        const d = dist(p.x, p.z, b.x, b.z);
-        if (d > reach) continue;
-        const ang = Math.atan2(b.x - p.x, b.z - p.z);
-        const diff = Math.abs(((ang - p.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-        if (diff > 1.3) continue;
-        const rd = ((weapon.damage || 1) * 14) * weaponMult * (p.damageMult || 1) * boost * academyDmg * 0.75;
-        b.takeDamage(rd, 'player', p);
-        dealt += rd;
-        hit = true;
-        this.effects.tracer(p.x, 1.2, p.z, b.x, 1.3, b.z, weapon.color || '#8fe8ff');
-        this.effects.spawnBurst(b.x, 1.2, b.z, '#c98bff', 8, 1.5);
-        this.shake?.(0.08);
-      }
+    // Melee can also strike Wayne's raiders and any hostile NPC.
+    for (const b of [...(this.aiSurvivors || [])]) {
+      if (!this._playerTargetableNpc(b)) continue;
+      const d = dist(p.x, p.z, b.x, b.z);
+      if (d > reach) continue;
+      const ang = Math.atan2(b.x - p.x, b.z - p.z);
+      const diff = Math.abs(((ang - p.facing + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      if (diff > 1.3) continue;
+      const rd = ((weapon.damage || 1) * 14) * weaponMult * (p.damageMult || 1) * boost * academyDmg * 0.75;
+      b.takeDamage(rd, 'player', p);
+      dealt += rd;
+      hit = true;
+      this.effects.tracer(p.x, 1.2, p.z, b.x, 1.3, b.z, weapon.color || '#8fe8ff');
+      this.effects.spawnBurst(b.x, 1.2, b.z, '#c98bff', 8, 1.5);
+      this.shake?.(0.08);
     }
     // Legendary weapon perk: hits splatter nearby monsters.
     if (P.splash && struck.length) {

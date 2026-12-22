@@ -222,7 +222,7 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   Ores cost electric only (510, 1020, 2040, 4080) and pay cash every second
   (8, 40, 200, 1200); Gold Ore also pays 1 gold/s. Gold Ore can be upgraded
   (1600 cash, doubling each level), and each level doubles its cash and gold
-  output. Shared resources cap at 999,999,999,999 Googols + 1,000,000.
+  output. Shared resources have no cap: cash, scrap, electric, gold, ore and research keep building past Googol.
 - **Economy:** cash from sleeping in beds and from ores; scrap from piles and
   generators, used only to repair equipment and to upgrade the Repair Station;
   electric from generators (spent by turrets, traps, stations, ores and late
@@ -263,9 +263,13 @@ left-handed controls and larger buttons. Haptics fire on damage and door breaks.
   bosses and mini bosses, other zombies become ally NPCs) and the mythic
   Wayne's Revenge Pistol (homing bullets, 500,000,000 damage to   bosses and mini bosses, other zombies become ally NPCs). Old completed campaigns count
   as Hell clears. In every mode, converted ally NPCs never run away: they claim
-  free rooms of their own on your side, build a bed, barricade, generator,
-  turrets and traps there, and fight zombies, bosses and mini bosses. When no
-  free room is left, they hunt enemies anywhere. The stat buffs stack: Novice (+20%) and Hell (+1000%) together
+  free rooms (or a dead owner's room) of their own on your side. They build a
+  bed, gun turret, generator, gold ore node and research station, add more
+  turret types, upgrade their door and turrets, and fight zombies, bosses and
+  mini bosses. When no room is free, they hunt enemies in the hall. NPC
+  survivors with no room raid a claimed room during prep: they break the door,
+  fight the owner and take the room when the owner dies. You can fight back
+  against any NPC that attacks your room. The stat buffs stack: Novice (+20%) and Hell (+1000%) together
   give ×13.2. Using Bram's Computer Station grants all three Story rewards at
   once, stacked, including Wayne's Revenge and the buffs. Every Story reward
   works for all characters.

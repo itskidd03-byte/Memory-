@@ -981,9 +981,9 @@ test('story: converted NPCs never flee, claim their own room, build defences and
   claimer._seekRoom();
   assert.equal(room.owner, 'bot');
   assert.equal(claimer.room, room);
-  // In that room it builds basic items in order: bed, turrets, generator, gold ore, then simple defence.
+  // In that room it builds basic items in order: bed, turret, generator, gold ore, research table, more turret types, then simple defence.
   claimer.room = room;
-  claimer.cash = 5000;
+  claimer.cash = 20000;
   claimer.scrap = 80;
   const kinds = [];
   for (let i = 0; i < 12; i++) {
@@ -994,19 +994,27 @@ test('story: converted NPCs never flee, claim their own room, build defences and
   }
   assert.equal(kinds[0], 'bed');
   assert.equal(kinds[1], 'turret');
-  assert.equal(kinds[2], 'turret');
-  assert.equal(kinds[3], 'generator');
-  assert.equal(kinds[4], 'goldOre');
-  assert.ok(kinds.indexOf('turret') < kinds.indexOf('generator'), 'turrets come before the generator');
+  assert.equal(kinds[2], 'generator');
+  assert.equal(kinds[3], 'goldOre');
+  assert.equal(kinds[4], 'researchStation');
+  assert.ok(kinds.indexOf('turret') < kinds.indexOf('generator'), 'the gun turret comes before the generator');
   assert.ok(kinds.indexOf('generator') < kinds.indexOf('goldOre'), 'generator comes before the gold ore node');
-  assert.ok(kinds.indexOf('goldOre') < kinds.indexOf('barricade'), 'gold ore comes before simple defence');
+  assert.ok(kinds.indexOf('goldOre') < kinds.indexOf('researchStation'), 'gold ore comes before the research table');
+  for (const k of ['frostTurret', 'railTurret', 'missile', 'heavyTurret', 'longshotTurret']) {
+    assert.ok(kinds.includes(k), `NPC places ${k}`);
+  }
+  assert.ok(kinds.indexOf('researchStation') < kinds.indexOf('barricade'), 'research table comes before simple defence');
   assert.ok(kinds.every((k) => isBasicBotBuild(k)), 'converted AI builds basic items only');
-  assert.ok(!kinds.some((k) => ['missile', 'railTurret', 'godTurret', 'waynesRevenge'].includes(k)));
-  // The Assault Team helper can also build basic items only.
+  assert.ok(!kinds.some((k) => ['godTurret', 'waynesRevenge', 'plasmaCannon', 'wayneTurret'].includes(k)));
+  // The Assault Team helper can also build basic items only, including more turret types.
   const botGame = { createStructure: Game.prototype.createStructure, ui: { toast() {} }, structures: [] };
   assert.equal(Game.prototype.buildForBot.call(botGame, {}, room, 'godTurret'), null);
   assert.equal(Game.prototype.buildForBot.call(botGame, {}, room, 'waynesRevenge'), null);
-  assert.equal(Game.prototype.buildForBot.call(botGame, {}, room, 'railTurret'), null);
+  assert.equal(isBasicBotBuild('railTurret'), true);
+  assert.equal(isBasicBotBuild('missile'), true);
+  assert.equal(isBasicBotBuild('heavyTurret'), true);
+  assert.equal(isBasicBotBuild('longshotTurret'), true);
+  assert.equal(isBasicBotBuild('plasmaCannon'), false);
   // Converted NPCs always gather scrap for defences, even with a low-scavenge personality.
   const pile = { x: 2, z: 0 };
   const scav = mkBot([], [room], {
@@ -1142,6 +1150,115 @@ test('story: converted NPCs stay in their room, sleep for cash and take only scr
   b2._think();
   assert.equal(b2.goalState, 'scavenge');
   assert.deepEqual(b2.goal, { x: 1, z: 0 });
+});
+
+test('story: NPCs claim dead owners\' rooms and raid a claimed room in prep', () => {
+  // An NPC can take over a dead owner's room without the security room.
+  const toasts = [];
+  const deadRoom = {
+    name: 'Room 2', owner: 'bot', ownerDead: true, ai: { name: 'Ivo' }, wayneOwned: false,
+    structures: [], slots: [], center: { x: 4, z: 0 },
+    door: { level: 2, broken: true, locked: true, hp: 0, maxHp: 300, diamond: false, x: 4, z: 3 }
+  };
+  const fake = {
+    world: { rooms: [deadRoom], refreshDoor(r) { r.door.maxHp = 300; }, addAdjoiningDoor() {} },
+    audio: { play() {} }, effects: noFx(), ui: { toast: (t) => toasts.push(t), openBuild() {} },
+    tutorial: null, save: null, matchStats: {}, playerRoom: null, player: null, coopPlayers: [],
+    hasPlayerSurvivor: () => false,
+    securityUnlocked: () => false
+  };
+  const bot = Object.assign(Object.create(SurvivorAI.prototype), {
+    alive: true, name: 'Rook', wayneConverted: false, hostile: false, raidRoom: null, raidOwner: null, room: null, cash: 0
+  });
+  assert.equal(Game.prototype.claimRoom.call(fake, deadRoom, bot), true);
+  assert.equal(deadRoom.owner, 'bot');
+  assert.equal(deadRoom.ai, bot);
+  assert.equal(deadRoom.ownerDead, false);
+  assert.equal(deadRoom.door.broken, false);
+  assert.equal(deadRoom.door.locked, false);
+  assert.ok(toasts.some((t) => /took over Room 2/.test(t)));
+  // The player still needs the security room to take a dead room.
+  deadRoom.owner = 'bot'; deadRoom.ownerDead = true; deadRoom.ai = null;
+  assert.equal(Game.prototype.claimRoom.call(fake, deadRoom, 'player', false), false);
+  fake.securityUnlocked = () => true;
+  assert.equal(Game.prototype.claimRoom.call(fake, deadRoom, 'player', false), true);
+  assert.equal(fake.playerRoom, deadRoom);
+
+  // A survivor with no room picks a claimed room in prep, breaks its door, kills the owner and claims it.
+  const owner = {
+    alive: true, name: 'Otto', hp: 30, x: 2, z: 1,
+    takeDamage(d) { this.hp -= d; if (this.hp <= 0) { this.alive = false; this.game.onSurvivorDied(this, this); } }
+  };
+  const target = {
+    name: 'Room 7', owner: 'bot', ai: owner, ownerDead: false, wayneOwned: false, center: { x: 2, z: 1 },
+    structures: [], slots: [], contains: () => true,
+    door: { x: 2, z: 3, approachX: 2, approachZ: 4, hp: 40, maxHp: 300, broken: false, diamond: false, level: 1, locked: false }
+  };
+  const player = { alive: true, hp: 50, maxHp: 100, x: 3, z: 1, hits: 0, takeDamage(d, s, from) { this.hp -= d; this.hits++; this.lastHit = [d, s, from]; if (this.hp <= 0) this.alive = false; } };
+  const game = {
+    phase: 'prep', mode: 'solo', player,
+    world: {
+      rooms: [target],
+      attackDoor(r, dmg) { const d = r.door; d.hp -= dmg; if (d.hp <= 0) { d.hp = 0; d.broken = true; return true; } return false; },
+      lineOfSight: () => true, path: () => null,
+      moveWithCollision(x, z, dx, dz) { return { x: x + dx, z: z + dz }; }
+    },
+    effects: noFx(), audio: { play() {} }, ui: { toast() {} }, emitNoise() {},
+    claimRoom(room, actor) { if (room.owner && !room.ownerDead) return false; room.owner = 'bot'; room.ai = actor; room.ownerDead = false; return true; },
+    onDoorBroken() {},
+    onSurvivorDied(who) { who.alive = false; if (who === owner) target.ownerDead = true; }
+  };
+  owner.game = game;
+  const raider = Object.assign(Object.create(SurvivorAI.prototype), {
+    game, name: 'Rook', x: 2, z: 5, facing: 0, radius: 0.38, maxSpeed: 2.6, speed: 0, alive: true, hp: 100, maxHp: 100,
+    attackCd: 0, footTimer: 0, personality: 'Fighter', traits: PERSONALITIES.Fighter, wayneConverted: false,
+    hostile: false, raidRoom: null, raidOwner: null, room: null, spawn: { x: 2, z: 5 }, state: 'idle', thinkTimer: 0,
+    char: { setAnim() {} },
+    _startRaid: SurvivorAI.prototype._startRaid, _updateRaid: SurvivorAI.prototype._updateRaid,
+    _walkRaid: SurvivorAI.prototype._walkRaid, _claimRaidRoom: SurvivorAI.prototype._claimRaidRoom,
+    _pickRaidRoom: SurvivorAI.prototype._pickRaidRoom, _roomOwnerEntity: SurvivorAI.prototype._roomOwnerEntity,
+    _endRaid: SurvivorAI.prototype._endRaid, _tryRaid: SurvivorAI.prototype._tryRaid,
+    _canClaim: SurvivorAI.prototype._canClaim
+  });
+  assert.equal(raider._tryRaid(game), true);
+  assert.equal(raider.state, 'raidDoor');
+  assert.equal(raider.raidRoom, target);
+  assert.equal(raider.hostile, false, 'an NPC room raid is not hostile to the player');
+  for (let i = 0; i < 120 && !raider.room; i++) {
+    raider.attackCd = 0;
+    raider._updateRaid(0.05);
+  }
+  assert.equal(target.door.broken, true, 'the raider breaks the door');
+  assert.equal(owner.alive, false, 'the raider kills the owner');
+  assert.equal(target.ownerDead || target.ai === raider, true);
+  assert.equal(target.owner, 'bot');
+  assert.equal(target.ai, raider, 'the raider claims the room');
+  assert.equal(raider.room, target);
+  assert.equal(raider.state, 'idle');
+
+  // At night the same raider stops and fights monsters from the hall instead.
+  target.owner = 'bot'; target.ai = owner; target.ownerDead = false; owner.alive = true; raider.room = null;
+  raider._startRaid(target);
+  game.phase = 'night';
+  raider._updateRaid(0.05);
+  assert.equal(raider.state, 'idle');
+  assert.equal(raider.raidRoom, null);
+
+  // A raid on the player's room makes that NPC hostile, and converted allies never pick the player's room.
+  const playerRoom = {
+    name: 'Your room', owner: 'player', ownerDead: false, wayneOwned: false, center: { x: 0, z: 0 }, slots: [], structures: [],
+    door: { x: 0, z: 2, hp: 100, maxHp: 100, broken: false, diamond: false }
+  };
+  game.phase = 'prep';
+  game.world.rooms = [playerRoom];
+  const rival = Object.assign(Object.create(SurvivorAI.prototype), { ...raider, x: 0, z: 4, room: null, raidRoom: null, hostile: false });
+  assert.equal(rival._tryRaid(game), true);
+  assert.equal(rival.hostile, true, 'the player can fight back');
+  assert.equal(Game.prototype._playerTargetableNpc.call({ story: null }, rival), true);
+  assert.equal(Game.prototype._playerTargetableNpc.call({ story: null }, { alive: true, wayneConverted: true, hostile: true }), false);
+  assert.equal(Game.prototype._playerTargetableNpc.call({ story: null }, { alive: true, hostile: false }), false);
+  const ally = Object.assign(Object.create(SurvivorAI.prototype), { ...raider, x: 0, z: 4, room: null, raidRoom: null, hostile: false, wayneConverted: true });
+  assert.equal(ally._pickRaidRoom(), null, 'converted allies never raid the player\'s room');
 });
 
 test('story: full run snapshot saves base layout, structures, levels, traps, security, guards and converted allies', () => {
