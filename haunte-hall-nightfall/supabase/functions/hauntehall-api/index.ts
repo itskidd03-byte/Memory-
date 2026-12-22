@@ -175,12 +175,30 @@ const accountToken = (v: unknown) => {
   const s = typeof v === 'string' ? v.trim() : '';
   return /^[0-9a-f]{64}$/i.test(s) ? s : '';
 };
+const ACCOUNT_TOTAL_DIGITS = 220;
+const MAX_SAFE_BIG = 9007199254740991n;
+/** Exact account total: a JSON number while safe, else a plain digit string. */
+function numOrText(v: unknown): number | string {
+  const s = decimalString(v, ACCOUNT_TOTAL_DIGITS);
+  if (s === null) return 0;
+  const b = BigInt(s);
+  return b <= MAX_SAFE_BIG ? Number(b) : s;
+}
 const accountOut = (row: any) => ({
   username: row.username,
-  cash: Math.max(0, Number(row.cash_total) || 0),
-  research: Math.max(0, Number(row.research_total) || 0),
+  cash: numOrText(row.cash_text ?? row.cash_total),
+  research: numOrText(row.research_text ?? row.research_total),
   prestige: Math.max(0, Number(row.prestige) || 0),
 });
+async function accountTextOut(row: any) {
+  const { data, error } = await db
+    .from('hauntehall_accounts_text')
+    .select('username, cash_text, research_text, prestige')
+    .eq('id', row.id)
+    .maybeSingle();
+  if (error) throw error;
+  return accountOut(data || row);
+}
 const scorePoints = (v: unknown, max: number) => {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : 0;
@@ -913,8 +931,8 @@ async function handle(action: string, body: any): Promise<Response> {
         username_key: usernameKey,
         password_hash: hash,
         password_salt: salt,
-        cash_total: scorePoints(body.cash, MAX_CASH_POINTS),
-        research_total: scorePoints(body.research, MAX_RESEARCH_POINTS),
+        cash_total: decimalString(body.cash ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0',
+        research_total: decimalString(body.research ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0',
         prestige: scorePoints(body.prestige, MAX_PRESTIGE_POINTS),
       })
       .select('*')
@@ -927,7 +945,7 @@ async function handle(action: string, body: any): Promise<Response> {
     return json({
       ok: true,
       token: session.token,
-      account: accountOut(session.row),
+      account: await accountTextOut(session.row),
       expiresAt: session.row.session_expires_at,
     });
   }
@@ -955,7 +973,7 @@ async function handle(action: string, body: any): Promise<Response> {
     return json({
       ok: true,
       token: session.token,
-      account: accountOut(session.row),
+      account: await accountTextOut(session.row),
       expiresAt: session.row.session_expires_at,
     });
   }
@@ -964,7 +982,7 @@ async function handle(action: string, body: any): Promise<Response> {
     const token = accountToken(body.token);
     const row = await accountFromToken(token);
     if (!row) return json({ error: 'Login expired. Log in again.' }, 401);
-    return json({ ok: true, account: accountOut(row) });
+    return json({ ok: true, account: await accountTextOut(row) });
   }
 
   if (action === 'account.sync') {
@@ -975,23 +993,14 @@ async function handle(action: string, body: any): Promise<Response> {
     if (rateLimited('account.sync', String(row.id), LIMITS.syncsPerMinute, 60 * 1000)) {
       return json({ error: 'Too many score updates. Slow down.' }, 429);
     }
-    const cash = scorePoints(body.cash, MAX_CASH_POINTS);
-    const research = scorePoints(body.research, MAX_RESEARCH_POINTS);
+    const cash = decimalString(body.cash ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0';
+    const research = decimalString(body.research ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0';
     const prestige = scorePoints(body.prestige, MAX_PRESTIGE_POINTS);
-    const nextCash = Math.max(Number(row.cash_total) || 0, cash);
-    const nextResearch = Math.max(Number(row.research_total) || 0, research);
-    const nextPrestige = Math.max(Number(row.prestige) || 0, prestige);
-    if (nextCash !== Number(row.cash_total) || nextResearch !== Number(row.research_total) || nextPrestige !== Number(row.prestige)) {
-      const { data, error } = await db
-        .from('hauntehall_accounts')
-        .update({ cash_total: nextCash, research_total: nextResearch, prestige: nextPrestige, updated_at: nowIso() })
-        .eq('id', row.id)
-        .select('*')
-        .single();
-      if (error) throw error;
-      return json({ ok: true, account: accountOut(data) });
-    }
-    return json({ ok: true, account: accountOut(row) });
+    const { error } = await db.rpc('hauntehall_sync_legacy_totals', {
+      p_account: row.id, p_cash: cash, p_research: research, p_prestige: prestige,
+    });
+    if (error) throw error;
+    return json({ ok: true, account: await accountTextOut(row) });
   }
 
   if (action === 'account.logout') {
@@ -1025,14 +1034,14 @@ async function handle(action: string, body: any): Promise<Response> {
     const sort = sortRaw === 'prestige' ? 'prestige' : sortRaw === 'research' ? 'research' : 'cash';
     const limit = body.limit === undefined ? 10 : clampInt(body.limit, 1, 25);
     let query = db
-      .from('hauntehall_accounts')
-      .select('username, cash_total, research_total, prestige');
+      .from('hauntehall_accounts_text')
+      .select('username, cash_text, research_text, prestige, cash_sort, research_sort, prestige_sort');
     if (sort === 'prestige') {
-      query = query.order('prestige', { ascending: false }).order('cash_total', { ascending: false }).order('research_total', { ascending: false });
+      query = query.order('prestige_sort', { ascending: false }).order('cash_sort', { ascending: false }).order('research_sort', { ascending: false });
     } else if (sort === 'research') {
-      query = query.order('research_total', { ascending: false }).order('cash_total', { ascending: false }).order('prestige', { ascending: false });
+      query = query.order('research_sort', { ascending: false }).order('cash_sort', { ascending: false }).order('prestige_sort', { ascending: false });
     } else {
-      query = query.order('cash_total', { ascending: false }).order('research_total', { ascending: false }).order('prestige', { ascending: false });
+      query = query.order('cash_sort', { ascending: false }).order('research_sort', { ascending: false }).order('prestige_sort', { ascending: false });
     }
     const { data, error } = await query.order('created_at', { ascending: true }).limit(limit);
     if (error) throw error;
@@ -1042,8 +1051,8 @@ async function handle(action: string, body: any): Promise<Response> {
       accounts: (data ?? []).map((r: any, i: number) => ({
         rank: i + 1,
         username: r.username,
-        cash: Math.max(0, Number(r.cash_total) || 0),
-        research: Math.max(0, Number(r.research_total) || 0),
+        cash: numOrText(r.cash_text),
+        research: numOrText(r.research_text),
         prestige: Math.max(0, Number(r.prestige) || 0),
       })),
     });

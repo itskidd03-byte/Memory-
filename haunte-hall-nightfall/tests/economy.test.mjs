@@ -174,9 +174,55 @@ test('addResource records the exact earned amount per run currency', () => {
     g.addResource('gold', 3);
     g.addResource('research', 7);
     assert.deepEqual(g.matchStats.earned, { cash: 1000, scrap: 80, power: 0, gold: 6, research: 14 });
+    assert.equal(Big.compare(Big.from(g.matchStats.earnedBig.cash), Big.from(1000)), 0, 'exact earned cash is kept as Big text');
     assert.equal(save.stats.cashEarned, 1000, 'lifetime cash counts the multiplied gain once');
   });
 });
+
+test('huge earned cash keeps exact Googol digits for the leaderboard', () => {
+  withStorage(() => {
+    const save = new SaveManager();
+    const g = makeGame('mara', save);
+    const googolGoogol = '1' + '0'.repeat(200);
+    g.matchStats = {
+      earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 },
+      earnedBig: { cash: '9' + '0'.repeat(200), scrap: '0', power: '0', gold: '0', research: '0' }
+    };
+    g.resources = { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 };
+    g.addResource('cash', 1);
+    assert.equal(g.matchStats.earnedBig.cash, Big.from('9' + '0'.repeat(200)).add(1).toStorage(), 'small gains after Googol stay exact');
+    assert.equal(Big.compare(Big.from(g.matchStats.earnedBig.cash), Big.from('9' + '0'.repeat(200)).add(1)), 0);
+    const fake = {
+      mode: 'solo', coopGuest: false, time: 10, save,
+      survivorDef: { id: 'mara' }, mapDef: { id: 'blackwood' },
+      matchStats: { nights: 1, kills: 1, bossKills: 0, earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 }, earnedBig: { cash: googolGoogol, scrap: '0', power: '0', gold: '0', research: '0' } },
+      online: null, progressSessionPromise: null
+    };
+    const summary = Game.prototype._recordRunForLeaderboards.call(fake, true, 0, '9' + '0'.repeat(200));
+    assert.equal(summary.cash, googolGoogol);
+    assert.equal(summary.research, '9' + '0'.repeat(200));
+    assert.equal(formatBig(summary.cash), '1 Googol Googol');
+    assert.equal(Big.compare(Big.from(save.career.cash), Big.from(googolGoogol)), 0);
+  });
+});
+
+test('account progress sends exact Googol-scale lifetime totals', () => {
+  withStorage(() => {
+    const save = new SaveManager();
+    save.data.career = sanitizeCareerForTest('9' + '0'.repeat(200), '9' + '0'.repeat(200));
+    const progress = Game.prototype.accountProgress.call({ save });
+    assert.equal(progress.cash, '9' + '0'.repeat(200));
+    assert.equal(progress.research, '9' + '0'.repeat(200));
+    assert.equal(formatBig(progress.cash), '9 Googol Googol');
+  });
+});
+
+function sanitizeCareerForTest(cash, research) {
+  return {
+    cash, scrap: '0', gold: '0', electric: '0', research,
+    highestNight: 0, kills: 0, bossesKilled: 0, playSeconds: 0, highestPrestige: 0
+  };
+}
 
 test('finished runs save career totals, the local board and queue a validated online run', async () => {
   await withStorage(async () => {

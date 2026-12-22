@@ -630,6 +630,12 @@ test('accounts: register, login, stored session, score sync and public board', a
     assert.equal(synced.research, 900);
     assert.equal(synced.prestige, 4);
     assert.ok(calls.some((call) => call.action === 'account.sync' && call.body.cash === 5000 && call.body.research === 900 && call.body.prestige === 4));
+    const googol = '9' + '0'.repeat(200);
+    await c2.syncAccount({ cash: googol, research: googol, prestige: 4 });
+    const bigCall = calls.filter((call) => call.action === 'account.sync').pop();
+    assert.equal(bigCall.body.cash, googol, 'exact huge cash is sent as a decimal string');
+    assert.equal(bigCall.body.research, googol, 'exact huge research is sent as a decimal string');
+    assert.equal(c2.account.cash, googol, 'the saved account keeps the exact total');
 
     const board = await c2.fetchAccountBoard('prestige', 10);
     assert.equal(board[0].username, 'Mara');

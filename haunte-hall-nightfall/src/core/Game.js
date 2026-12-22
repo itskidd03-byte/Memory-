@@ -96,7 +96,7 @@ const NIGHT_LEN = 78;
 const MAX_SURVIVORS = 9;
 // When a player takes the hunter in Monster Mode, 8 AI survivors fill the dorm.
 const HUNTER_MODE_AI_SURVIVORS = 8;
-const newMatchStats = () => ({ nights: 0, kills: 0, bossKills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false, turretBuilt: false, noTurretNights: 0, earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 } });
+const newMatchStats = () => ({ nights: 0, kills: 0, bossKills: 0, built: 0, repairs: 0, scraps: 0, survivorKills: 0, doorBreaks: 0, blood: 0, playerGenerator: false, turretBuilt: false, noTurretNights: 0, earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 }, earnedBig: { cash: '0', scrap: '0', power: '0', gold: '0', research: '0' } });
 
 /** ISO 8601 UTC week label and a stable slot that changes every week. */
 function utcWeekInfo(now = new Date()) {
@@ -1176,25 +1176,37 @@ export class Game {
    * - lifetime career totals and the on-device local board (always, offline too)
    * - a validated online submission when the run had a server session
    */
-  _recordRunForLeaderboards(win, bankedResearch = 0) {
+  _recordRunForLeaderboards(win, bankedResearch = 0, bankedResearchBig = null) {
     if (this.mode === 'monster' || this.coopGuest) return null;
     const ms = this.matchStats || {};
     const earned = ms.earned || {};
+    const earnedBig = ms.earnedBig || {};
     const pts = (v) => {
       const n = Number(v) || 0;
       return n > 0 ? Big.from(n).floor().toString() : '0';
     };
+    const exact = (key) => {
+      if (earnedBig[key] === undefined || earnedBig[key] === null || earnedBig[key] === '') return pts(earned[key]);
+      try {
+        const b = Big.from(earnedBig[key]);
+        return b.sign > 0 ? b.floor().toString() : '0';
+      } catch { return pts(earned[key]); }
+    };
+    const researchText = (() => {
+      if (bankedResearchBig === null || bankedResearchBig === undefined || bankedResearchBig === '') return pts(bankedResearch);
+      try { const b = Big.from(bankedResearchBig); return b.sign > 0 ? b.floor().toString() : '0'; } catch { return pts(bankedResearch); }
+    })();
     const summary = {
       name: String(this.save?.data?.profile?.name || 'Survivor').slice(0, 24) || 'Survivor',
       character: this.survivorDef?.id || 'mara',
       nights: Math.max(0, Math.floor(Number(ms.nights) || 0)),
       kills: Math.max(0, Math.floor(Number(ms.kills) || 0)),
       bossKills: Math.max(0, Math.floor(Number(ms.bossKills) || 0)),
-      cash: pts(earned.cash),
-      scrap: pts(earned.scrap),
-      gold: pts(earned.gold),
-      electric: pts(earned.power),
-      research: pts(bankedResearch),
+      cash: exact('cash'),
+      scrap: exact('scrap'),
+      gold: exact('gold'),
+      electric: exact('power'),
+      research: researchText,
       playSeconds: Math.min(86400, Math.max(0, Math.round(Number(this.time) || 0))),
       prestige: typeof this.save?.prestigeLevel === 'number' ? this.save.prestigeLevel : 0,
       win: Boolean(win)
@@ -1785,22 +1797,34 @@ export class Game {
   accountProgress() {
     const s = this.save;
     if (!s) return { cash: 0, research: 0, prestige: 0 };
-    let cash = 0;
-    let research = 0;
+    const big = (v) => { try { const b = Big.from(v ?? 0); return b.sign < 0 ? Big.zero : b.floor(); } catch { return Big.zero; } };
+    let cashBig = Big.zero;
+    let researchBig = Big.zero;
+    try {
+      const c = s.careerStats?.() || {};
+      cashBig = big(c.cash);
+      researchBig = big(c.research);
+    } catch { /* fall back to the numeric stats below */ }
     try {
       const badges = s.badgeStats?.();
-      cash = badges ? badges.cashEarned : s.stats?.cashEarned;
-      research = badges ? badges.researchEarned : s.stats?.researchEarned;
-    } catch {
-      cash = s.stats?.cashEarned;
-      research = s.stats?.researchEarned;
-    }
+      if (badges) {
+        cashBig = Big.max(cashBig, big(badges.cashEarned));
+        researchBig = Big.max(researchBig, big(badges.researchEarned));
+      } else {
+        cashBig = Big.max(cashBig, big(s.stats?.cashEarned));
+        researchBig = Big.max(researchBig, big(s.stats?.researchEarned));
+      }
+    } catch { /* keep the exact career totals */ }
+    const out = (b) => {
+      const safe = b.toBigIntSafe();
+      return Big.compare(b, Big.from(safe)) === 0 ? Number(safe) : b.toString();
+    };
     const prestige = typeof s.prestigeLevel === 'number'
       ? s.prestigeLevel
       : (Number(s.data?.prestige?.level) || 0);
     return {
-      cash: Math.max(0, Math.floor(Number(cash) || 0)),
-      research: Math.max(0, Math.floor(Number(research) || 0)),
+      cash: out(cashBig),
+      research: out(researchBig),
       prestige: Math.max(0, Math.floor(Number(prestige) || 0))
     };
   }
@@ -2810,6 +2834,7 @@ export class Game {
     if (this.resources?.set) this.resources.set('research', 0);
     else this.resources.research = 0;
     this._bankedResearch = 0;
+    this._bankedResearchBig = gainBig.sign > 0 ? gainBig.toStorage() : '0';
     if (gainBig.sign > 0) {
       const gainNum = gainBig.toNumber();
       const arg = Number.isSafeInteger(gainNum) ? gainNum : gainBig.toStorage();
@@ -2836,8 +2861,10 @@ export class Game {
     // Gladiator ore still respects the room storage limit.
     const oreCap = key === 'ore' && this.gladiator ? this.playerRoom?.storage : null;
     let delta = 0;
+    let deltaBig = Big.zero;
     if (this.resources instanceof Wallet) {
-      const d = this.resources.add(key, gain, oreCap ? Big.from(oreCap) : null).toNumber();
+      deltaBig = this.resources.add(key, gain, oreCap ? Big.from(oreCap) : null);
+      const d = deltaBig.toNumber();
       delta = Number.isFinite(d) ? d : 0;
     } else {
       const cur = Number(this.resources[key]) || 0;
@@ -2845,13 +2872,20 @@ export class Game {
       if (oreCap) next = Math.min(oreCap, next);
       this.resources[key] = next;
       delta = next - cur;
+      try { deltaBig = Big.from(delta); } catch { deltaBig = Big.zero; }
     }
-    if (delta > 0) {
+    if (delta > 0 || deltaBig.sign > 0) {
       if (key === 'cash') this.save?.addStat?.('cashEarned', delta);
       const ms = this.matchStats;
       if (ms) {
         if (!ms.earned) ms.earned = { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 };
         if (key in ms.earned) ms.earned[key] += delta;
+        if (!ms.earnedBig) ms.earnedBig = { cash: '0', scrap: '0', power: '0', gold: '0', research: '0' };
+        if (deltaBig.sign > 0 && ms.earnedBig[key] !== undefined) {
+          let prev = Big.zero;
+          try { prev = Big.from(ms.earnedBig[key] ?? 0); } catch { prev = Big.zero; }
+          ms.earnedBig[key] = prev.add(deltaBig).toStorage();
+        }
       }
     }
     if (key === 'research' && this.gladiator && this.save?.data?.gladiator) {
@@ -7422,7 +7456,7 @@ export class Game {
     if (!isMonster) {
       // Kept run research (10%, or 100% at Prestige 6+) goes to the home-screen skill tree. Dying or quitting banks it too.
       bankedResearch = this.bankRunResearch();
-      this._recordRunForLeaderboards(Boolean(win), bankedResearch);
+      this._recordRunForLeaderboards(Boolean(win), bankedResearch, this._bankedResearchBig || null);
       // At Prestige 3+ run Academy levels become permanent base stats, and the next run can buy again.
       keptAcademy = this.keepAcademyBase();
       if (!isGladiator) {

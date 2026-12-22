@@ -32,6 +32,19 @@ function plainDigits(v, maxDigits = 60) {
   } catch { return '0'; }
 }
 
+/** Exact lifetime total for accounts: a number while safe, else a plain digit string. */
+function exactTotal(v) {
+  try {
+    if (v === null || v === undefined || v === '') return 0;
+    const b = Big.from(v);
+    if (b.sign <= 0) return 0;
+    const f = b.floor();
+    if (Big.compare(f, Big.from(9007199254740991)) <= 0) return f.toNumber();
+    const s = f.toString();
+    return /^\d+$/.test(s) && s.length <= 220 ? s : 0;
+  } catch { return 0; }
+}
+
 function plainCount(v, max = 1000000000) {
   const n = Math.floor(Number(v) || 0);
   if (!Number.isFinite(n) || n < 0) return 0;
@@ -333,8 +346,8 @@ export class OnlineClient {
       return {
         username,
         token,
-        cash: Math.max(0, Number(data?.cash) || 0),
-        research: Math.max(0, Number(data?.research) || 0),
+        cash: exactTotal(data?.cash),
+        research: exactTotal(data?.research),
         prestige: Math.max(0, Number(data?.prestige) || 0)
       };
     } catch { return null; }
@@ -347,8 +360,8 @@ export class OnlineClient {
     this.account = {
       username: String(account.username),
       token: String(token),
-      cash: Math.max(0, Number(account.cash) || 0),
-      research: Math.max(0, Number(account.research) || 0),
+      cash: exactTotal(account.cash),
+      research: exactTotal(account.research),
       prestige: Math.max(0, Number(account.prestige) || 0)
     };
     this._store(ACCOUNT_SLOT, JSON.stringify(this.account));
@@ -927,8 +940,8 @@ export class OnlineClient {
   async syncAccount(progress = {}) {
     const cur = this.account;
     if (!cur?.token) return null;
-    const cash = Math.max(0, Math.floor(Number(progress.cash) || 0));
-    const research = Math.max(0, Math.floor(Number(progress.research) || 0));
+    const cash = exactTotal(progress.cash);
+    const research = exactTotal(progress.research);
     const prestige = Math.max(0, Math.floor(Number(progress.prestige) || 0));
     const res = await this.call('account.sync', { token: cur.token, cash, research, prestige });
     this._setAccount(cur.token, res.account);

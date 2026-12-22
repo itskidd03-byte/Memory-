@@ -3,7 +3,7 @@
  * screen. No DOM access here: UI.js injects the HTML into #leaderboard-body
  * and binds clicks by delegation with the data-lb-* attributes produced here.
  */
-import { formatBig } from '../core/BigNum.js';
+import { Big, formatBig } from '../core/BigNum.js';
 
 export const LEADERBOARD_CATEGORIES = [
   { id: 'overall', label: 'OVERALL RANKING', short: 'OVERALL', group: 'overall' },
@@ -72,6 +72,16 @@ export function formatCategoryScore(category, value) {
   return formatBig(value);
 }
 
+/** Exact grouped digits for the score tooltip (for example 9,000,000,000,000,000). */
+export function exactScoreText(category, value) {
+  if (category === 'playtime') return formatPlaytime(value);
+  try {
+    const b = Big.from(value ?? 0);
+    if (b.sign <= 0) return '0';
+    return b.floor().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  } catch { return '0'; }
+}
+
 /** Deterministic color (hsl string) for a username or character id. */
 export function avatarColor(name) {
   const s = String(name || 'survivor');
@@ -122,7 +132,7 @@ function podiumSlot(entry, rank, category) {
     ${avatarHtml(entry)}
     <span class="lb-podium-name"><b>${esc(entry.username)}</b>${entry.you ? ' <em>(you)</em>' : ''}</span>
     <span class="lb-char">${esc(characterName(entry.character))}</span>
-    <span class="lb-podium-score">${esc(formatCategoryScore(category, entry.score))}</span>
+    <span class="lb-podium-score" title="${esc(exactScoreText(category, entry.score))}">${esc(formatCategoryScore(category, entry.score))}</span>
     ${movementHtml(entry.movement)}
   </div>`;
 }
@@ -151,7 +161,7 @@ function rowHtml(entry, category, extra = '') {
     ${movementHtml(entry?.movement)}
     ${avatarHtml(entry || {})}
     <span class="lb-who"><b class="lb-name">${esc(entry?.username)}</b>${entry?.you ? ' <em>(you)</em>' : ''} <span class="lb-char">${esc(characterName(entry?.character))}</span> ${badgesHtml(entry || {})}</span>
-    <b class="lb-score">${esc(formatCategoryScore(category, entry?.score))}</b>
+    <b class="lb-score" title="${esc(exactScoreText(category, entry?.score))}">${esc(formatCategoryScore(category, entry?.score))}</b>
   </div>`;
 }
 
@@ -283,7 +293,7 @@ function onlineAccountHtml(state, category) {
       <span class="lb-me-rank">${esc(rankText)}</span>
       ${avatarHtml(me)}
       <span class="lb-who"><b class="lb-name">${esc(me.username || state.account.username)}</b> <em>(you)</em> <span class="lb-char">${esc(characterName(me.character))}</span> ${badgesHtml(me)}</span>
-      <span class="lb-me-score"><b>${esc(formatCategoryScore(category, me.score))}</b>${movementHtml(me.movement)}</span>
+      <span class="lb-me-score"><b title="${esc(exactScoreText(category, me.score))}">${esc(formatCategoryScore(category, me.score))}</b>${movementHtml(me.movement)}</span>
     </div>
     ${statGridHtml(me.stats)}
     ${milestonesHtml(me)}

@@ -10,8 +10,9 @@ other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
   `hauntehall_run_tokens`, `hauntehall_feedback`, `hauntehall_usage`,
   `hauntehall_accounts`, `hauntehall_profiles`, `hauntehall_profile_ranks`,
   `hauntehall_sessions`, `hauntehall_milestones`
-- **View (1):** `public.hauntehall_profiles_text` (exact decimal strings for the
-  big numeric leaderboard columns).
+- **Views (2):** `public.hauntehall_profiles_text` and
+  `public.hauntehall_accounts_text` (exact decimal strings for the big numeric
+  leaderboard and account columns).
 - **Functions (4):** `public.hauntehall_credit_run`, `hauntehall_overall_scores`,
   `hauntehall_overall_board`, `hauntehall_overall_rank`.
 - **Migrations:**
@@ -25,6 +26,8 @@ other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
   [`0005_hauntehall_accounts_research.sql`](../supabase/migrations/0005_hauntehall_accounts_research.sql)
   and
   [`0006_hauntehall_leaderboard.sql`](../supabase/migrations/0006_hauntehall_leaderboard.sql)
+  and
+  [`0007_hauntehall_exact_totals.sql`](../supabase/migrations/0007_hauntehall_exact_totals.sql)
 - **Function source:** [`supabase/functions/hauntehall-api/index.ts`](../supabase/functions/hauntehall-api/index.ts)
 
 All thirteen tables have RLS enabled with no anon/authenticated grants. Only the
@@ -121,10 +124,11 @@ player key; the raw key never leaves the server.
 - The board totals cover **regular modes** (not Gladiator): **money made**
   (lifetime cash earned through all prestiges, from the badge stats),
   **research points** (lifetime research banked through all prestiges) and
-  **prestige level**. The game syncs the totals on login, sign-up, run end,
+  **  prestige level**. The game syncs the totals on login, sign-up, run end,
   co-op guest run end, quitting a run and prestige; **SYNC SCORE** sends them
-  at any time. The server stores the higher of the saved and sent values, so a
-  total never goes down.
+  at any time. Totals are exact decimal strings above 2^53, so Googol-scale
+  amounts keep every digit. The server stores the higher of the saved and sent
+  values, so a total never goes down.
 - **PROFILE** shows your account and your base stats. When you are logged out,
   it has the **LOG IN** and **CREATE ACCOUNT** options. When you are logged in,
   it shows your username, money made, research points and prestige, with
@@ -170,7 +174,10 @@ player key; the raw key never leaves the server.
 - **Legacy accounts.** On migration, every existing account is seeded once
   into `hauntehall_profiles` with its old `cash_total`, `research_total` and
   `prestige` (and `lifetime_currency = cash_total`) and `legacy = true`. These
-  grandfathered totals stay on the board and keep their place; new ranking
+  grandfathered totals stay on the board and keep their place. `account.sync`
+  updates the cash, research and prestige of a legacy profile with the higher
+  exact lifetime totals from the game, so the board shows the real Googol-scale
+  amount. Verified profiles are never changed by `account.sync`; new ranking
   growth still comes only from verified runs. `verified` turns true after the
   first verified run. Players without an account play and save locally and
   appear only on the device-local board.
@@ -273,10 +280,10 @@ from several hosts. Requests larger than 220 KB are rejected.
 | `account.register` | `username, password, cash?, research?, prestige?` | Creates an account; username 3-20 chars, unique (case-insensitive); password 6-72 chars; blocked usernames rejected; max 6 sign-up tries per username per hour; returns `{ ok, token, account, expiresAt }` |
 | `account.login` | `username, password` | Returns `{ ok, token, account, expiresAt }`; a new login closes the old token; wrong details return 401; max 12 tries per username per minute |
 | `account.me` | `token` | Returns the signed-in account and its saved scores |
-| `account.sync` | `token, cash, research, prestige` | Stores the higher of saved and sent lifetime cash, research and prestige; max 60 syncs per minute; returns the account |
+| `account.sync` | `token, cash, research, prestige` | Stores the higher of saved and sent lifetime cash, research and prestige (exact decimal strings up to 220 digits); also updates the higher exact totals on a legacy leaderboard profile, never on a verified profile; max 60 syncs per minute; returns the account |
 | `account.logout` | `token` | Closes the active session token |
 | `account.delete` | `token, password` | Deletes the account and its public board row |
-| `account.board` | `sort?, limit?` | Public top accounts; `sort`: `cash` (default), `research` or `prestige`; limit 1-25; returns `{ ok, sort, accounts: [{ rank, username, cash, research, prestige }] }` |
+| `account.board` | `sort?, limit?` | Public top accounts; `sort`: `cash` (default), `research` or `prestige`; limit 1-25; returns `{ ok, sort, accounts: [{ rank, username, cash, research, prestige }] }`; big totals are exact decimal strings |
 | `progress.start` | `token, mode, mapId, survivorId?, character?` | Starts a server-validated run session for the global leaderboard; `mode`: `solo`, `endless` or `daily`; `mapId` known dorm; `survivorId`/`character` known survivor; max 60 sessions per account per hour; returns `{ ok, sessionId, startedAt, expiresAt, minSecondsPerNight: 20 }`. Requires a login token. |
 | `progress.submit` | `token, sessionId, mode, mapId, survivorId?, character?, nights, kills, bossKills, cash, scrap, gold, electric, research, playSeconds, win` | Posts one finished run's deltas for the matching open session; currency values are non-negative decimal strings; run data must match the session; every value is capped by elapsed wall-clock time (see Global leaderboard above); over-cap runs return `{ ok: true, verified: false, flagged: true, reasons, credited: null }` and add nothing; a session can be posted once; verified runs return `{ ok: true, verified: true, flagged: false, credited, profile, session }`; max 60 submits per account per hour |
 | `progress.prestige` | `token, prestige` | Sets a higher prestige on the verified profile only when `prestige × 10^13` ≤ lifetime research; returns `{ ok, verified, profile, reason? }` |

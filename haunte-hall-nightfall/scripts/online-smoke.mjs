@@ -225,6 +225,15 @@ try {
   const prestigeBoard = await post('account.board', { sort: 'prestige', limit: 25 });
   check(prestigeBoard.accounts.every((r, i, a) => i === 0 || a[i - 1].prestige >= r.prestige), 'public prestige board is ordered by prestige');
   check(prestigeBoard.sort === 'prestige', 'public prestige board reports its sort');
+  const hugeCash = '9' + '0'.repeat(150);
+  const hugeResearch = '1' + '2'.repeat(120);
+  const hugeSync = await post('account.sync', { token: acctLogin.token, cash: hugeCash, research: hugeResearch, prestige: 2 });
+  check(hugeSync.ok && hugeSync.account.cash === hugeCash && hugeSync.account.research === hugeResearch, 'score sync keeps exact Googol-scale totals');
+  const hugeMe = await post('account.me', { token: acctLogin.token });
+  check(hugeMe.ok && hugeMe.account.cash === hugeCash && hugeMe.account.research === hugeResearch, 'account.me keeps exact Googol-scale totals');
+  const hugeBoard = await post('account.board', { sort: 'cash', limit: 25 });
+  const hugeRow = hugeBoard.accounts.find((r) => r.username === acctName);
+  check(hugeRow && hugeRow.cash === hugeCash && hugeRow.research === hugeResearch, 'public board keeps exact Googol-scale totals');
   await mustFail('account.sync', { token: '0'.repeat(64), cash: 1, research: 1, prestige: 1 }, 'score sync with a bad token is rejected', /Login expired/);
   const loggedOut = await post('account.logout', { token: acctLogin.token });
   check(loggedOut.ok, 'account logout closes the session');
