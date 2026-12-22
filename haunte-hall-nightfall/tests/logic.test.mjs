@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 import {
-  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP
+  clamp, lerp, doublingCost, fmt, fmtTime, makeRng, seedFromString, circleRectOverlap, CURRENCY_CAP, CURRENCY_CAP_BIG
 } from '../src/core/utils.js';
 import {
   STRUCTURES, BUILD_ORDER, MAPS, MONSTERS, SURVIVORS, WAYNE, SHAWN, TIFF, JESS, MUTATIONS, MUTATION_CHAINS, ABILITIES,
@@ -34,7 +34,7 @@ import {
 } from '../src/core/Prestige.js';
 import { UPDATE_MANIFEST_URL, isNewerVersion, resolveUpdateParts, checkForUpdate } from '../src/core/Updater.js';
 import * as content from '../src/data/content.js';
-import { ACADEMY_UPGRADES, ACADEMY_BY_ID, ACADEMY_ARMOR_CAP, ACADEMY_KEEP_PRESTIGE, FIRE_RATE_MIN_FACTOR, FIRE_RATE_MIN_SECONDS, sanitizeAcademy, sanitizeAcademyBase, academyLevel, academyBaseLevel, academyCost, academyLock, academyBonuses, canBuyAcademyUpgrade, buyAcademyUpgrade, mergeAcademyBase, runResearchBanked } from '../src/data/academy.js';
+import { ACADEMY_UPGRADES, ACADEMY_BY_ID, ACADEMY_ARMOR_CAP, ACADEMY_KEEP_PRESTIGE, RESEARCH_FULL_KEEP_PRESTIGE, FIRE_RATE_MIN_FACTOR, FIRE_RATE_MIN_SECONDS, sanitizeAcademy, sanitizeAcademyBase, academyLevel, academyBaseLevel, academyCost, academyLock, academyBonuses, canBuyAcademyUpgrade, buyAcademyUpgrade, mergeAcademyBase, runResearchBanked, runResearchKeep } from '../src/data/academy.js';
 import { GLADIATOR_STRUCTURES, GLADIATOR_ROOM_LEVELS, STANDARD_MAX_WAVES, GLADIATOR_VARIANTS, ARENA, gladiatorWaveCount, gladiatorWaveScale, gladiatorWaveReward, gladiatorKillReward, gladiatorCanBuild, gladiatorStructureLock, gladiatorRoomDef, gladiatorRoomCost, gladiatorEnemyRoomTier, gladiatorStartBonus, GLADIATOR_DEFAULT_SAVE, pickGladiatorDefs } from '../src/data/gladiator.js';
 
 
@@ -59,8 +59,9 @@ test('format helpers', () => {
   assert.equal(fmt(250000), '250K');
   assert.equal(fmt(2.5e6), '2.5M');
   assert.equal(fmt(3.2e9), '3.2B');
-  assert.equal(fmt(CURRENCY_CAP), '1 Googol');
-  assert.equal(CURRENCY_CAP, 1e100);
+  assert.equal(fmt(CURRENCY_CAP), '999.99B Googol');
+  assert.ok(CURRENCY_CAP_BIG.gt('1e100'));
+  assert.equal(CURRENCY_CAP_BIG.sub('999999999999e100').toString(), '1000000');
   assert.equal(fmtTime(65), '1:05');
   assert.equal(fmtTime(9), '9s');
 });
@@ -1596,18 +1597,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.7.0 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.7.1 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.7.0');
+  assert.equal(pkg.version, '1.7.1');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+66/);
-  assert.match(gradle, /versionName\s+"1\.7\.0"/);
+  assert.match(gradle, /versionCode\s+67/);
+  assert.match(gradle, /versionName\s+"1\.7\.1"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.7.0'));
-  assert.ok(html.includes('HAUNTE HALL v1.7.0'));
+  assert.ok(html.includes('v1.7.1'));
+  assert.ok(html.includes('HAUNTE HALL v1.7.1'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
@@ -1670,7 +1671,7 @@ test('powered structures spend player power once and enemy-Wayne rooms do not fr
   assert.equal(spent, 2.5, 'enemy Wayne rooms fire without draining player power');
 });
 
-test('quitting or dying banks 10% of run research points once', () => {
+test('quitting or dying banks the kept share of run research points once', () => {
   let added = 0, saves = 0;
   const save = { addResearch(n) { added += n; return n; }, save() { saves++; } };
   const base = {
@@ -1707,6 +1708,15 @@ test('quitting or dying banks 10% of run research points once', () => {
   assert.equal(dead.resources.research, 0);
   assert.equal(dead.world.rooms[0].ownerDead, true);
   assert.equal(dead.world.rooms[1].ownerDead, undefined);
+
+  // Prestige 6 and above keeps all unspent run research.
+  added = 0;
+  const full = {
+    ...base, _researchBanked: false, resources: { research: 128.8 },
+    save: { ...save, data: { prestige: { level: 6 } } }
+  };
+  assert.equal(full.bankRunResearch(), 128, 'keeps 100% of 128 run research at Prestige 6');
+  assert.equal(full.resources.research, 0);
 });
 
 test('Gladiator pending research survives a full reload and banks at run end', () => {
@@ -3650,10 +3660,15 @@ test('Prestige 3 Academy base stats stack each run and each run can buy again', 
 
 test('run research keeps 10% and echoes are 10% of run XP', () => {
   assert.equal(ACADEMY_KEEP_PRESTIGE, 3);
+  assert.equal(RESEARCH_FULL_KEEP_PRESTIGE, 6);
+  assert.equal(runResearchKeep(5), 0.1);
+  assert.equal(runResearchKeep(6), 1);
   assert.equal(runResearchBanked(0), 0);
   assert.equal(runResearchBanked(9.9), 0);
   assert.equal(runResearchBanked(10), 1);
   assert.equal(runResearchBanked(527.8), 52);
+  assert.equal(runResearchBanked(527.8, 5), 52);
+  assert.equal(runResearchBanked(527.8, 6), 527);
   const game = readFileSync(new URL('../src/core/Game.js', import.meta.url), 'utf8');
   assert.match(game, /const ECHO_XP_SHARE = 0\.10;/);
   assert.ok(!/Math\.round\(xp \* 0\.25\)/.test(game), 'old 25% echo payout is gone');

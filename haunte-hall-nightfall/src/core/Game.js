@@ -23,7 +23,7 @@ import { TILE } from '../core/Assets.js';
 import { applyControlLayout } from '../core/ControlLayout.js';
 import { SURVIVOR_ABILITY_INFO, SKILL_ABILITY_IDS, SHOP_ABILITY_IDS, MYTHIC_ABILITY_IDS } from '../core/SkillTree.js';
 import { prestigeLevel, prestigeDurationMult, prestigeCooldownMult, prestigeCharMult, prestigeMythicMult, prestigeShopMult, prestigeMoneyMult } from '../core/Prestige.js';
-import { clamp, damp, dist, lerp, CURRENCY_CAP } from '../core/utils.js';
+import { clamp, damp, dist, lerp, CURRENCY_CAP, CURRENCY_CAP_BIG } from '../core/utils.js';
 import { Wallet } from './Wallet.js';
 import { Big } from './BigNum.js';
 import { currencyMultiplier, multiplierBreakdown, multiplierLabel, CURRENCY_RESOURCE_KEYS, productionDoublers } from './Multipliers.js';
@@ -42,7 +42,7 @@ import {
 } from '../data/gladiator.js';
 import {
   sanitizeAcademy, sanitizeAcademyBase, academyBonuses, academyUpgradeInfo, buyAcademyUpgrade,
-  mergeAcademyBase, runResearchBanked, ACADEMY_KEEP_PRESTIGE
+  mergeAcademyBase, runResearchBanked, runResearchKeep, ACADEMY_KEEP_PRESTIGE
 } from '../data/academy.js';
 
 /** Share of run XP paid as echoes when a match ends. */
@@ -601,7 +601,7 @@ export class Game {
       // Gladiator starts with 500 cash plus a non-draining bank bonus and keeps saved ore.
       const gs = this.save.data.gladiator;
       // Bank any pending research left by an app close before this new run starts.
-      const pending = runResearchBanked(gs.pendingResearch);
+      const pending = runResearchBanked(gs.pendingResearch, prestigeLevel(this.save));
       if (pending > 0) {
         this.save.addResearch?.(pending);
         gs.pendingResearch = 0;
@@ -645,7 +645,7 @@ export class Game {
       this.resources.mul('scrap', this.difficulty.scarcity);
       this.resources.roundInt('scrap');
     }
-    this.resources.clampAll(0, CURRENCY_CAP);
+    this.resources.clampAll(0, CURRENCY_CAP_BIG);
     this.monsters = [];
     this.corpses = [];
     this.aiSurvivors = [];
@@ -1064,7 +1064,7 @@ export class Game {
       p.room = this.playerRoom;
       p.mesh?.position?.set(p.x, 0, p.z);
     }
-    this.resources = Wallet.from(snap.resources || {}).clampAll(0, CURRENCY_CAP);
+    this.resources = Wallet.from(snap.resources || {}).clampAll(0, CURRENCY_CAP_BIG);
     this.blood = Math.max(0, Number(snap.blood) || 0);
     this.matchStats = { ...this.matchStats, ...(snap.matchStats || {}) };
     this.monsterKillBuffs = snap.monsterKillBuffs && typeof snap.monsterKillBuffs === 'object' ? { ...snap.monsterKillBuffs } : {};
@@ -2793,25 +2793,26 @@ export class Game {
     return TIFF.damageMult * charMultFor(this, 'tiff');
   }
 
-  /** Save 10% of this match's unspent research once. Quitting, dying and match end all call it. */
+  /** Save the kept share of this match's unspent research once: 10%, or 100% at Prestige 6+. */
   bankRunResearch() {
     if (!this.resources || this.mode === 'monster' || this.coopGuest) return 0;
     if (this._researchBanked) return this._bankedResearch || 0;
     this._researchBanked = true;
-    // 10% of the exact run research, rounded down, keeps every digit for huge values.
+    // Exact share of the run research, rounded down, keeps every digit for huge values.
     let runResearch;
     try {
       runResearch = this.resources?.getBig
         ? this.resources.getBig('research')
         : Big.from(this.resources?.research ?? 0);
     } catch { runResearch = Big.zero; }
-    const gainBig = runResearch.floor().divNum(10, 0).floor();
+    const fullKeep = runResearchKeep(prestigeLevel(this.save)) >= 1;
+    const gainBig = fullKeep ? runResearch.floor() : runResearch.floor().divNum(10, 0).floor();
     if (this.resources?.set) this.resources.set('research', 0);
     else this.resources.research = 0;
     this._bankedResearch = 0;
     if (gainBig.sign > 0) {
       const gainNum = gainBig.toNumber();
-      const arg = Number.isFinite(gainNum) ? gainNum : gainBig.toStorage();
+      const arg = Number.isSafeInteger(gainNum) ? gainNum : gainBig.toStorage();
       const added = Number(this.save?.addResearch?.(arg)) || 0;
       this._bankedResearch = Math.max(0, Math.round(Number.isFinite(added) ? added : 0));
       this.save?.save?.();
@@ -2831,10 +2832,12 @@ export class Game {
     if (!this.resources) return 0;
     let gain = Number(amount) || 0;
     if (gain > 0) gain *= (this.resourceGainMult?.(key) ?? 1);
-    const cap = key === 'ore' && this.gladiator ? (this.playerRoom?.storage || CURRENCY_CAP) : CURRENCY_CAP;
+    const oreCap = key === 'ore' && this.gladiator ? this.playerRoom?.storage : null;
+    const cap = oreCap || CURRENCY_CAP;
+    const capBig = oreCap ? Big.from(oreCap) : CURRENCY_CAP_BIG;
     let delta = 0;
     if (this.resources instanceof Wallet) {
-      const d = this.resources.add(key, gain, cap).toNumber();
+      const d = this.resources.add(key, gain, capBig).toNumber();
       delta = Number.isFinite(d) ? d : 0;
     } else {
       const cur = Number(this.resources[key]) || 0;
@@ -7404,7 +7407,7 @@ export class Game {
     let bankedResearch = 0;
     let keptAcademy = 0;
     if (!isMonster) {
-      // 10% of unspent run research goes to the home-screen skill tree. Dying or quitting banks it too.
+      // Kept run research (10%, or 100% at Prestige 6+) goes to the home-screen skill tree. Dying or quitting banks it too.
       bankedResearch = this.bankRunResearch();
       this._recordRunForLeaderboards(Boolean(win), bankedResearch);
       // At Prestige 3+ run Academy levels become permanent base stats, and the next run can buy again.
@@ -7607,7 +7610,8 @@ export class Game {
 
     const rewards = [`+${xp} XP`, `+${Math.round(xp * ECHO_XP_SHARE)} echoes`];
     for (const r of expRewards) if (r) rewards.push(r);
-    if (bankedResearch > 0) rewards.push(`+${bankedResearch} research banked (10% of run research)`);
+    const researchKeepPct = Math.round(runResearchKeep(prestigeLevel(s)) * 100);
+    if (bankedResearch > 0) rewards.push(`+${bankedResearch} research banked (${researchKeepPct}% of run research)`);
     if (keptAcademy > 0) rewards.push(`+${keptAcademy} Academy levels kept as permanent base`);
     const bankPct = Math.round((s.skillLevel?.('banking') || 0) * 5);
     if (!isMonster && bankPct > 0) rewards.push(`Bank keeps ${bankPct}% for next run`);
@@ -7619,8 +7623,8 @@ export class Game {
       rewards.push(`Gladiator room saved: ${gladiatorRoomDef(this.playerRoom?.roomLevel || 0).name}`);
       if (this.gladiator.kills) rewards.push(`${this.gladiator.kills} enemies defeated`);
       rewards.push(prestigeLevel(s) >= ACADEMY_KEEP_PRESTIGE
-        ? '10% of unspent research is banked. Academy levels are kept as permanent base.'
-        : '10% of unspent research is banked. Academy upgrades last for this run only.');
+        ? `${researchKeepPct}% of unspent research is banked. Academy levels are kept as permanent base.`
+        : `${researchKeepPct}% of unspent research is banked. Academy upgrades last for this run only.`);
     }
     if (isExpedition) rewards.push(win ? `Expedition extracted at depth ${this.expedition?.depth || 0}` : 'Expedition lost · permanent research, lore and mastery kept');
     else if (isBossRush) rewards.push(win ? `${this.bossRush?.tier?.name || 'Boss Rush'} cleared in ${this.bossRush?.elapsed || 0}s` : `${this.bossRush?.defeated || 0} bosses defeated`);

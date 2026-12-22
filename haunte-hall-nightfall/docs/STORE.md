@@ -304,6 +304,26 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.7.1
+
+- Version 1.7.1 (`versionCode 67`). Signed files:
+  `builds/android/HaunteHall-1.7.1-release.aab` (SHA-256
+  `6bed25a373b8bfafa1df207e863fd84ec0ead1839b0e5d7ee46f27dd0a6f91d4`,
+  151,289,244 bytes) and `builds/android/HaunteHall-1.7.1-release.apk`
+  (SHA-256 `c7b62f5a62aa6fe2e5fa901a2fe879b0147b3900760c7ff23cb9d9b7b2719b58`,
+  157,188,540 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-CNNdjGRU.js` and `assets/index-Bj4G3ggH.css`.
+- **Resource cap:** cash, scrap, electric, gold, ore and research now cap at
+  999,999,999,999 Googols + 1,000,000 instead of 1 Googol. The old save limit
+  and run restore limit use the same new cap.
+- **Prestige 6+ research:** from Prestige 6 and above, 100% of unspent run
+  research is banked at run end. Below Prestige 6 it is still 10%. This also
+  applies to Gladiator pending research on load.
+- Checks: 243 tests pass; `npm run verify` passes. The Android build was not
+  tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.7.0
 
 - Version 1.7.0 (`versionCode 66`). Signed files:
@@ -901,7 +921,13 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   the global leaderboard, big-number currency, permanent ×2 doublers and
   Shawn's ×2 stack. It has tests and API smoke checks but was not tested on
   the emulator or a real phone. The live site serves the 1.7.0 build, split
-  APK parts and `update.json`.
+  APK parts and `update.json`. The 1.7.1 build is
+  `builds/android/HaunteHall-1.7.1-release.aab` and
+  `builds/android/HaunteHall-1.7.1-release.apk` (`versionCode 67`); it raises
+  the shared resource cap to 999,999,999,999 Googols + 1,000,000 and makes
+  Prestige 6+ bank 100% of unspent run research. It has tests but was not
+  tested on the emulator or a real phone. The live site serves the 1.7.1 build,
+  split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

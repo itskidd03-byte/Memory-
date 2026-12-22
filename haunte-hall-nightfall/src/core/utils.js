@@ -1,9 +1,11 @@
 /** Small math and helper utilities used across the game. */
-import { formatBig } from './BigNum.js';
+import { Big, formatBig } from './BigNum.js';
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-/** Most any resource can reach: one googol (1 followed by 100 zeros). This is a practical no-cap limit. */
-export const CURRENCY_CAP = 1e100;
+/** Most any resource can reach: 999,999,999,999 Googols + 1,000,000. */
+export const CURRENCY_CAP_BIG = Big.from('999999999999e100').add(1000000);
+/** Numeric view of the cap for simple comparisons. Exact code uses CURRENCY_CAP_BIG. */
+export const CURRENCY_CAP = CURRENCY_CAP_BIG.toNumber();
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
 export const smooth = (t) => t * t * (3 - 2 * t);

@@ -223,11 +223,12 @@ function sanitize(raw) {
   // Academy run levels are never loaded from the profile. Only Prestige 3+ keeps a base.
   delete out.academy;
   out.gladiator = sanitizeGladiator(raw.gladiator);
+  out.prestige = sanitizePrestige(raw.prestige);
   out.story = sanitizeStory(raw.story);
   out.expansion = sanitizeExpansion(raw.expansion);
-  // Pending Gladiator research survives an app close: bank 10% of it on load.
+  // Pending Gladiator research survives an app close: bank it on load.
   if (out.gladiator.pendingResearch > 0) {
-    out.currency.research = bigAdd(out.currency.research, runResearchBanked(out.gladiator.pendingResearch));
+    out.currency.research = bigAdd(out.currency.research, runResearchBanked(out.gladiator.pendingResearch, out.prestige.level));
     out.gladiator.pendingResearch = 0;
   }
   const rawShop = raw.shop && typeof raw.shop === 'object' ? raw.shop : {};
@@ -246,7 +247,6 @@ function sanitize(raw) {
     }
   }
   out.shop = { owned: shopOwnedList, counts: shopCounts };
-  out.prestige = sanitizePrestige(raw.prestige);
   out.academyBase = out.prestige.level >= ACADEMY_KEEP_PRESTIGE ? sanitizeAcademyBase(raw.academyBase) : sanitizeAcademyBase({});
   // Permanent skill base ranks only exist from Prestige 4 and above.
   out.skillBase = out.prestige.level >= SKILL_KEEP_PRESTIGE ? sanitizeSkillBase(raw.skillBase) : sanitizeSkillBase({});

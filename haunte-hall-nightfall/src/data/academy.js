@@ -4,7 +4,7 @@
  * Costs double each level. Run levels reset when a new run starts.
  * At Prestige 3 and above, run levels are added to a permanent base at run end,
  * and each new run can buy Academy levels again on top of that base.
- * Only 10% of unspent run research is banked into the profile.
+ * 10% of unspent run research is banked into the profile, or 100% at Prestige 6+.
  */
 import { clamp } from '../core/utils.js';
 
@@ -56,6 +56,8 @@ export const ACADEMY_ARMOR_CAP = 0.8;
 export const ACADEMY_KEEP_PRESTIGE = 3;
 /** Upper bound for permanent base levels per upgrade (base can pass the run cap). */
 export const ACADEMY_BASE_MAX = 9999;
+/** Prestige level that keeps all unspent run research at run end. */
+export const RESEARCH_FULL_KEEP_PRESTIGE = 6;
 /** Share of unspent run research that is banked into the profile at run end. */
 export const RUN_RESEARCH_KEEP = 0.10;
 
@@ -101,10 +103,16 @@ export function mergeAcademyBase(currentBase, runLevels) {
   return { base, added };
 }
 
-/** Research points kept from a run: 10% of unspent run research, rounded down. */
-export function runResearchBanked(runResearch) {
+/** Share kept from a run: 100% at Prestige 6 and above, otherwise 10%. */
+export function runResearchKeep(prestigeLevel = 0) {
+  const level = Math.max(0, Math.floor(Number(prestigeLevel) || 0));
+  return level >= RESEARCH_FULL_KEEP_PRESTIGE ? 1 : RUN_RESEARCH_KEEP;
+}
+
+/** Research points kept from a run, rounded down. */
+export function runResearchBanked(runResearch, prestigeLevel = 0) {
   const raw = Math.max(0, Number(runResearch) || 0);
-  return Math.floor(raw * RUN_RESEARCH_KEEP);
+  return Math.floor(raw * runResearchKeep(prestigeLevel));
 }
 
 /** Read one run's Academy levels. Accepts a run state or a plain levels object. */
