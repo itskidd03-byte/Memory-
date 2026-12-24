@@ -895,8 +895,8 @@ export class Player {
     this.berserkUntil = 0;
     const wayneSpeed = this._isWayne ? WAYNE.speedMult : 1;
     const agility = (1 + skill('agility') * 0.03) * (1 + buff('speed'));
-    // Foot speed uses prestige and mastery only, capped so the player never outruns collision.
-    const footMult = Math.max(0.4, Math.min(2.4, this.baseCharMult));
+    // Foot speed uses prestige and mastery only. Collision splits long moves into short steps, so speed has no cap.
+    const footMult = Math.max(0.4, this.baseCharMult);
     this.moveSpeed = 3.4 * wayneSpeed * agility * footMult;
     this.sprintSpeed = 5.6 * wayneSpeed * agility * footMult;
     this.speed = 0;

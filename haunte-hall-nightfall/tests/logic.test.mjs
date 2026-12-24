@@ -1637,18 +1637,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.8.2 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.3 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.8.2');
+  assert.equal(pkg.version, '1.8.3');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+70/);
-  assert.match(gradle, /versionName\s+"1\.8\.2"/);
+  assert.match(gradle, /versionCode\s+71/);
+  assert.match(gradle, /versionName\s+"1\.8\.3"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.8.2'));
-  assert.ok(html.includes('HAUNTE HALL v1.8.2'));
+  assert.ok(html.includes('v1.8.3'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.3'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
@@ -3959,6 +3959,15 @@ test('prestige buffs characters, Wayne gets weaker, and store structures get str
     assert.equal(mara.maxHp, 110);
     assert.ok(Math.abs(mara.maxStamina - 110) < 1e-9);
     assert.ok(Math.abs(mara.moveSpeed - 3.4 * 1.1) < 1e-9);
+    // Prestige foot speed has no cap: every level keeps raising speed.
+    save.data.prestige.level = 15;
+    const fastMara = new Player(makeGame(), def('mara'), { x: 0, z: 0 });
+    assert.ok(Math.abs(fastMara.moveSpeed - 3.4 * 2.5) < 1e-9, 'prestige 15 walk speed is 2.5x base');
+    assert.ok(fastMara.moveSpeed > mara.moveSpeed * 2, 'more prestige means faster movement');
+    save.data.prestige.level = 30;
+    const fasterMara = new Player(makeGame(), def('mara'), { x: 0, z: 0 });
+    assert.ok(Math.abs(fasterMara.moveSpeed - 3.4 * 4) < 1e-9, 'prestige 30 walk speed is 4x base');
+    save.data.prestige.level = 1;
     assert.equal(wayne.maxHp, 1);
     assert.ok(Math.abs(wayne.moveSpeed - 3.4 * 2 * 0.9) < 1e-9);
     assert.ok(Math.abs(wayne.maxStamina - 90) < 1e-9);
