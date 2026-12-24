@@ -251,6 +251,13 @@ test('lifetime research stays exact after banking, spending and double-count saf
     const summary = Game.prototype._recordRunForLeaderboards.call(fake, true, 0, huge);
     assert.equal(summary.research, huge);
     assert.equal(save.career.research, expected, 'lifetime research is counted once');
+    // Old rounded badge floats never replace the exact lifetime total.
+    const huge3 = '7' + '0'.repeat(200);
+    save.data.currency.research = huge3;
+    save.data.career = sanitizeCareerForTest('1000', '9000000000000000');
+    save.data.stats.researchEarned = 1e30;
+    save.data.badgeStats.researchEarned = 1e30;
+    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(huge3)), 0, 'rounded badge stats do not replace exact research');
     // Reload lifts an old capped lifetime total to the exact balance floor.
     const huge2 = '8' + '0'.repeat(200);
     save.data.currency.research = huge2;

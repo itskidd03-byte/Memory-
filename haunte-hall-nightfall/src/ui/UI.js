@@ -435,6 +435,15 @@ export class UI {
     this.refreshMenuProfile();
     this.refreshContinueButton();
     this.drainLoreCollectibles?.();
+    // Push the exact local totals on menu open so the leaderboard shows the number you have now.
+    if (this.game.online?.account?.token && Date.now() - (this._lastAutoSync || 0) > 30000) {
+      this._lastAutoSync = Date.now();
+      try {
+        Promise.resolve(this.game.syncAccountProgress?.())
+          .then(() => { if (this.currentScreen === 'menu') this.refreshMenuProfile(); })
+          .catch(() => {});
+      } catch { /* offline: score sync is optional */ }
+    }
   }
 
   /** Show the CONTINUE button only when a Solo or Endless run is saved. */
@@ -773,7 +782,7 @@ export class UI {
     const gBest = gs ? Math.max(gs.standardBest || 0, gs.endlessBest || 0) : 0;
     const titleId = selectedTitle(s);
     const titleLine = titleId ? ` · Title: ${titleDisplayName(titleId)}` : '';
-    $('menu-profile-line').textContent = `Level ${s.level} · ${s.xp} XP${titleLine} · ${Math.floor(s.research || 0).toLocaleString()} research · ${(s.echoes || 0).toLocaleString()} echoes · ${s.stats.wins || 0} wins${best ? ` · Endless best ${best}` : ''}${gBest ? ` · Gladiator best Wave ${gBest}` : ''} · ${Object.keys(s.achievements).length}/${ACHIEVEMENTS.length} achievements`;
+    $('menu-profile-line').textContent = `Level ${s.level} · ${s.xp} XP${titleLine} · ${this._researchExact(s.researchBig ?? s.data?.currency?.research)} research · ${(s.echoes || 0).toLocaleString()} echoes · ${s.stats.wins || 0} wins${best ? ` · Endless best ${best}` : ''}${gBest ? ` · Gladiator best Wave ${gBest}` : ''} · ${Object.keys(s.achievements).length}/${ACHIEVEMENTS.length} achievements`;
     const homeBadges = $('home-badges');
     if (homeBadges) homeBadges.innerHTML = this.badgeStripHtml(s.badgeStats ? s.badgeStats() : s.stats);
     const goalEl = $('menu-goal');
@@ -2106,7 +2115,7 @@ export class UI {
             <p class="muted small">Signed in as <b>${esc(account.username)}</b>.</p>
             <div class="stats-list">
               <div class="row"><span>Money made</span><b>${this._accountCash(progress.cash)}</b></div>
-              <div class="row"><span>Research points</span><b>${this._accountCash(progress.research)}</b></div>
+              <div class="row"><span>Research points</span><b>${this._researchExact(progress.research)}</b></div>
               <div class="row"><span>Prestige</span><b>${Math.max(0, Math.floor(Number(progress.prestige) || 0))}</b></div>
             </div>
             <div class="panel-actions" style="justify-content:flex-start"><button id="btn-account-sync" class="primary">SYNC SCORE</button><button id="btn-account-logout">LOG OUT</button></div>
@@ -2247,7 +2256,7 @@ export class UI {
       this._accountMsg('Saving your score…', false);
       const acc = await this.game.syncAccountProgress?.();
       if (acc) {
-        this._accountMsg(`Score saved: ${this._accountCash(acc.cash)} cash · ${this._accountCash(acc.research)} research · Prestige ${acc.prestige}.`, false);
+        this._accountMsg(`Score saved: ${this._accountCash(acc.cash)} cash · ${this._researchExact(acc.research)} research · Prestige ${acc.prestige}.`, false);
         this.loadAccountBoard(this.accountBoard.sort);
       } else {
         this._accountMsg('Could not save your score. Check your internet connection and try again.');
@@ -2521,6 +2530,15 @@ export class UI {
     try { return formatBig(Big.from(n ?? 0)); } catch { return '0'; }
   }
 
+  /** Full exact grouped digits for research, so it never looks stuck at 9Qa. */
+  _researchExact(n) {
+    try {
+      const b = Big.from(n ?? 0);
+      if (b.sign <= 0) return '0';
+      return b.floor().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    } catch { return '0'; }
+  }
+
   _accountBoardHtml() {
     const b = this.accountBoard || {};
     const sort = b.sort === 'prestige' ? 'prestige' : b.sort === 'research' ? 'research' : 'cash';
@@ -2532,7 +2550,7 @@ export class UI {
       const mine = me && String(p.username || '').toLowerCase() === me;
       const stats = [
         ['cash', `${this._accountCash(p.cash)} cash`],
-        ['research', `${this._accountCash(p.research)} research points`],
+        ['research', `${this._researchExact(p.research)} research points`],
         ['prestige', `Prestige ${Math.max(0, Math.floor(Number(p.prestige) || 0))}`]
       ];
       const ordered = [stats.find(([key]) => key === sort), ...stats.filter(([key]) => key !== sort)];
@@ -3527,7 +3545,7 @@ export class UI {
         <p class="muted small">Signed in as <b>${esc(account.username)}</b>.</p>
         <div class="stats-list">
           <div class="row"><span>Money made</span><b>${this._accountCash(progress.cash)}</b></div>
-          <div class="row"><span>Research points</span><b>${this._accountCash(progress.research)}</b></div>
+          <div class="row"><span>Research points</span><b>${this._researchExact(progress.research)}</b></div>
           <div class="row"><span>Prestige</span><b>${Math.max(0, Math.floor(Number(progress.prestige) || 0))}</b></div>
         </div>
         <div class="panel-actions" style="justify-content:flex-start"><button id="btn-profile-sync" class="primary">SYNC SCORE</button><button id="btn-profile-logout">LOG OUT</button></div>
@@ -3586,7 +3604,7 @@ export class UI {
       setMsg('Saving your score…', false);
       const acc = await this.game.syncAccountProgress?.();
       if (acc) {
-        this.profileAccountNotice = { text: `Score saved: ${this._accountCash(acc.cash)} cash · ${this._accountCash(acc.research)} research · Prestige ${acc.prestige}.`, bad: false };
+        this.profileAccountNotice = { text: `Score saved: ${this._accountCash(acc.cash)} cash · ${this._researchExact(acc.research)} research · Prestige ${acc.prestige}.`, bad: false };
         this.openProfile();
       } else {
         setMsg('Could not save your score. Check your internet connection and try again.');

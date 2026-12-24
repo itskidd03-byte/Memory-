@@ -173,7 +173,7 @@ const accountToken = (v: unknown) => {
   const s = typeof v === 'string' ? v.trim() : '';
   return /^[0-9a-f]{64}$/i.test(s) ? s : '';
 };
-const ACCOUNT_TOTAL_DIGITS = 220;
+const ACCOUNT_TOTAL_DIGITS = 5000;
 const MAX_SAFE_BIG = 9007199254740991n;
 /** Exact account total: a JSON number while safe, else a plain digit string. */
 function numOrText(v: unknown): number | string {

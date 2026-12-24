@@ -334,7 +334,7 @@ export function formatBigExact(value) {
   return formatBig(b);
 }
 
-export const MAX_LEADERBOARD_DIGITS = 200;
+export const MAX_LEADERBOARD_DIGITS = 5000;
 /** True when the value is a non-negative integer we accept from the API. */
 export function isNonNegativeDecimalString(v, maxDigits = MAX_LEADERBOARD_DIGITS) {
   if (typeof v !== 'string' || !/^\d+$/.test(v)) return false;

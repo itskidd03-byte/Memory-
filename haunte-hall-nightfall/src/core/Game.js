@@ -1810,10 +1810,11 @@ export class Game {
       const badges = s.badgeStats?.();
       if (badges) {
         cashBig = Big.max(cashBig, big(badges.cashEarned));
-        researchBig = Big.max(researchBig, big(badges.researchEarned));
+        // Old badge stats can hold rounded floats. Only use them when no exact career total exists.
+        if (researchBig.isZero()) researchBig = big(badges.researchEarned);
       } else {
         cashBig = Big.max(cashBig, big(s.stats?.cashEarned));
-        researchBig = Big.max(researchBig, big(s.stats?.researchEarned));
+        if (researchBig.isZero()) researchBig = big(s.stats?.researchEarned);
       }
     } catch { /* keep the exact career totals */ }
     // Old saves capped the numeric research stat at 9Qa. The exact research

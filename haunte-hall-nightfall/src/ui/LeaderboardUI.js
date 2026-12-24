@@ -67,6 +67,8 @@ export function formatPlaytime(seconds) {
 /** Score text for a category: playtime as a duration, everything else with formatBig. */
 export function formatCategoryScore(category, value) {
   if (category === 'playtime') return formatPlaytime(value);
+  // Research always shows the full exact number (with commas), never a short form like 9Qa.
+  if (category === 'research') return exactScoreText('research', value);
   if (value === null || value === undefined || value === '') return '0';
   const n = Number(value);
   if (typeof value === 'number' && Number.isFinite(n) && n < 100000) return String(Math.max(0, Math.floor(n)));
@@ -176,7 +178,7 @@ function statGridHtml(stats) {
     ['Gold', big(st.gold)],
     ['Electric', big(st.electric)],
     ['Lifetime earned', big(st.lifetime)],
-    ['Research', big(st.research)],
+    ['Research', esc(exactScoreText('research', st.research))],
     ['Highest night', num(st.highestNight)],
     ['Monsters killed', num(st.monstersKilled)],
     ['Bosses killed', num(st.bossesKilled)],

@@ -41,7 +41,7 @@ function exactTotal(v) {
     const f = b.floor();
     if (Big.compare(f, Big.from(9007199254740991)) <= 0) return f.toNumber();
     const s = f.toString();
-    return /^\d+$/.test(s) && s.length <= 220 ? s : 0;
+    return /^\d+$/.test(s) && s.length <= 5000 ? s : 0;
   } catch { return 0; }
 }
 

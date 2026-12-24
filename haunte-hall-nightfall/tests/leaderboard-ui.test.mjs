@@ -89,7 +89,9 @@ test('formatPlaytime and formatCategoryScore', () => {
   assert.equal(formatCategoryScore('cash', '1' + '0'.repeat(200)), '1 Googol Googol');
   assert.equal(formatCategoryScore('cash', '9' + '0'.repeat(200)), '9 Googol Googol');
   assert.equal(formatCategoryScore('cash', '9000000000000000'), '9Qa');
-  assert.equal(formatCategoryScore('research', '9' + '0'.repeat(200)), '9 Googol Googol');
+  assert.equal(formatCategoryScore('research', '9' + '0'.repeat(200)), '900' + ',000'.repeat(66));
+  assert.equal(formatCategoryScore('research', '9000000000000000'), '9,000,000,000,000,000');
+  assert.equal(formatCategoryScore('research', '9007199254740991'), '9,007,199,254,740,991');
   assert.equal(formatCategoryScore('cash', '1' + '0'.repeat(99)), '1DTg');
   assert.equal(formatCategoryScore('prestige', 5), '5');
   assert.equal(formatCategoryScore('kills', '1234'), '1,234');
