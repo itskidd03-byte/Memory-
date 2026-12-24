@@ -1637,18 +1637,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.8.5 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.6 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.8.5');
+  assert.equal(pkg.version, '1.8.6');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+73/);
-  assert.match(gradle, /versionName\s+"1\.8\.5"/);
+  assert.match(gradle, /versionCode\s+74/);
+  assert.match(gradle, /versionName\s+"1\.8\.6"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.8.5'));
-  assert.ok(html.includes('HAUNTE HALL v1.8.5'));
+  assert.ok(html.includes('v1.8.6'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.6'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));

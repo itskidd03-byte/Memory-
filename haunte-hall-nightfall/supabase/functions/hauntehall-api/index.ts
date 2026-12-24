@@ -992,13 +992,17 @@ async function handle(action: string, body: any): Promise<Response> {
       return json({ error: 'Too many score updates. Slow down.' }, 429);
     }
     const cash = decimalString(body.cash ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0';
-    const research = decimalString(body.research ?? 0, ACCOUNT_TOTAL_DIGITS) ?? '0';
+    // Research is the exact current balance. Missing research keeps the stored total.
+    const research = body.research === undefined || body.research === null
+      ? null
+      : (decimalString(body.research, ACCOUNT_TOTAL_DIGITS) ?? '0');
     const prestige = scorePoints(body.prestige, MAX_PRESTIGE_POINTS);
     const { error } = await db.rpc('hauntehall_sync_legacy_totals', {
       p_account: row.id, p_cash: cash, p_research: research, p_prestige: prestige,
     });
     if (error) throw error;
-    return json({ ok: true, account: await accountTextOut(row) });
+    const { data: fresh } = await db.from('hauntehall_accounts').select('*').eq('id', row.id).maybeSingle();
+    return json({ ok: true, account: await accountTextOut(fresh ?? row) });
   }
 
   if (action === 'account.logout') {

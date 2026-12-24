@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.5**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.6**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.5 in-app update parts.
+holds the 1.8.6 in-app update parts.
 
 ## 1. What is already set up
 
@@ -303,6 +303,28 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Quality settings: Low, Medium, High and Ultra.
 >
 > No ads. No accounts. Progress saves on your device.
+
+## 9. Release notes — 1.8.6
+
+- Version 1.8.6 (`versionCode 74`). Signed files:
+  `builds/android/HaunteHall-1.8.6-release.aab` (SHA-256
+  `5291934aab685d7edf116f2c71e7df0c203ff3b8231cf745bfc83f5888aa731c`,
+  151,291,977 bytes) and `builds/android/HaunteHall-1.8.6-release.apk`
+  (SHA-256 `02da99a0ed640b576d53632e8c63a67e6e282e48192f67dc7375f27700727303`,
+  157,191,296 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-Ad6tpagO.js` and `assets/index-Bj4G3ggH.css`.
+- **Research syncs the current balance:** `account.sync` sends the exact
+  research balance in the save. The server and legacy profiles now accept a
+  lower research value, so an old saved value such as `9000000000000000` no
+  longer stays on the board. Cash and prestige still keep the highest total.
+  Migration `0009_hauntehall_research_current_balance.sql` updates
+  `hauntehall_sync_legacy_totals`.
+- Checks: 250 tests pass; the web build and dist check pass; the signed APK
+  and AAB use the same release key; the joined update parts match the SHA-256
+  in `update.json`. The Android build was not tested on the emulator or a real
+  phone.
 
 ## 9. Release notes — 1.8.5
 
@@ -1095,7 +1117,12 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   `builds/android/HaunteHall-1.8.5-release.apk` (`versionCode 73`); it shows
   the full exact research number and syncs it when the menu opens. It has
   tests but was not tested on the emulator or a real phone. The live site
-  serves the 1.8.5 build, split APK parts and `update.json`.
+  serves the 1.8.5 build, split APK parts and `update.json`. The 1.8.6 build is
+  `builds/android/HaunteHall-1.8.6-release.aab` and
+  `builds/android/HaunteHall-1.8.6-release.apk` (`versionCode 74`); it syncs
+  the exact current research balance even when an old saved value was higher.
+  It has tests but was not tested on the emulator or a real phone. The live
+  site serves the 1.8.6 build, split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

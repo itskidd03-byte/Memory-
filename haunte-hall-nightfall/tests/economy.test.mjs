@@ -210,6 +210,7 @@ test('account progress sends exact Googol-scale lifetime totals', () => {
   withStorage(() => {
     const save = new SaveManager();
     save.data.career = sanitizeCareerForTest('9' + '0'.repeat(200), '9' + '0'.repeat(200));
+    save.setResearchBig(Big.from('9' + '0'.repeat(200)));
     const progress = Game.prototype.accountProgress.call({ save });
     assert.equal(progress.cash, '9' + '0'.repeat(200));
     assert.equal(progress.research, '9' + '0'.repeat(200));
@@ -229,6 +230,18 @@ test('account progress lifts research past the old 9Qa cap from the exact balanc
   });
 });
 
+test('account progress sends the exact current research even when the old saved value is higher', () => {
+  withStorage(() => {
+    const save = new SaveManager();
+    save.data.career = sanitizeCareerForTest('1000', '9000000000000000');
+    save.data.badgeStats.researchEarned = 9000000000000000;
+    save.setResearchBig(Big.from('42'));
+    assert.equal(Game.prototype.accountProgress.call({ save }).research, 42);
+    save.setResearchBig(Big.from('5' + '0'.repeat(70)));
+    assert.equal(Game.prototype.accountProgress.call({ save }).research, '5' + '0'.repeat(70));
+  });
+});
+
 test('lifetime research stays exact after banking, spending and double-count safety', () => {
   withStorage(() => {
     const save = new SaveManager();
@@ -237,10 +250,10 @@ test('lifetime research stays exact after banking, spending and double-count saf
     save.addResearch(huge);
     const expected = Big.from('9000000000000000').add(Big.from(huge)).toStorage();
     assert.equal(save.career.research, expected, 'banked research adds exact digits to lifetime total');
-    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(expected)), 0);
-    // Spending research or a prestige reset never lowers the lifetime total.
+    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(huge)), 0);
+    // The board shows the current balance, so spending research lowers the synced number.
     save.data.currency.research = '0';
-    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(expected)), 0);
+    assert.equal(Game.prototype.accountProgress.call({ save }).research, 0);
     // Run end does not add the same banked research a second time.
     const fake = {
       mode: 'solo', coopGuest: false, time: 10, save,

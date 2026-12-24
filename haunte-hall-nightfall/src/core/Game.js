@@ -1817,11 +1817,13 @@ export class Game {
         if (researchBig.isZero()) researchBig = big(s.stats?.researchEarned);
       }
     } catch { /* keep the exact career totals */ }
-    // Old saves capped the numeric research stat at 9Qa. The exact research
-    // balance is always at most lifetime research banked, so use it as a floor.
+    // Sync the exact research balance you have now, even when an old saved
+    // lifetime value (including the old 9Qa cap) was higher.
     try {
-      const bal = typeof s.researchBig !== 'undefined' ? s.researchBig : s.data?.currency?.research;
-      researchBig = Big.max(researchBig, big(bal));
+      const hasBal = typeof s.researchBig !== 'undefined' || s.data?.currency?.research !== undefined;
+      if (hasBal) {
+        researchBig = big(typeof s.researchBig !== 'undefined' ? s.researchBig : s.data.currency.research);
+      }
     } catch { /* keep the lifetime career total */ }
     const out = (b) => {
       const safe = b.toBigIntSafe();
