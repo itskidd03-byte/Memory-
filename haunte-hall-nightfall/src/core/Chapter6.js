@@ -584,7 +584,9 @@ export class Chapter6Mode {
     grp.add(cyl(0.16, 0.2, 0.06, 10, ironDark, 0.92, 0.03, -0.9));
     grp.add(cyl(0.045, 0.045, 2.5, 8, steel, 0.92, 1.25, -0.9));
     for (const cy of [0.5, 1.4, 2.3]) grp.add(cyl(0.07, 0.07, 0.06, 8, bright, 0.92, cy, -0.9));
-    grp.add(SPH(0.085, 6, 4, steel, 0.92, 2.5, -0.9));
+    const poleCap = new THREE.Mesh(SPH(0.085, 6, 4), steel);
+    poleCap.position.set(0.92, 2.5, -0.9);
+    grp.add(poleCap);
     const arm = box(0.08, 0.08, 1.2, steel, 0.92, 2.46, -0.35);
     grp.add(arm);
     strut(grp, 0.92, 2.56, -0.9, 0.92, 2.52, -0.3, 0.03, steel);
@@ -1573,7 +1575,7 @@ export class Chapter6Mode {
     const drain = this.heroId === 'shawn' ? 2.2 : 3.2;
     if (Math.abs(p.speed) > 0.3) p.stamina = Math.max(0, p.stamina - drain * dt);
     else p.stamina = Math.min(p.maxStamina, p.stamina + 9 * dt);
-    p.char.animator.dragging = true;
+    if (p.char.animator) p.char.animator.dragging = true;
     this.dragSoundT = (this.dragSoundT || 0) - dt;
     if (this.dragSoundT <= 0 && Math.abs(p.speed) > 0.4) {
       this.dragSoundT = 0.62;
@@ -1603,7 +1605,7 @@ export class Chapter6Mode {
     const p = this.game.player;
     if (p) {
       p.dragSlow = 1;
-      p.char.animator.dragging = false;
+      if (p.char.animator) p.char.animator.dragging = false;
     }
   }
 
@@ -1630,7 +1632,7 @@ export class Chapter6Mode {
     npc.rescueT = 0;
     npc._rescueWarned = false;
     this.dragged = npc;
-    p.char.animator.dragging = true;
+    if (p.char.animator) p.char.animator.dragging = true;
     npc.char.setBase?.('struggle_drag', { force: true });
     this.game.audio?.play?.('drag', { volume: 0.6 });
     this.toast(`Dragging ${npc.name}. Bring them to their table in the medical bay.`, 'good');
@@ -1899,7 +1901,7 @@ export class Chapter6Mode {
     if (this.busy) this._endBusy(false);
     p.frozen = true; p.lockAnim = true;
     p.dragging = false;
-    p.char.animator.dragging = false;
+    if (p.char.animator) p.char.animator.dragging = false;
     p.attacking = 0;
     g.audio?.setTension?.(0);
     g.ui?.prompt?.(null);

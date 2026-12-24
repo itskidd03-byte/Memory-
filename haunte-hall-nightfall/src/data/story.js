@@ -74,6 +74,18 @@ export function storyHunterFor(chapter = 1, campaignId = null) {
   return HAUNTED_HUNTERS[hid] || HAUNTED_HUNTERS.ellis;
 }
 
+/** A single named hunter boss for Boss Rush, with no chapter scaling or campaign link. */
+export function storyHunterBoss(hunterId = 'ellis') {
+  const hunter = HAUNTED_HUNTERS[hunterId] || HAUNTED_HUNTERS.ellis;
+  const boss = makeStoryBoss(hunter.base, hunter.name, 'boss', 1, { hunterId: hunter.id });
+  boss.hunterId = hunter.id;
+  boss.hunts = hunter.target;
+  boss.isHunter = true;
+  boss.madeFrom = hunter.madeFrom;
+  boss.desc = `${hunter.desc} It hunts ${hunter.target}. It was made from a civilian (${hunter.madeFrom}), not from ${hunter.target}.`;
+  return { boss, hunter, hunterId: hunter.id };
+}
+
 /**
  * Mini-monster and boss definitions for one story chapter.
  * Each campaign chapter boss is a hunter from Wayne's punishment roster:

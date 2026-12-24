@@ -1783,7 +1783,8 @@ export function recordBossRush(save, info, game = null) {
       const next = D.BOSS_RUSH_TIERS[idx + 1];
       if (next) { entry.unlockedNext = next.id; }
     }
-    const reward = { xp: 350 * tier.bosses + (tier.id === 'endless' ? 500 : 0), research: 1400 * Math.max(1, tier.bosses), materials: { bossCores: tier.id === 'cursed' ? 5 : tier.id === 'nightmare' ? 3 : 2, experimentalResources: tier.id === 'cursed' || tier.id === 'nightmare' ? 2 : 1, ancientArtifacts: tier.id === 'cursed' ? 2 : 0 }, mastery: 180 + 40 * Math.max(1, tier.bosses) };
+    const listedBosses = Number.isFinite(tier.bosses) ? tier.bosses : Math.max(1, INT(info.defeated) || 1);
+    const reward = { xp: 350 * listedBosses + (tier.id === 'endless' ? 500 : 0), research: 1400 * listedBosses, materials: { bossCores: tier.id === 'cursed' ? 5 : tier.id === 'nightmare' ? 3 : 2, experimentalResources: tier.id === 'cursed' || tier.id === 'nightmare' ? 2 : 1, ancientArtifacts: tier.id === 'cursed' ? 2 : 0 }, mastery: 180 + 40 * listedBosses + (info.win ? 160 : 0) };
     applyReward(save, reward, game, messages);
     if (tier.id === 'advanced' || tier.id === 'nightmare') { const m = equipmentDrop(save, tier.id === 'nightmare' ? 'boss' : 'hidden', game); if (m) messages.push(m); }
     bumpCounter(e, 'bossRushClears', 1);
@@ -1863,7 +1864,7 @@ export function recordExpedition(save, info, game = null) {
       cursedFragments: (info.difficulty && ['cursed', 'abyssal', 'legendary'].includes(info.difficulty)) ? Math.round(depth) : 0
     };
     grantMaterials(save, mats, game, messages);
-    const reward = { xp: 260 * depth * rewardMult, research: 320 * depth * rewardMult, mastery: 70 * depth };
+    const reward = { xp: 260 * depth * rewardMult, research: 320 * depth * rewardMult, mastery: 110 * depth };
     applyReward(save, reward, game, messages);
     if (depth >= 3) { const m = equipmentDrop(save, 'hidden', game); if (m) messages.push(m); }
     bumpCounter(e, 'expeditionExtracts', 1);

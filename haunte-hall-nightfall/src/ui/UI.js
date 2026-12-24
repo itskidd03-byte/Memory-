@@ -902,7 +902,7 @@ export class UI {
       setText('mult', multEl, show ? `MULT ${mb.label}` : '');
       if (L.multShow !== Boolean(show)) { multEl.classList.toggle('hidden', !show); L.multShow = Boolean(show); }
     }
-    setText('night', $('txt-night'), st.mode === 'monster' ? 'MONSTER MODE' : st.storyInfo ? (st.storyInfo.isWayne ? `NIGHT ${st.storyInfo.wave} / 10 · WAYNE` : `CHAPTER ${st.storyInfo.chapter} · WAVE ${st.storyInfo.wave} / 10`) : st.gladiator ? `WAVE ${st.night} / ${st.gladiatorInfo?.maxWaves || '∞'} · GLADIATOR` : st.horde ? `WAVE ${st.night} · HORDE` : st.endless ? `NIGHT ${st.night} · ENDLESS` : `NIGHT ${st.night} / ${st.maxNights}`);
+    setText('night', $('txt-night'), st.mode === 'monster' ? 'MONSTER MODE' : st.storyInfo ? (st.storyInfo.isWayne ? `NIGHT ${st.storyInfo.wave} / 10 · WAYNE` : `CHAPTER ${st.storyInfo.chapter} · WAVE ${st.storyInfo.wave} / 10`) : st.gladiator ? `WAVE ${st.night} / ${st.gladiatorInfo?.maxWaves || '∞'} · GLADIATOR` : st.horde ? `WAVE ${st.hordeInfo?.displayWave || st.night} · HORDE` : st.endless ? `NIGHT ${st.night} · ENDLESS` : `NIGHT ${st.night} / ${st.maxNights}`);
     if (st.expInfo) setText('night', $('txt-night'), `${st.expInfo.title} · ${st.expInfo.line}`);
     this.refreshHordeHud(st);
     this.refreshGladiatorHud(st);
@@ -984,7 +984,7 @@ export class UI {
     const box = $('horde-hud');
     if (!box) return;
     // Story mode has its own single tracker card; the horde panel stays off there.
-    const info = st.horde && !st.story ? st.hordeInfo : null;
+    const info = st.horde && !st.story && !st.expInfo ? st.hordeInfo : null;
     box.classList.toggle('hidden', !info);
     if (!info) return;
     const L = this.lastHud;
@@ -993,12 +993,12 @@ export class UI {
       el.textContent = value;
       L[key] = value;
     };
-    setText('hordeWave', $('horde-wave'), `WAVE ${info.wave}`);
+    setText('hordeWave', $('horde-wave'), `WAVE ${info.displayWave || info.wave}`);
     setText('hordeStatus', $('horde-status'), info.prep ? (info.cleared ? 'WAVE CLEARED' : 'PREPARATION') : 'HORDE ASSAULT');
     setText('hordeZombies', $('horde-zombies'), `${info.zombies}`);
     setText('hordeMonsters', $('horde-monsters'), `${info.monsters + (info.bosses || 0)}`);
     setText('hordeBoss', $('horde-boss'), info.bossName ? info.bossName.toUpperCase() : 'NONE');
-    setText('hordeMult', $('horde-mult'), `×${info.mult.toFixed(2)}`);
+    setText('hordeMult', $('horde-mult'), `×${(info.displayMult ?? info.mult).toFixed(2)}`);
     setText('hordeKills', $('horde-kills'), `${info.kills}`);
     const secs = Math.max(0, Math.floor(info.time || 0));
     setText('hordeTime', $('horde-time'), `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`);
@@ -1007,7 +1007,7 @@ export class UI {
       prep.classList.toggle('hidden', !info.cleared);
       if (info.cleared) {
         setText('hordePrepCount', $('horde-prep-count'), `${Math.max(0, info.countdown)}`);
-        setText('hordeNext', $('horde-next'), `NEXT: WAVE ${info.wave}`);
+        setText('hordeNext', $('horde-next'), `NEXT: WAVE ${info.nextWave || info.wave}`);
       }
     }
     const bossEl = $('horde-boss');
@@ -1860,6 +1860,7 @@ export class UI {
   }
 
   hideInfo() {
+    this._cancelBindCapture();
     if (this.game.state === 'menu' || !this.game.world) {
       this.showMenu();
     } else {
@@ -3672,6 +3673,7 @@ export class UI {
         <button id="btn-import-save">IMPORT SAVE</button>
         <input type="file" id="import-save-file" accept="application/json" hidden>
       </div>
+      <p class="small" id="import-save-msg" role="status"></p>
       <h4>ERROR LOG</h4>
       <p class="small">${this.game.errorCount ? `${this.game.errorCount} error${this.game.errorCount === 1 ? '' : 's'} saved on this device. It is only sent if you choose to include it in feedback.` : 'No errors saved. The game keeps a short log on this device only.'}</p>
       <div class="panel-actions" style="justify-content:flex-start">
@@ -3763,7 +3765,10 @@ export class UI {
           s.importJSON(String(reader.result));
           location.reload();
         } catch {
+          const msg = $('import-save-msg');
+          if (msg) { msg.textContent = 'That save file is not valid.'; msg.style.color = '#e88a7a'; }
           this.toast('That save file is not valid.', 'bad');
+          e.target.value = '';
         }
       };
       reader.readAsText(file);
@@ -3889,7 +3894,14 @@ export class UI {
     });
   }
 
+  _cancelBindCapture() {
+    if (!this._bindGrab) return;
+    window.removeEventListener('keydown', this._bindGrab, true);
+    this._bindGrab = null;
+  }
+
   openSettings() {
+    this._cancelBindCapture();
     const s = this.game.save.settings;
     const keyLabel = (code) => code === 'Space' ? 'SPACE' : code === 'Escape' ? 'ESC' : String(code).replace('Key', '').replace('Digit', '');
     this.afterInfo = () => this.game.applySettings();
@@ -4018,18 +4030,26 @@ export class UI {
     });
     document.querySelectorAll('[data-bind]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        this._cancelBindCapture();
         const action = btn.dataset.bind;
         btn.textContent = 'PRESS A KEY...';
         const grab = (e) => {
           e.preventDefault();
-          if (e.code === 'Escape' && action !== 'pause') return;
+          e.stopImmediatePropagation();
+          if (e.code === 'Escape' && action !== 'pause') {
+            this._cancelBindCapture();
+            this.openSettings();
+            return;
+          }
           s.keys[action] = e.code;
           this.game.save.markDirty();
           this.game.save.save();
           this.game.input.keys = s.keys;
+          this._cancelBindCapture();
           this.openSettings();
         };
-        window.addEventListener('keydown', grab, { once: true });
+        this._bindGrab = grab;
+        window.addEventListener('keydown', grab, true);
       });
     });
   }

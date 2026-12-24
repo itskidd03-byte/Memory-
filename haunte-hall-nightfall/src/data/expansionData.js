@@ -400,7 +400,7 @@ export const EXPEDITION_PATHS = [
   { id: 'assault', name: 'Assault Room', desc: 'Fight straight through. Gain +250 cash and +40 scrap, and the next wave has +1 enemy.', effect: { cash: 250, scrap: 40, enemyDelta: 1 } },
   { id: 'laboratory', name: 'Hidden Laboratory', desc: 'Find the hidden lab. Advances the Curse Origins quest, grants research and materials.', effect: { hiddenRoom: 'expedition_lab', research: 140, material: 'experimentalResources' } },
   { id: 'vault', name: 'Relic Vault', desc: 'Open a vault. Gain one temporary expedition upgrade and an artifact.', effect: { upgrade: true, material: 'ancientArtifacts' } },
-  { id: 'rest', name: 'Rest Site', desc: 'Patch up. Heal 35% health and gain +1 free Bed upgrade value.', effect: { heal: 0.35, cash: 120 } },
+  { id: 'rest', name: 'Rest Site', desc: 'Patch up. Heal 35% health and give each built Bed +1 free upgrade level.', effect: { heal: 0.35, cash: 120, bedUpgrade: 1 } },
   { id: 'elite', name: 'Elite Chamber', desc: 'A harder room with a mutated boss, but double extraction rewards.', effect: { elite: true, rewardMult: 2 } }
 ];
 export const EXPEDITION_TIERS = [
@@ -501,4 +501,4 @@ export const CORRUPTION_BY_ID = Object.fromEntries(CORRUPTION_TREE.map((n) => [n
 
 export const EXPANSION_PREP = { bossRush: 4, expedition: 5, corruption: 14 };
 export const EXPEDITION_DEFAULT_DEPTH = 8;
-export const BOSS_RUSH_BOSS_ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+export const BOSS_RUSH_BOSS_ORDER = ['ellis', 'ivo', 'sable', 'juno', 'theo', 'vera', 'nia', 'kestrel', 'shawn', 'tiff'];

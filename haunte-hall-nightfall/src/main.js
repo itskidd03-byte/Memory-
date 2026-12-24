@@ -57,7 +57,7 @@ try {
       loading?.classList.add('hidden');
       // A slow preload must never pull a player out of a match that already started.
       if (game.state === 'menu' && !game.world) {
-        if (game.ui.currentScreen !== 'online-screen') game.ui.showMenu();
+        if (game.ui.currentScreen !== 'online-screen' && game.ui.currentScreen !== 'info-screen') game.ui.showMenu();
         game.resumeOnlineSession?.();
       }
     }, 260);

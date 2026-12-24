@@ -86,14 +86,29 @@ try {
     const g = window.__game;
     if (document.getElementById('build-panel').classList.contains('hidden')) g.openBuild();
     const items = [...document.querySelectorAll('#build-grid .build-item')];
+    const tabs = [...document.querySelectorAll('#build-tabs .build-tab')];
+    const main = {
+      count: items.length,
+      hasBed: items.some((e) => /\bbed\b/i.test(e.innerText)),
+      tabs: tabs.map((t) => t.textContent.trim())
+    };
+    // Turret cards sit on their own tab now.
+    const turretTab = tabs.find((t) => /turret/i.test(t.textContent));
+    if (turretTab) turretTab.click();
+    const turretItems = [...document.querySelectorAll('#build-grid .build-item')];
+    const hasMissile = turretItems.some((e) => /missile battery/i.test(e.innerText));
+    tabs[0]?.click();
     return {
       open: !document.getElementById('build-panel').classList.contains('hidden'),
-      items: items.length,
-      hasMissile: items.some((e) => /missile battery/i.test(e.innerText)),
+      items: main.count,
+      hasBed: main.hasBed,
+      tabs: main.tabs,
+      hasMissile,
       res: document.getElementById('build-res')?.textContent || ''
     };
   });
-  check('build shop opens with 16 structures and door', shop.open && shop.items === 17 && shop.hasMissile, `${shop.items} items`);
+  check('build shop opens on the Structures tab with Bed and category tabs', shop.open && shop.items === 12 && shop.hasBed && shop.tabs.length >= 5, `${shop.items} items · ${shop.tabs.join('/')}`);
+  check('build shop Turrets tab holds the Missile Battery', shop.hasMissile);
   check('build shop shows resources and generator rate', /electric/i.test(shop.res) && /generator/i.test(shop.res));
 
   const build = await page.evaluate(() => {
@@ -129,7 +144,7 @@ try {
     const after = { cash: g.resources.cash, scrap: g.resources.scrap };
     return { level: bed.level, income: bed.incomeAt(), cashSpent: before.cash - after.cash, scrapSpent: before.scrap - after.scrap, label, disabled };
   });
-  check('upgrade the bed to level 2', upgrade.level === 2 && upgrade.income === 10 && upgrade.cashSpent === 140 && upgrade.scrapSpent === 15, `${upgrade.label}, income ${upgrade.income}/s`);
+  check('upgrade the bed to level 2', upgrade.level === 2 && upgrade.income === 10 && upgrade.cashSpent === 180 && upgrade.scrapSpent === 0, `${upgrade.label}, income ${upgrade.income}/s`);
 
   // ---- sleep ----
   const sleep = await page.evaluate(() => {

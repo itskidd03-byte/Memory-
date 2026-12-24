@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.8**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.9**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.8 in-app update parts.
+holds the 1.8.9 in-app update parts.
 
 ## 1. What is already set up
 
@@ -303,6 +303,41 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Quality settings: Low, Medium, High and Ultra.
 >
 > No ads. No accounts. Progress saves on your device.
+
+## 9. Release notes — 1.8.9
+
+- Version 1.8.9 (`versionCode 77`). Signed files:
+  `builds/android/HaunteHall-1.8.9-release.aab` (SHA-256
+  `6b0c971b52f6e9520ba3791b833b1fc3934521cdfd405eb27de86e2f30e3ef8c`,
+  151,293,831 bytes) and `builds/android/HaunteHall-1.8.9-release.apk`
+  (SHA-256 `f58146ae83a999edfc21e94d023d03b2ed6a48c32c78478da7267b09763fa103`,
+  157,193,233 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-DqVSQyfm.js` and `assets/index-BwDsSuvH.css`.
+- **Playthrough fixes:**
+  - Story: the Story note no longer shows over the pause menu. Escape in Pause
+    Settings hides the info panel. Opening Settings during the boot loader no
+    longer closes the info screen.
+  - Settings and save import: a bad save file shows an error and resets the
+    picker. Key rebinding uses one capture listener, Escape cancels it, and
+    opening Settings stops a pending capture.
+  - Boss Rush uses ten hunter bosses and clamps the pack size on every
+    difficulty. Expedition mastery and win rewards are finite. Rest Site gives
+    one bed upgrade. Night fog is 2.4 times thicker and the lab stays locked
+    before depth 2. The hazard stays cleared.
+  - Horde HUD is hidden in Expedition and shows the real wave. Gladiator
+    Standard and Endless labels are correct. Dawn, best-night and reward lines
+    show only for solo survivors. Non-solo results use the correct labels.
+  - Chapter 6: the lamp pole cap uses the right mesh, and animator calls are
+    guarded. The chapter starts with no console errors.
+  - Pause Settings hides the info panel, duplicate expedition and Boss Rush
+    events were removed, and the main menu keeps the open screen during boot.
+- Checks: 251 tests pass; the web build and dist check pass; browser playthrough
+  checks pass (core, UI and modes, interactions, and fixes); the signed APK and
+  AAB use the same release key; the joined update parts match the SHA-256 in
+  `update.json`; the live site serves 1.8.9. The Android build was not tested on
+  the emulator or a real phone.
 
 ## 9. Release notes — 1.8.8
 
@@ -1183,7 +1218,12 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   small and fractional values as digits while keeping million-scale and larger
   scale words. It has tests and a live web check but was not tested on the
   emulator or a real phone. The live site serves the 1.8.8 build, split APK
-  parts and `update.json`.
+  parts and `update.json`. The 1.8.9 build is
+  `builds/android/HaunteHall-1.8.9-release.aab` and
+  `builds/android/HaunteHall-1.8.9-release.apk` (`versionCode 77`); it fixes
+  the bugs found in the browser playthrough. It has tests, browser checks and a
+  live web check but was not tested on the emulator or a real phone. The live
+  site serves the 1.8.9 build, split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

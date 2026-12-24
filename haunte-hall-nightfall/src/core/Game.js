@@ -53,7 +53,7 @@ import {
   storyWaveScale, storyZombieCount, storyWaveMonsters, storyWayneMonsters, storyNodeCountForWayneNight,
   storyNodeCountForChapter, storyNodeShare, storyRaiderCount, nextWayneAlert, storyWaveNote,
   storyStartChapter, storyRecordWave, storyCampaignUnlocked, storyContinueInfo, storyUnlockedIds,
-  storyBossPair, WAYNE_BLOOD_SHOP, wayneBloodOffers, WAYNE_AI_MUTATIONS,
+  storyBossPair, storyHunterBoss, WAYNE_BLOOD_SHOP, wayneBloodOffers, WAYNE_AI_MUTATIONS,
   STORY_DIFFICULTIES, STORY_DIFFICULTY_IDS, storyDifficultyId, storyDifficultyScale, storySetDifficulty
 } from '../data/story.js';
 import { WAYNE_REVENGE_GUN_ID, WAYNE_REVENGE_GUN_DAMAGE, WAYNE_REVENGE_COLOR } from '../data/storyRewards.js';
@@ -353,10 +353,10 @@ export class Game {
     }
   }
 
-  dailyInfo() {
-    const now = new Date();
-    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const day = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+  dailyInfo(now = new Date()) {
+    const year = now.getUTCFullYear(), month = now.getUTCMonth(), dateOfMonth = now.getUTCDate();
+    const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(dateOfMonth).padStart(2, '0')}`;
+    const day = Math.floor(Date.UTC(year, month, dateOfMonth) / 86400000);
     return { date, mapId: CLASSIC_MAPS[day % CLASSIC_MAPS.length].id, survivorId: 'mara' };
   }
 
@@ -379,10 +379,26 @@ export class Game {
   matchInfo() {
     if (this.gladiator) {
       const g = this.gladiator;
-      return `${GLADIATOR_VARIANTS[g.variant].name} · Wave ${g.wave} of ${g.variant === 'standard' ? STANDARD_MAX_WAVES : '∞'} · ${g.phase === 'fight' ? 'In the arena' : 'Prepare'} · ${g.kills} kills`;
+      return `${GLADIATOR_VARIANTS[g.variant].name} · Wave ${this.night} of ${g.variant === 'standard' ? STANDARD_MAX_WAVES : '∞'} · ${g.phase === 'fight' ? 'In the arena' : 'Prepare'} · ${g.kills} kills`;
+    }
+    if (this.expedition) {
+      const e = this.expedition;
+      return `Roguelike Expedition · Depth ${e.depth || 0} · ${e.paused ? 'Choose a path' : this.phase === 'prep' ? 'Prepare' : 'Explore'} · ${this.matchStats.kills || 0} kills`;
+    }
+    if (this.bossRush) {
+      const b = this.bossRush;
+      const nextBoss = Number.isFinite(b.total) ? Math.min(b.total, b.defeated + 1) : b.defeated + 1;
+      return `${b.tier.name} · Boss ${nextBoss}${Number.isFinite(b.total) ? ` of ${b.total}` : ''} · ${b.defeated} defeated`;
     }
     const diff = this.difficulty && this.difficulty.id !== 'standard' ? ` · ${this.difficulty.name}` : '';
     if (this.mode === 'monster') return `${this.scenario ? this.scenario.name : 'Hunt'} · ${this.aiSurvivors.filter((s) => s.alive).length} survivors left · ${Math.ceil(this.timer)}s`;
+    if (this.story) {
+      const st = this.story;
+      const phase = this.phase === 'prep' ? `Prepare · ${Math.ceil(this.timer)}s` : 'Night';
+      if (st.isCorruption) return `Corruption Mode · Night ${st.wave} · ${phase}`;
+      if (st.isWayne) return `Wayne's Cursed Campaign · Night ${st.wave} / ${STORY_WAYNE_NIGHTS} · ${phase}`;
+      return `${st.def.name} · Chapter ${st.chapter}, Wave ${st.wave} / 10 · ${phase}`;
+    }
     if (this.horde) return `Zombie Horde · Wave ${this.night} · ${this.phase === 'prep' ? `Wave cleared · ${Math.ceil(this.timer)}s` : 'Horde assault'}${diff}`;
     if (this.endless) return `Endless · Night ${this.night} · ${this.phase === 'prep' ? 'Preparation' : 'Night'} · ${Math.ceil(this.timer)}s${diff}`;
     const extra = this.scenario ? ` · ${this.scenario.name}` : diff;
@@ -2152,6 +2168,8 @@ export class Game {
     if (action === 'fullscreen') { this.toggleFullscreen(); return; }
     if (this.state !== 'playing') return;
     if (action === 'pause') {
+      if (this.ui?.currentScreen === 'info-screen') { this.ui.hideInfo?.(); return; }
+      if (this.story?.storyPaused) return;
       if (this.pendingMutation) { this.closeMutation(); return; }
       if (this.arrangeMode) { this.stopArrange(); return; }
       this.setPaused(!this.paused);
@@ -4400,8 +4418,9 @@ export class Game {
   updateDarkness() {
     const dark = this.time < this.darkUntil;
     const mut = this.mutator?.id;
+    const expFog = this.phase === 'night' && this.expedition?.hazard === 'fog';
     const base = this.quality.fog;
-    if (this.scene.fog) this.scene.fog.density = base * (dark ? 2.7 : mut === 'fog' ? 2.4 : 1);
+    if (this.scene.fog) this.scene.fog.density = base * (dark ? 2.7 : (mut === 'fog' || expFog) ? 2.4 : 1);
     const hemiBase = mut === 'blackout' ? 0.18 : 1.5;
     const ambientBase = mut === 'blackout' ? 0.1 : 0.75;
     if (this.world?.hemi) this.world.hemi.intensity = dark ? 0.4 : hemiBase;
@@ -5536,18 +5555,22 @@ export class Game {
     })() : null;
     const hordeInfo = this.horde ? (() => {
       const hs = hordeWaveStatus(this.monsters, this.night);
+      const cleared = this.phase === 'prep' && Boolean(this.hordePrep);
+      const displayWave = cleared ? Math.max(1, this.night - 1) : this.night;
       return {
         wave: this.night,
+        displayWave,
         prep: this.phase === 'prep',
-        cleared: this.phase === 'prep' && Boolean(this.hordePrep),
+        cleared,
         countdown: Math.max(0, Math.ceil(this.timer)),
-        nextWave: this.phase === 'prep' && this.hordePrep ? this.night : null,
+        nextWave: cleared ? this.night : null,
         zombies: hs.zombies,
         monsters: hs.originals,
         bosses: hs.bosses,
         bossName: boss?.name || null,
         converted: this.monsters.filter((m) => m.alive && m.isConverted).length,
         mult: hordeScale(this.night),
+        displayMult: hordeScale(displayWave),
         kills: this.matchStats.kills || 0,
         time: this.time,
         active: this.phase === 'night'
@@ -6492,6 +6515,7 @@ export class Game {
     const st = this.story;
     if (!st || !st.storyPaused) return;
     this.ui?.hideStoryNote?.();
+    this.ui?.showPause?.(false);
     st.storyPaused = false;
     this.paused = false;
     const pend = st.pendingNext || {};
@@ -6792,9 +6816,10 @@ export class Game {
     this.caption(`Expedition depth ${depth}`);
   }
 
-  _expeditionChoices() {
+  _expeditionChoices(depth = 1) {
     const out = [];
-    const left = [...EXPEDITION_PATHS];
+    const pool = depth >= 2 ? EXPEDITION_PATHS : EXPEDITION_PATHS.filter((p) => p.id !== 'laboratory');
+    const left = [...pool];
     while (out.length < 2 && left.length) out.push(...left.splice(Math.floor(Math.random() * left.length), 1));
     return out;
   }
@@ -6803,6 +6828,7 @@ export class Game {
     const ex = this.expedition;
     if (!ex || this.state !== 'playing') return;
     this.clearMutator?.();
+    ex.hazard = null;
     this._cleanupHordeWave();
     const depth = this.night;
     ex.depth = Math.max(ex.depth, depth);
@@ -6827,7 +6853,7 @@ export class Game {
     this.timer = 0;
     this.phaseLen = 1;
     this.hordePrep = true;
-    const paths = this._expeditionChoices();
+    const paths = this._expeditionChoices(depth);
     ex.paths = paths.map((p) => p.id);
     const opts = [
       ...paths.map((p) => ({ id: `path:${p.id}`, label: p.name, desc: p.desc })),
@@ -6880,9 +6906,22 @@ export class Game {
       }
     }
     if (fx.material) grantMaterials(save, { [fx.material]: 1 + Math.floor(depth / 2) }, this);
+    if (fx.bedUpgrade) {
+      let upgraded = 0;
+      for (const s of this.playerRoom?.structures || []) {
+        if (s.dead || !s.built || s.kind !== 'bed') continue;
+        for (let i = 0; i < fx.bedUpgrade; i++) if (s.upgrade(true)) upgraded++;
+        if (upgraded) s.rebuild?.();
+      }
+      if (upgraded) this.ui?.toast?.(`Rest Site: ${upgraded} Bed${upgraded === 1 ? '' : 's'} gained +${fx.bedUpgrade} free level${fx.bedUpgrade === 1 ? '' : 's'}.`, 'good');
+    }
     if (fx.hiddenRoom) {
-      ex.lootLab = true;
-      this._discoverHiddenRoom(fx.hiddenRoom, this.playerRoom);
+      if (depth >= 2) {
+        ex.lootLab = true;
+        this._discoverHiddenRoom(fx.hiddenRoom, this.playerRoom);
+      } else {
+        this.ui?.toast?.('The hidden laboratory is too deep to reach yet. Choose it at depth 2 or deeper.', 'bad');
+      }
     }
     if (Math.random() < 0.35) {
       const ev = EXPEDITION_EVENTS[Math.floor(Math.random() * EXPEDITION_EVENTS.length)];
@@ -6922,7 +6961,9 @@ export class Game {
     const wave = this.night;
     const tier = b.tier;
     const diff = this.difficulty || DIFFICULTIES.standard;
-    const count = b.questBoss ? 1 : Math.max(1, Math.min(3, Math.floor(tier.bossesPerWave || 1)));
+    const maxCount = Math.max(1, Math.min(3, Math.floor(tier.bossesPerWave || 1)));
+    const remaining = Number.isFinite(b.total) ? Math.max(1, b.total - b.defeated) : maxCount;
+    const count = b.questBoss ? 1 : Math.min(maxCount, remaining);
     b.packSize = count;
     b.packStartedAt = this.time;
     for (let i = 0; i < count; i++) {
@@ -6935,7 +6976,7 @@ export class Game {
         m = new Monster(this, def, spawn, { zombie: false, boss: true, waveTag: wave, night: wave, hpMult: (diff.hp || 1) * 1.15, damageMult: diff.damage || 1, doorMult: 1 });
         m.isSecretBoss = true; m.secretBossId = 'curse_origin'; m.isQuestBoss = true;
       } else {
-        const pair = storyBossPair(BOSS_RUSH_BOSS_ORDER[idx % BOSS_RUSH_BOSS_ORDER.length] || 1);
+        const pair = storyHunterBoss(BOSS_RUSH_BOSS_ORDER[idx % BOSS_RUSH_BOSS_ORDER.length] || 'ellis');
         const def = pair.boss;
         m = new Monster(this, def, spawn, {
           zombie: false, boss: true, waveTag: wave, night: wave,
@@ -7480,6 +7521,7 @@ export class Game {
     const isChapter6 = Boolean(this.chapter6);
     const isHorde = Boolean(this.horde) && !isMonster && !isStory && !isExpedition && !isBossRush && !isCorruption && !isChapter6;
     const isEndless = Boolean(this.endless || isHorde) && !isMonster && !isGladiator && !isStory && !isExpedition && !isBossRush && !isCorruption && !isChapter6;
+    const isClassicSurvivor = !isMonster && !isChapter6 && !isGladiator && !isExpedition && !isBossRush && !isCorruption && !isStory;
     if (isBossRush) this.bossRush.elapsed = Math.max(0, Math.round((Date.now() - (this.bossRush.timeStart || Date.now())) / 1000));
     if (isGladiator) this._finalizeGladiatorRun(Boolean(win));
     let bankedResearch = 0;
@@ -7521,7 +7563,7 @@ export class Game {
       } else s.stats.losses = (s.stats.losses || 0) + 1;
     }
     s.stats.playSeconds = (s.stats.playSeconds || 0) + Math.round(this.time);
-    s.stats.bestNight = Math.max(s.stats.bestNight || 0, this.matchStats.nights);
+    if (isClassicSurvivor) s.stats.bestNight = Math.max(s.stats.bestNight || 0, this.matchStats.nights);
     if (isEndless) s.stats.bestEndless = Math.max(s.stats.bestEndless || 0, this.matchStats.nights);
     const bestEndless = s.stats.bestEndless || this.matchStats.nights;
     let dailyBest = 0;
@@ -7549,12 +7591,12 @@ export class Game {
       const a = s.achievement(id);
       if (a) newAch.push(a.name);
     };
-    award('chapel_win', win && !isMonster && this.mapDef?.id === 'chapel');
-    award('hard_win', win && !isMonster && this.difficulty?.id === 'hard');
+    award('chapel_win', win && isClassicSurvivor && this.mapDef?.id === 'chapel');
+    award('hard_win', win && isClassicSurvivor && this.difficulty?.id === 'hard');
     award('challenge_win', Boolean(this.scenario) && !this.weekly && win);
     award('daily_run', Boolean(this.daily) && this.matchStats.nights >= 1);
     award('weekly_run', Boolean(this.weekly) && this.matchStats.nights >= 1);
-    if (!isMonster && !isChapter6) award('full_match', win);
+    if (isClassicSurvivor) award('full_match', win);
     if (isMonster) award('monster_win', win);
     award('builder', (s.stats.built || 0) >= 15);
     award('scrapper', (s.stats.scraps || 0) >= 25);
@@ -7572,13 +7614,11 @@ export class Game {
         const ex = this.expedition;
         const extracted = Boolean(win || ex.extracted);
         for (const m of recordExpedition(s, { tierId: ex.tierId, depth: ex.depth, extracted, rewardMult: ex.rewardMult || 1, difficulty: this.difficulty?.id || 'standard' }, this)) expRewards.push(m);
-        if (extracted) for (const m of expansionEvent(s, 'expeditionExtract', { depth: ex.depth, tierId: ex.tierId, win: true }, this, { skipSave: true, skipLore: true })) expRewards.push(m);
         for (const m of expansionEvent(s, 'modeEnd', { mode: 'expedition', win: extracted, wave: ex.depth }, this, { skipSave: true })) expRewards.push(m);
       } else if (isBossRush) {
         const br = this.bossRush;
         if (!br.questBoss) {
           for (const m of recordBossRush(s, { tierId: br.tierId, win: Boolean(win), time: br.elapsed || 0, defeated: br.defeated, difficulty: this.difficulty?.id || 'standard', damage: Math.round((this.matchStats.kills || 0) * 100) }, this)) expRewards.push(m);
-          if (win) for (const m of expansionEvent(s, 'bossRushClear', { tier: br.tierId, win: true }, this, { skipSave: true, skipLore: true })) expRewards.push(m);
         }
         for (const m of expansionEvent(s, 'modeEnd', { mode: 'bossrush', win: Boolean(win), wave: br.defeated, tier: br.tierId }, this, { skipSave: true })) expRewards.push(m);
       } else if (isCorruption) {
@@ -7713,7 +7753,7 @@ export class Game {
     else if (isEndless) rewards.push(`Endless best: ${bestEndless} nights`);
     if (this.daily) rewards.push(`Daily best: ${dailyBest} nights`);
     if (this.weekly) rewards.push(`Weekly best: ${weeklyBest} nights`);
-    if (win) rewards.push(isMonster ? 'Monster victory' : isGladiator ? 'Arena champion' : isStory ? 'Story completed' : isChapter6 ? 'Secret ending unlocked' : 'Dawn survived');
+    if (win) rewards.push(isMonster ? 'Monster victory' : isGladiator ? 'Arena champion' : isStory ? 'Story completed' : isChapter6 ? 'Secret ending unlocked' : isExpedition ? 'Expedition extracted' : isBossRush ? 'Boss Rush cleared' : isCorruption ? 'Corruption night held' : 'Dawn survived');
     for (const a of newAch) rewards.push(`Achievement: ${a}`);
     if (this.monsterDef && isMonster && win) rewards.push('Monster XP: hunt mastery');
     const unlocks = [...new Set([
