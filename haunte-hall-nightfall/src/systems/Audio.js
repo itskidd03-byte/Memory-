@@ -416,6 +416,12 @@ export class Audio {
         this.tone(104, 'square', 0.9, 0.08 * vol, 52);
         this.noise(1.0, 0.16 * vol, 700);
         break;
+      case 'thunder':
+        this.noise(1.8, 0.3 * vol, 220, 'lowpass');
+        this.noise(0.38, 0.2 * vol, 1900, 'highpass');
+        this.tone(46, 'sine', 1.6, 0.24 * vol, 28);
+        this.tone(74, 'sawtooth', 0.9, 0.06 * vol, 36, 0.12);
+        break;
       case 'alarm':
         this.tone(760, 'square', 0.18, 0.12 * vol, 620);
         this.tone(760, 'square', 0.18, 0.1 * vol, 620, 0.26);

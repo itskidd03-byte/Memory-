@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.9**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.0**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.9 in-app update parts.
+holds the 1.9.0 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,40 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.0
+
+- Version 1.9.0 (`versionCode 78`). Signed files:
+  `builds/android/HaunteHall-1.9.0-release.aab` (SHA-256
+  `cd72f9f97634673c17f416ca5d3093e9b4ec36bd38bfa72dad3166a19a513dd9`,
+  151,309,922 bytes) and `builds/android/HaunteHall-1.9.0-release.apk`
+  (SHA-256 `94a090e8511e190053670e6d42cd5c0ce80481c3edfed63852771195916b7bd1`,
+  157,209,325 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-2u7zKGvR.js` and `assets/index-BYQ5AZwQ.css`.
+- **Graphics overhaul:**
+  - Film look: ACES tone mapping, bloom, vignette, film grain, chromatic
+    edges, red damage flash, low-health drain and monster-vision tint.
+    Low quality and the Film effects setting skip it.
+  - Live 3D corridor behind the main menu, with lamps, halos, dust, mist and
+    a slow camera drift. It stops on match start and stills with Reduce motion.
+  - Atmosphere per map: theme-tinted lights, lamp halos and floor pools, soft
+    floor light shafts, mist cards, wet-floor puddles on High and Ultra,
+    perimeter rain, lightning flashes and thunder.
+  - Combat feedback: pooled muzzle lights, scorch, crack and blood decals,
+    floating damage, heal and cash text, door shake and short hit stop.
+  - Camera life: walk bob, idle sway, hit FOV kick and a night intro sweep.
+    Reduce motion turns them off.
+  - Settings: Exposure slider and Film effects toggle. The game steps post
+    effects down by itself when the frame rate stays low at the floor.
+  - Art pass: map card sigils, menu title gradient, panel grunge, gold
+    sliders and gothic floating text.
+- Checks: 251 tests pass; the web build and dist check pass; browser smoke
+  checks pass on menu, settings, map cards and a live match with no console
+  errors; the signed APK and AAB use the same release key; the joined update
+  parts match the SHA-256 in `update.json`; the live site serves 1.9.0. The
+  Android build was not tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.8.9
 
 - Version 1.8.9 (`versionCode 77`). Signed files:
@@ -314,7 +348,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   157,193,233 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
   `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
-  assets `assets/index-DqVSQyfm.js` and `assets/index-BwDsSuvH.css`.
+  assets `assets/index-wuRqZ1Tn.js` and `assets/index-PKNf1HeV.css`.
 - **Playthrough fixes:**
   - Story: the Story note no longer shows over the pause menu. Escape in Pause
     Settings hides the info panel. Opening Settings during the boot loader no
@@ -1223,7 +1257,13 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   `builds/android/HaunteHall-1.8.9-release.apk` (`versionCode 77`); it fixes
   the bugs found in the browser playthrough. It has tests, browser checks and a
   live web check but was not tested on the emulator or a real phone. The live
-  site serves the 1.8.9 build, split APK parts and `update.json`.
+  site serves the 1.8.9 build, split APK parts and `update.json`. The 1.9.0 build
+  is `builds/android/HaunteHall-1.9.0-release.aab` and
+  `builds/android/HaunteHall-1.9.0-release.apk` (`versionCode 78`); it adds the
+  graphics overhaul (post effects, live 3D menu, atmosphere, decals, floating
+  text and camera life). It has tests, browser checks and a live web check but
+  was not tested on the emulator or a real phone. The live site serves the
+  1.9.0 build, split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

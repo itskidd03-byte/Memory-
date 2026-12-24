@@ -54,6 +54,16 @@ const SKILL_GLYPH = {
   secondWind: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10zM12 8v8M8 12h8"/></svg>'
 };
 
+/** Map card sigils: one simple emblem per map, cycling if more maps are added. */
+const MAP_SIGILS = [
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 12v15h22V12L16 3zm0 5 6 5v10h-4v-6h-4v6h-4V13l6-5z"/></svg>',
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 24c4-9 8-13 12-13s8 4 12 13H4zm10-12V6h4v6"/></svg>',
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c3 6 8 8 8 14a8 8 0 0 1-16 0c0-4 2-6 4-8 0 3 1 5 3 5 0-5-1-8 1-11z"/></svg>',
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 7 9v14l9 5 9-5V9l-9-5zm0 5v16M11 13h10"/></svg>',
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 5 17h6v9h10v-9h6L16 4zm-4 22h8"/></svg>',
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 4 15l4 4 8-8 8 8 4-4L16 3zM8 21v7h16v-7"/></svg>'
+];
+
 /** Visual tiers for the skill tree. Every branch id is present once. */
 const SKILL_TIERS = [
   { numeral: 'I', name: 'FOUNDATION OF FLESH', sub: 'VITALITY · SPEED · FORTIFICATION', ids: ['vitality', 'endurance', 'strength', 'agility', 'fortification'] },
@@ -432,6 +442,7 @@ export class UI {
     this.closeLorePage?.();
     this.showScreen('menu');
     this.game.toMenu();
+    this.game.startMenuScene?.();
     this.refreshMenuProfile();
     this.refreshContinueButton();
     this.drainLoreCollectibles?.();
@@ -479,6 +490,23 @@ export class UI {
   hideTutorial() { $('tutorial')?.classList.add('hidden'); }
 
   /* ----------------------------- captions ----------------------------- */
+  /** Make one floating world label; Game positions and removes it. */
+  floatText(text, kind = 'info') {
+    const layer = document.getElementById('float-layer');
+    if (!layer) return null;
+    const el = document.createElement('div');
+    el.className = `float-text ${kind}`;
+    el.textContent = text;
+    layer.appendChild(el);
+    while (layer.children.length > 40) layer.firstElementChild?.remove();
+    return el;
+  }
+
+  clearFloats() {
+    const layer = document.getElementById('float-layer');
+    if (layer) layer.innerHTML = '';
+  }
+
   caption(text) {
     const box = $('captions');
     if (!box || !text) return;
@@ -699,12 +727,13 @@ export class UI {
     }
     const grid = $('map-grid');
     grid.innerHTML = '';
-    MAPS.forEach((m) => {
+    MAPS.forEach((m, mapIdx) => {
       const card = document.createElement('button');
       const selected = this.selection.map === m.id;
       const rooms = m.roomCount || m.roomsPerSide * 2;
       card.className = `card maps${selected ? ' selected' : ''}`;
       card.innerHTML = `
+        <span class="map-sigil">${MAP_SIGILS[mapIdx % MAP_SIGILS.length]}</span>
         <span class="role">DIFFICULTY ${'★'.repeat(m.difficulty)}${'☆'.repeat(3 - m.difficulty)}</span>
         <b>${m.name}</b>
         <div class="chips"><span class="chip">${rooms} bedrooms</span><span class="chip">10–16 spots</span><span class="chip">${this.selection.mode === 'horde' ? 'Zombie Horde' : this.selection.mode === 'endless' ? 'Endless' : `${m.nights} nights`}</span></div>
@@ -3917,6 +3946,9 @@ export class UI {
       <h4>GRAPHICS</h4>
       <div class="panel-actions" style="margin-top:6px;justify-content:flex-start">${quality}</div>
       <p class="small">Pixel ratio and shadows change at once. Light density, particles and ambience change on the next match. Low keeps the gothic look with fewer effects; Ultra adds more lights, more particles and full shadows.</p>
+      <label class="muted">Exposure <b class="vol-val" id="set-exposure-val">${Math.round((s.exposure ?? 1.1) * 100)}%</b> <input type="range" id="set-exposure" min="0.8" max="1.5" step="0.05" value="${s.exposure ?? 1.1}"></label>
+      <label class="muted"><input type="checkbox" id="set-postfx" ${s.postFx !== false ? 'checked' : ''}> Film effects (bloom, grain, vignette, damage flash)</label>
+      <p class="small">Film effects need Medium quality or higher. Low keeps the fastest plain look. The game lowers film effects by itself when the frame rate drops.</p>
       <h4>AUDIO</h4>
       <label class="muted">Music <b class="vol-val" id="set-music-val">${Math.round(s.music * 100)}%</b> <input type="range" id="set-music" min="0" max="1" step="0.05" value="${s.music}"></label>
       <label class="muted">Effects <b class="vol-val" id="set-sfx-val">${Math.round(s.sfx * 100)}%</b> <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
@@ -3970,6 +4002,18 @@ export class UI {
         this.game.applySettings();
         this.openSettings();
       });
+    });
+    $('set-exposure')?.addEventListener('input', (e) => {
+      const v = clamp(Number(e.target.value) || 1.1, 0.8, 1.5);
+      this.game.save.setSetting('exposure', v);
+      this.game.applySettings();
+      const val = $('set-exposure-val');
+      if (val) val.textContent = `${Math.round(v * 100)}%`;
+    });
+    $('set-postfx')?.addEventListener('change', (e) => {
+      this.game.audio.play('click');
+      this.game.save.setSetting('postFx', e.target.checked);
+      this.game.applySettings();
     });
     for (const [id, step] of [['set-prev', -1], ['set-next', 1]]) {
       $(id)?.addEventListener('click', () => this.skipSong(step));

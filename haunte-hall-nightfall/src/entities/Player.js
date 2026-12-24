@@ -1207,6 +1207,9 @@ export class Player {
     this.game.effects.blood?.(this.x, 1.0, this.z, 10, null);
     this.game.ui.flashDamage();
     this.game.shake(0.32);
+    this.game._damageFlash = 1;
+    this.game.camFx && (this.game.camFx.kick = Math.max(this.game.camFx.kick || 0, 0.9));
+    this.game.floatText?.(`-${Math.max(1, Math.round(dmg))}`, this.x, this.z, 'danger', { y: 2.1, maxLife: 0.95, rise: 1.15 });
     if (this.hp <= 0) {
       if (this.secondWindUses > 0) {
         this.secondWindUses--;

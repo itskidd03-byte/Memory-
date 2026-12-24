@@ -1799,3 +1799,66 @@ body.reduce-motion #menu::before, body.reduce-motion #mode-select::before, body.
 @media (prefers-reduced-motion: reduce) {
   #skill-tree .skill-node.next, .skill-core-ring { animation: none; }
 }
+
+/* =====================================================================
+   GRAPHICS OVERHAUL — live menu backdrop, floating feedback, art pass
+   ===================================================================== */
+/* Live 3D menu corridor canvas sits over the static hall fallback. */
+#menu .menu-bg .menu-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; opacity: .88; filter: saturate(.95) contrast(1.05);
+  background: transparent;
+}
+#menu .brand h1 {
+  background: linear-gradient(180deg, #fff4da 0%, #f0d196 42%, #b37c3d 100%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent; text-shadow: none;
+  filter: drop-shadow(0 0 24px rgba(215, 48, 48, .55)) drop-shadow(0 3px 0 #000);
+}
+
+/* Floating world feedback text (damage, heals, sleep cash). */
+.float-layer {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 40;
+}
+.float-text {
+  position: absolute; left: 0; top: 0; opacity: 0; white-space: nowrap;
+  font-family: var(--gothic-serif, Georgia, serif); font-weight: 700;
+  font-size: clamp(15px, 2.2vw, 21px); letter-spacing: .03em;
+  color: #f2e9d8; text-shadow: 0 2px 0 #000, 0 0 10px rgba(0, 0, 0, .9);
+  will-change: transform, opacity;
+}
+.float-text.hit { color: #ffe6a8; text-shadow: 0 2px 0 #000, 0 0 12px rgba(255, 190, 100, .55); }
+.float-text.turret { color: #ffc27a; }
+.float-text.trap { color: #ff9a52; }
+.float-text.enemy { color: #d9d2c6; font-size: clamp(13px, 1.8vw, 17px); }
+.float-text.heal { color: #8fe89a; text-shadow: 0 2px 0 #000, 0 0 12px rgba(90, 220, 120, .45); }
+.float-text.cash { color: #ffd76a; }
+.float-text.danger { color: #ff6f60; font-size: clamp(17px, 2.5vw, 24px); text-shadow: 0 2px 0 #000, 0 0 14px rgba(255, 60, 50, .6); }
+.float-text.info { color: #e8dfd0; }
+
+/* Map cards gain a framed sigil. */
+.card.maps { padding-right: 52px; min-height: 92px; }
+.card.maps .map-sigil {
+  position: absolute; top: 10px; right: 10px; width: 34px; height: 34px;
+  display: inline-grid; place-items: center; border-radius: 50%;
+  border: 1px solid rgba(201, 164, 92, .5);
+  background: radial-gradient(circle at 38% 30%, rgba(110, 28, 34, .9), rgba(16, 9, 13, .95) 72%);
+  color: #e9c885; box-shadow: 0 0 12px rgba(195, 42, 42, .32), inset 0 0 0 2px rgba(0, 0, 0, .45);
+}
+.card.maps .map-sigil svg { width: 60%; height: 60%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(240, 208, 138, .45)); }
+.card.maps.selected { box-shadow: inset 0 0 0 1px rgba(232, 167, 67, .3), 0 0 22px rgba(200, 45, 45, .22); }
+
+/* Settings sliders and checkboxes follow the gothic gold accent. */
+.panel input[type="range"] { accent-color: #c9a45c; width: 100%; max-width: 320px; vertical-align: middle; }
+.panel input[type="checkbox"] { accent-color: #c9a45c; }
+.vol-val { color: #e9c885; font-weight: 600; }
+
+/* Light grunge on panels so large sheets do not read as flat fills. */
+.panel {
+  background-image:
+    repeating-linear-gradient(135deg, rgba(255, 255, 255, .012) 0 1px, transparent 1px 11px),
+    radial-gradient(120% 80% at 50% 0%, rgba(130, 30, 36, .14), transparent 60%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .72), inset 0 0 60px rgba(0, 0, 0, .32);
+  border-color: rgba(201, 164, 92, .28);
+}
+body.reduce-motion .float-text { transition: none; }

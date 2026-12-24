@@ -1,17 +1,17 @@
 {
-  "version": "1.8.9",
-  "versionCode": 77,
-  "size": 157193233,
-  "sha256": "f58146ae83a999edfc21e94d023d03b2ed6a48c32c78478da7267b09763fa103",
+  "version": "1.9.0",
+  "versionCode": 78,
+  "size": 157209325,
+  "sha256": "94a090e8511e190053670e6d42cd5c0ce80481c3edfed63852771195916b7bd1",
   "partSize": 24000000,
   "parts": [
-    "updates/HaunteHall-1.8.9.apk.part00",
-    "updates/HaunteHall-1.8.9.apk.part01",
-    "updates/HaunteHall-1.8.9.apk.part02",
-    "updates/HaunteHall-1.8.9.apk.part03",
-    "updates/HaunteHall-1.8.9.apk.part04",
-    "updates/HaunteHall-1.8.9.apk.part05",
-    "updates/HaunteHall-1.8.9.apk.part06"
+    "updates/HaunteHall-1.9.0.apk.part00",
+    "updates/HaunteHall-1.9.0.apk.part01",
+    "updates/HaunteHall-1.9.0.apk.part02",
+    "updates/HaunteHall-1.9.0.apk.part03",
+    "updates/HaunteHall-1.9.0.apk.part04",
+    "updates/HaunteHall-1.9.0.apk.part05",
+    "updates/HaunteHall-1.9.0.apk.part06"
   ],
   "page": "https://itskidd03-byte.github.io/Memory-/"
 }

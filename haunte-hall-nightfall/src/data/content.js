@@ -1186,10 +1186,18 @@ export function chainUpgradeCost(chain, extra = 0) {
 export const MUTATION_ABILITIES = { mimic: 'disguise', infiltrator: 'clones' };
 
 export const QUALITY = {
-  low: { label: 'Low', pixelRatio: 1, shadows: false, particles: 60, fog: 0.026, lights: 2, ambient: 26 },
-  medium: { label: 'Medium', pixelRatio: 1.4, shadows: false, particles: 140, fog: 0.014, lights: 4, ambient: 56 },
-  high: { label: 'High', pixelRatio: 2, shadows: true, particles: 260, fog: 0.016, lights: 6, ambient: 96 },
-  ultra: { label: 'Ultra', pixelRatio: 2, shadows: true, particles: 420, fog: 0.016, lights: 8, ambient: 150 }
+  low: { label: 'Low', pixelRatio: 1, shadows: false, particles: 60, fog: 0.026, lights: 2, ambient: 26,
+    postFx: false, bloom: 0, grain: 0, chromatic: 0, vignette: 0.35, glow: 0.3, mist: 0, decals: false, decalPool: 0,
+    godRays: false, rain: false, reflections: false, puddles: 0, muzzleLights: 0 },
+  medium: { label: 'Medium', pixelRatio: 1.4, shadows: false, particles: 140, fog: 0.014, lights: 4, ambient: 56,
+    postFx: true, bloom: 0.32, bloomRadius: 0.5, bloomThreshold: 0.82, grain: 0.055, chromatic: 0, vignette: 0.5, glow: 0.5, mist: 6,
+    decals: true, decalPool: 12, godRays: true, rain: true, reflections: false, puddles: 0, muzzleLights: 1 },
+  high: { label: 'High', pixelRatio: 2, shadows: true, particles: 260, fog: 0.016, lights: 6, ambient: 96,
+    postFx: true, bloom: 0.46, bloomRadius: 0.55, bloomThreshold: 0.78, grain: 0.08, chromatic: 0.0009, vignette: 0.58, glow: 0.7, mist: 10,
+    decals: true, decalPool: 16, godRays: true, rain: true, reflections: true, puddles: 6, muzzleLights: 2 },
+  ultra: { label: 'Ultra', pixelRatio: 2, shadows: true, particles: 420, fog: 0.016, lights: 8, ambient: 150,
+    postFx: true, bloom: 0.6, bloomRadius: 0.6, bloomThreshold: 0.74, grain: 0.1, chromatic: 0.0012, vignette: 0.64, glow: 0.85, mist: 14,
+    decals: true, decalPool: 20, godRays: true, rain: true, reflections: true, puddles: 10, muzzleLights: 2 }
 };
 
 export const CHARACTER_COLORS = [

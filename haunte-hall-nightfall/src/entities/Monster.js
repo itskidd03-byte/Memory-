@@ -279,6 +279,23 @@ export class Monster {
         from ? { x: this.x - from.x, z: this.z - from.z } : null);
     }
     this.hitFlash = 0.2;
+    // Floating damage number, throttled so multi-hit attacks stay readable.
+    const gameRef = this.game;
+    if (!this.isClone && !this.isPlayer && gameRef?.floatText && amount >= 0.5) {
+      const now = gameRef.time || 0;
+      if (!this._dmgFloatAt || now - this._dmgFloatAt > 0.09) {
+        this._dmgFloatAt = now;
+        const kind = (source === 'player' || source === 'coop' || source === 'ability' || source === 'survivor') ? 'hit'
+          : source === 'turret' ? 'turret' : source === 'trap' ? 'trap' : 'enemy';
+        const text = amount >= 10 ? `${Math.round(amount)}` : amount.toFixed(1);
+        gameRef.floatText(text, this.x, this.z, kind, { y: 2.1 + Math.min(0.5, (this.scale || 1) * 0.25), maxLife: 0.85, rise: 1.3 });
+      }
+    }
+    // Hit stop on heavy weapon blows: a very short slow-down for weight.
+    if (!this.isPlayer && !this.isClone && (source === 'player' || source === 'coop') && (amount >= 18 || this.isBoss || this.isMini) && gameRef) {
+      gameRef.hitStop = Math.max(gameRef.hitStop || 0, 0.045);
+      if (gameRef.camFx) gameRef.camFx.kick = Math.max(gameRef.camFx.kick || 0, 0.35);
+    }
     // Defence brain: remember which room hurts. Predators do not retreat from pain.
     if (!this.isPlayer && this.brain && this.hp > 0) {
       const game = this.game;
@@ -1269,6 +1286,9 @@ export class Monster {
     const broke = this.game.world.attackDoor(room, dmg);
     this.game.audio.play('doorHit', { volume: 1 });
     this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, shielded ? '#6fd6e8' : '#8a6a42', 9, 2);
+    if (!broke && !shielded && Math.random() < 0.22) {
+      this.game.effects.decal?.('crack', room.door.x, room.door.z, 0.85, { opacity: 0.5, life: 16 });
+    }
     this.game.emitNoise(room.door.x, room.door.z, 24, 'door');
     this.game.shake(0.16);
     if (broke) {
@@ -1400,6 +1420,9 @@ export class Monster {
       const shielded = room.door.shieldHp > 0;
       const broke = world.attackDoor(room, doorDmg);
       this.game.effects.spawnBurst(room.door.x, 1.1, room.door.z, shielded ? '#6fd6e8' : '#8a6a42', 10, 2.4);
+      if (!broke && !shielded && Math.random() < 0.25) {
+        this.game.effects.decal?.('crack', room.door.x, room.door.z, 0.9, { opacity: 0.5, life: 16 });
+      }
       this.game.audio.play('doorHit');
       this.game.shake(0.22);
       this.game.emitNoise(this.x, this.z, 24, 'door');

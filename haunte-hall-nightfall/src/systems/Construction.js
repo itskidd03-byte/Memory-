@@ -405,6 +405,9 @@ export class Structure {
     this._flash.material.opacity = 0.95;
     this._flash.scale.setScalar(0.8);
     this._flash.visible = true;
+    // Real light burst on the world at the muzzle (skipped on Low quality).
+    const fx = this._flash.position.x, fz = this._flash.position.z;
+    this.game.effects?.muzzleFlash?.(this.slot.x + fx, 1.35, this.slot.z + fz, color, b === 'missile' ? 1.3 : 0.8);
   }
 
   get upgradeCost() {
@@ -526,6 +529,8 @@ export class Structure {
           this.game.effects.tracer(mx, 1.5, mz, target.x, target.hitY ?? 1.2, target.z, '#ffb45a');
           this.game.effects.spawnBurst(target.x, 1.1, target.z, '#ffb45a', 16, 3.2);
           this.game.effects.spawnBurst(target.x, 0.7, target.z, '#ff5a2a', 10, 2.4);
+          this.game.effects.muzzleFlash?.(target.x, 1.2, target.z, '#ffb45a', 2.2);
+          this.game.effects.decal?.('scorch', target.x, target.z, 1.25, { opacity: 0.55, life: 18 });
           for (const m of [...this.game.monsters]) {
             if (!m.alive || m === target) continue;
             const d = Math.hypot(m.x - target.x, m.z - target.z);
@@ -709,6 +714,7 @@ export class Structure {
               this._applyTrapMark(m, P);
               this.game.effects.spawnBurst(m.x, 0.9, m.z, '#ff8a3d', 10, 2.2);
               this.game.effects.spawnBurst(m.x, 0.5, m.z, '#ffd27a', 6, 1.7);
+              if (Math.random() < 0.35) this.game.effects.decal?.('scorch', m.x, m.z, 0.8, { opacity: 0.42, life: 14 });
             }
             this._triggerFire('#ff8a3d');
             this.trapAnimT = 0.3;
@@ -841,11 +847,19 @@ export class Structure {
             // Keep the door standing while monsters hit it.
             const door = this.room.door;
             if (door && !door.broken && door.hp < door.maxHp) {
+              const before = door.hp;
               this.game.world.repairDoor(this.room, amount);
+              const healed = door.hp - before;
+              if (healed > 0.5) this.game.floatText?.(`+${Math.round(healed)}`, door.x, door.z, 'heal', { y: 2.0, maxLife: 1.0 });
             }
             // Also patch one damaged structure per tick.
             const t = this.room.structures.find((s) => !s.dead && s !== this && s.built && s.hp < s.maxHp);
-            if (t) t.hp = Math.min(t.maxHp, t.hp + amount);
+            if (t) {
+              const before = t.hp;
+              t.hp = Math.min(t.maxHp, t.hp + amount);
+              const healed = t.hp - before;
+              if (healed > 0.5) this.game.floatText?.(`+${Math.round(healed)}`, this.slot.x, this.slot.z, 'heal', { y: 1.8, maxLife: 1.0 });
+            }
           }
         }
         break;
@@ -1225,11 +1239,23 @@ export class Structure {
     if (this.dead) return;
     this.hp -= amount;
     this.game.effects.spawnBurst(this.slot.x, 0.6, this.slot.z, '#8a6a42', 5, 1.2);
+    if (Math.random() < 0.3) this.game.effects.decal?.('scorch', this.slot.x, this.slot.z, 0.7, { opacity: 0.38, life: 16 });
     if (this.hp <= 0) this.destroy(attacker);
   }
 
   repair(amount) {
+    const before = this.hp;
     this.hp = Math.min(this.maxHp, this.hp + amount);
+    const healed = this.hp - before;
+    if (healed > 0.5) {
+      this._repairAcc = (this._repairAcc || 0) + healed;
+      const now = this.game.time || 0;
+      if (now - (this._repairFloatAt ?? -9) > 0.7) {
+        this._repairFloatAt = now;
+        this.game.floatText?.(`+${Math.round(this._repairAcc)}`, this.slot.x, this.slot.z, 'heal', { y: 1.7, maxLife: 0.9 });
+        this._repairAcc = 0;
+      }
+    }
   }
 
   upgrade(quiet = false) {
@@ -1273,6 +1299,8 @@ export class Structure {
     this.dead = true;
     this.game.effects.spawnBurst(this.slot.x, 0.5, this.slot.z, '#7a5a3a', 18, 2.6);
     this.game.effects.spawnBurst(this.slot.x, 0.8, this.slot.z, '#e8a743', 8, 2);
+    this.game.effects.muzzleFlash?.(this.slot.x, 0.8, this.slot.z, '#e8a743', 1.6);
+    this.game.effects.decal?.('scorch', this.slot.x, this.slot.z, 1.2, { opacity: 0.55, life: 20 });
     this.group.removeFromParent();
     this.slot.structure = null;
     const i = this.room.structures.indexOf(this);

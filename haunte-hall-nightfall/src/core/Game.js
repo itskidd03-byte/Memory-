@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { SaveManager } from '../save/SaveManager.js';
 import { Audio } from '../systems/Audio.js';
 import { Effects } from '../systems/Effects.js';
+import { PostFX } from '../systems/PostFX.js';
+import { MenuScene } from '../systems/MenuScene.js';
 import { Input } from '../core/Input.js';
 import { UI } from '../ui/UI.js';
 import { World } from '../world/MapBuilder.js';
@@ -157,10 +159,18 @@ export class Game {
     this.shakeAmt = 0;
     this.fps = 60;
     this.errorCount = getErrors().length;
+    this._damageFlash = 0;
+    this.floats = [];
+    this._sleepCashAcc = 0;
+    this.hitStop = 0;
+    this.nightIntro = 0;
+    this.camFx = { kick: 0, bob: 0, bobT: 0, prevX: null, prevZ: null };
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#060608');
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 260);
     this.clock = new THREE.Clock();
@@ -168,6 +178,8 @@ export class Game {
 
     this.cam = { yaw: Math.PI * 0.26, pitch: 1.02, dist: 30, target: new THREE.Vector3(0, 0, 0), shake: 0 };
     this.effects = new Effects(this.scene, QUALITY[this.save.settings.quality] || QUALITY.medium);
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    this.menuScene = new MenuScene();
 
     this.sun = new THREE.DirectionalLight('#ffe9c8', 0.85);
     this.sun.position.set(12, 25, 10);
@@ -250,6 +262,7 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.postfx?.resize(w, h, this.renderer.getPixelRatio());
   }
 
   applySettings() {
@@ -261,6 +274,11 @@ export class Game {
     this.audio.setMusicMuted(Boolean(this.save.settings.musicMuted));
     this.input.keys = this.save.settings.keys;
     this.input.allowGamepad = this.save.settings.controller !== false;
+    const exposure = clamp(Number(this.save.settings.exposure) || 1.1, 0.8, 1.5);
+    this.renderer.toneMappingExposure = exposure;
+    this.postfx?.setQuality(q, this.save.settings);
+    if (this.effects) this.effects.quality = q;
+    this.menuScene?.setReducedMotion(Boolean(this.save.settings.reduceMotion));
     this.sun.castShadow = q.shadows;
     if (q.shadows) {
       this.sun.shadow.mapSize.set(1024, 1024);
@@ -272,9 +290,10 @@ export class Game {
       this.sun.shadow.bias = -0.0015;
     }
     if (this.world) {
-      this.scene.fog = new THREE.FogExp2(this.world.def.palette.fog, q.fog);
+      const fogHex = this.world.theme?.fog || this.world.def.palette.fog;
+      this.scene.fog = new THREE.FogExp2(fogHex, q.fog);
       if (this.world.hemi) this.world.hemi.intensity = 1.5;
-      if (this.world.ambient) this.world.ambient.intensity = 0.75;
+      if (this.world.ambientLight) this.world.ambientLight.intensity = 0.75;
     }
     document.body.classList.toggle('left-handed', Boolean(this.save.settings.leftHanded));
     document.body.classList.toggle('big-hud', Boolean(this.save.settings.bigHud));
@@ -319,6 +338,14 @@ export class Game {
     this.paused = false;
     this.ui.hideAllOverlays();
     this.ui.showHud(false);
+    this.startMenuScene();
+  }
+
+  /** Start the live 3D menu backdrop when the menu is visible. */
+  startMenuScene() {
+    if (!this.menuScene || this.menuScene.failed) return;
+    this.menuScene.setReducedMotion(Boolean(this.save?.settings?.reduceMotion));
+    this.menuScene.start();
   }
 
   pickMode(mode) {
@@ -465,6 +492,7 @@ export class Game {
     const cont = opts?._continue || null;
     this.input.reset();
     this.cleanup();
+    this.menuScene?.stop();
     // Story Mode: pick the campaign, chapter and wave before the world is built.
     this.story = null;
     this.chapter6 = null;
@@ -1994,6 +2022,18 @@ export class Game {
     this.bannedBuilds = new Set();
     this.pendingMutation = false;
     this.mutator = null;
+    this.menuScene?.stop();
+    this._clearFloats();
+    this.effects?.clearFloorDecals?.();
+    this._clearFloats();
+    this._damageFlash = 0;
+    this.hitStop = 0;
+    this.nightIntro = 0;
+    this._sleepCashAcc = 0;
+    this.camFx.kick = 0;
+    this.camFx.prevX = null;
+    this.camFx.prevZ = null;
+    this.postfx?.setAtmosphere({ damage: 0, lowHealth: 0, monster: 0 });
     if (this.guestView) { this.guestView.stop(); this.guestView = null; }
     this.coopGuest = false;
     this.coop = false;
@@ -3984,6 +4024,8 @@ export class Game {
 
   damagePlayer(amount, source) {
     if (!this.player?.alive) return;
+    this._damageFlash = 1;
+    this.camFx.kick = Math.max(this.camFx.kick || 0, 0.85);
     this.player.takeDamage(amount, source);
     if (this.save.settings.haptics) navigator.vibrate?.(35);
     this.caption('You take damage');
@@ -4211,7 +4253,12 @@ export class Game {
     requestAnimationFrame(this.loop);
     this.input.pollGamepad?.();
     const dtRaw = this.clock.getDelta();
-    const dt = Math.min(dtRaw, 0.05);
+    let dt = Math.min(dtRaw, 0.05);
+    // Hit stop: a heavy blow briefly slows the action for impact.
+    if (this.hitStop > 0) {
+      this.hitStop = Math.max(0, this.hitStop - dtRaw);
+      dt *= 0.12;
+    }
     this.fps = lerp(this.fps, dtRaw > 0 ? 1 / dtRaw : 60, 0.05);
     // Adaptive resolution: lower the pixel ratio when the device struggles.
     // Endless runs go on for hours, so they react sooner and may drop lower.
@@ -4223,8 +4270,16 @@ export class Game {
       const cur = this.renderer.getPixelRatio();
       const floor = this.endless ? 0.55 : 0.7;
       const lowFps = this.endless ? this.fps < 30 : this.fps < 27;
-      if (lowFps && cur > floor + 0.01) this.renderer.setPixelRatio(Math.max(floor, cur - (this.endless ? 0.2 : 0.15)));
-      else if (this.fps > 55 && cur < cap - 0.01) this.renderer.setPixelRatio(Math.min(cap, cur + 0.1));
+      if (lowFps && cur > floor + 0.01) {
+        this.renderer.setPixelRatio(Math.max(floor, cur - (this.endless ? 0.2 : 0.15)));
+        this.postfx?.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
+      } else if (lowFps) {
+        // Resolution is already at the floor: step post effects down instead.
+        this.postfx?.degrade();
+      } else if (this.fps > 55 && cur < cap - 0.01) {
+        this.renderer.setPixelRatio(Math.min(cap, cur + 0.1));
+        this.postfx?.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
+      }
     }
     if (this.state === 'playing' && !this.paused) {
       try {
@@ -4242,7 +4297,8 @@ export class Game {
       this.world?.update(dt, this.cam.target);
     }
     this.updateCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    this._updatePostFX(dtRaw);
+    this.postfx.render(dt);
     this.save.tick(dt);
     this.online?.tick(dt);
     if (this.save.saveFailed && !this._saveWarned) {
@@ -4267,6 +4323,8 @@ export class Game {
     }
     if (this.coop && this.mode === 'solo' && this.state === 'playing') this.syncCoopDropIns();
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 1.6);
+    this._damageFlash = Math.max(0, (this._damageFlash || 0) - dt * 2.2);
+    this.camFx.kick = Math.max(0, (this.camFx.kick || 0) - dt * 3.2);
     // First-run grace: the prep timer waits while a new survivor reads the guide.
     if (!this.tutorial?.holdPrep?.()) this.timer = Math.max(0, this.timer - dt);
 
@@ -4349,8 +4407,13 @@ export class Game {
 
     // ---- world & effects ----
     this.world.update(dt, actor || this.cam.target);
+    if (this.world.consumeLightning?.()) {
+      this.audio.play('thunder', { volume: 0.6 });
+      if (this.phase === 'night') this.shake(0.14);
+    }
     if (this.chapter6) this.chapter6.update(dt);
     this.effects.update(dt);
+    this._updateFloats(dt);
     this.updateAlarms();
     this.updateDarkness();
     this.updateBuildMarkers(dt);
@@ -4380,7 +4443,14 @@ export class Game {
       const rate = bed.incomeAt() * traitIncome;
       this.addResource('cash', rate * dt);
       this._cashTick = (this._cashTick || 0) + dt;
-      if (this._cashTick > 2) { this._cashTick = 0; this.audio.play('cash', { volume: 0.5 }); }
+      this._sleepCashAcc = (this._sleepCashAcc || 0) + rate * dt;
+      if (this._cashTick > 2) {
+        this._cashTick = 0;
+        this.audio.play('cash', { volume: 0.5 });
+        const gain = Math.max(1, Math.round(this._sleepCashAcc));
+        this._sleepCashAcc = 0;
+        this.floatText(`+$${gain}`, p.x, p.z, 'cash', { y: 2.1, maxLife: 1.2 });
+      }
     }
     // wake if danger arrives
     const danger = this.monsters.some((m) => m.alive && p.room && dist(m.x, m.z, p.room.center.x, p.room.center.z) < 6.5);
@@ -4424,7 +4494,72 @@ export class Game {
     const hemiBase = mut === 'blackout' ? 0.18 : 1.5;
     const ambientBase = mut === 'blackout' ? 0.1 : 0.75;
     if (this.world?.hemi) this.world.hemi.intensity = dark ? 0.4 : hemiBase;
-    if (this.world?.ambient) this.world.ambient.intensity = dark ? 0.15 : ambientBase;
+    if (this.world?.ambientLight) this.world.ambientLight.intensity = dark ? 0.15 : ambientBase;
+  }
+
+  /* ---- floating feedback text, post effects and camera life ---- */
+  /** Queue a world-space floating label (damage, cash, repairs). */
+  floatText(text, x, z, kind = 'info', opts = {}) {
+    if (!text || !this.ui?.floatText) return;
+    if (this.floats.length > 28) {
+      const old = this.floats.shift();
+      old.el?.remove?.();
+    }
+    const el = this.ui.floatText(text, kind);
+    if (!el) return;
+    this.floats.push({
+      el, x, z, y: opts.y ?? 2.0, kind, life: 0,
+      maxLife: opts.maxLife ?? 1.05, rise: opts.rise ?? 1.1
+    });
+  }
+
+  _clearFloats() {
+    for (const f of this.floats || []) f.el?.remove?.();
+    this.floats = [];
+    this.ui?.clearFloats?.();
+  }
+
+  _updateFloats(dt) {
+    if (!this.floats?.length) return;
+    const w = window.innerWidth, h = window.innerHeight;
+    const v = this._floatVec || (this._floatVec = new THREE.Vector3());
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const f = this.floats[i];
+      f.life += dt;
+      if (f.life >= f.maxLife) {
+        f.el.remove();
+        this.floats.splice(i, 1);
+        continue;
+      }
+      f.y += f.rise * dt;
+      v.set(f.x, f.y, f.z).project(this.camera);
+      if (v.z > 1 || v.z < -1 || Math.abs(v.x) > 1.15 || Math.abs(v.y) > 1.15) {
+        f.el.style.opacity = '0';
+        continue;
+      }
+      const sx = (v.x * 0.5 + 0.5) * w;
+      const sy = (-v.y * 0.5 + 0.5) * h;
+      const fade = Math.min(1, f.life * 8) * Math.min(1, (f.maxLife - f.life) * 4);
+      const grow = 0.86 + Math.min(1, f.life * 7) * 0.2;
+      f.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${grow.toFixed(2)})`;
+      f.el.style.opacity = fade.toFixed(2);
+    }
+  }
+
+  /** Push damage, low-health and monster-vision state into the post grade. */
+  _updatePostFX(dt) {
+    if (!this.postfx) return;
+    let low = 0;
+    let mon = 0;
+    if (this.state === 'playing') {
+      const actor = this.actor();
+      if (this.mode === 'monster' && actor && actor === this.monsterPlayer) mon = 1;
+      const hp = actor?.hp, max = actor?.maxHp;
+      if (!this.chapter6 && hp != null && max > 0 && actor.alive !== false && hp < max * 0.35) {
+        low = clamp(1 - hp / (max * 0.35), 0, 1) * 0.85;
+      }
+    }
+    this.postfx.setAtmosphere({ damage: this._damageFlash || 0, lowHealth: low, monster: mon });
   }
 
   updateBuildMarkers(dt) {
@@ -5668,6 +5803,13 @@ export class Game {
 
   updateCamera(dt) {
     const actor = this.actor();
+    const reduce = Boolean(this.save.settings.reduceMotion);
+    // Night intro: a short camera sweep and FOV settle when the wave starts.
+    if (this.nightIntro > 0) {
+      this.nightIntro = Math.max(0, this.nightIntro - dt * 0.55);
+      if (this.nightIntro < 0.01) this.nightIntro = 0;
+    }
+    const intro = reduce ? 0 : this.nightIntro;
     // Free camera while the player lies in bed: the stick / WASD pans across
     // the dorm, drag turns the view and pinch / wheel zooms.
     const canFree = this.mode === 'solo' && Boolean(this.player?.sleeping) && Boolean(this.player?.alive) && this.state === 'playing';
@@ -5696,17 +5838,43 @@ export class Game {
       this.cam.target.x = lerp(this.cam.target.x, actor.x, damp(7, dt));
       this.cam.target.z = lerp(this.cam.target.z, actor.z, damp(7, dt));
     }
-    const cp = Math.cos(this.cam.pitch);
-    const x = this.cam.target.x + Math.sin(this.cam.yaw) * this.cam.dist * cp;
-    const z = this.cam.target.z + Math.cos(this.cam.yaw) * this.cam.dist * cp;
-    const y = this.cam.target.y + Math.sin(this.cam.pitch) * this.cam.dist;
-    const shake = this.save.settings.reduceMotion ? 0 : this.shakeAmt;
+    // Camera life: a soft bob while the actor moves, a slow idle sway, a FOV
+    // kick on hits and a gentle sweep into each night. Reduce motion turns it off.
+    let yaw = this.cam.yaw;
+    let pitch = this.cam.pitch;
+    if (intro > 0) {
+      const ease = intro * intro * (3 - 2 * intro);
+      yaw += ease * 0.42;
+      pitch = clamp(pitch + ease * 0.2, 0.7, 1.35);
+    }
+    const fx = this.camFx;
+    const ax = actor ? actor.x : this.cam.target.x;
+    const az = actor ? actor.z : this.cam.target.z;
+    const moved = (fx.prevX == null) ? 0 : Math.hypot(ax - fx.prevX, az - fx.prevZ);
+    fx.prevX = ax; fx.prevZ = az;
+    const moving = (this.state === 'playing' && !this.freeCam.active && actor && !actor.sleeping && actor.alive !== false)
+      ? clamp(moved / Math.max(dt, 0.001) / 4.5, 0, 1) : 0;
+    fx.bob = lerp(fx.bob || 0, reduce ? 0 : moving, damp(6, dt));
+    if (fx.bob > 0.001) fx.bobT = (fx.bobT || 0) + dt * (0.75 + fx.bob * 0.5);
+    const bobY = Math.sin(fx.bobT * 9.2) * 0.075 * fx.bob;
+    const bobX = Math.cos(fx.bobT * 4.6) * 0.05 * fx.bob;
+    const sway = reduce ? 0 : Math.sin(this.time * 0.33) * 0.012 * this.cam.dist;
+    const cp = Math.cos(pitch);
+    const x = this.cam.target.x + Math.sin(yaw) * this.cam.dist * cp;
+    const z = this.cam.target.z + Math.cos(yaw) * this.cam.dist * cp;
+    const y = this.cam.target.y + Math.sin(pitch) * this.cam.dist;
+    const shake = reduce ? 0 : this.shakeAmt;
     this.camera.position.set(
-      x + (Math.random() - 0.5) * shake * 0.9,
-      y + (Math.random() - 0.5) * shake * 0.5,
+      x + (Math.random() - 0.5) * shake * 0.9 + bobX + sway,
+      y + (Math.random() - 0.5) * shake * 0.5 + bobY,
       z + (Math.random() - 0.5) * shake * 0.9
     );
-    this.camera.lookAt(this.cam.target.x, 1.2, this.cam.target.z);
+    this.camera.lookAt(this.cam.target.x, 1.2 + bobY * 0.4, this.cam.target.z);
+    const targetFov = 46 + (fx.kick || 0) * 4.5 + intro * 6;
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
     this.sun.position.set(this.cam.target.x + 14, 24, this.cam.target.z + 10);
     this.sun.target.position.set(this.cam.target.x, 0, this.cam.target.z);
     this.sun.target.updateMatrixWorld();
@@ -5738,6 +5906,7 @@ export class Game {
   }
 
   startNight() {
+    this.nightIntro = this.save.settings.reduceMotion ? 0 : 1;
     if (this.horde) {
       // Zombie Horde: no wave timer. The wave ends only when every wave enemy is dead.
       this.phase = 'night';

@@ -116,6 +116,8 @@ function defaultSettings() {
   return {
     // Weak phones start on Low so the first match stays smooth. Players can change it in Settings.
     quality: lowEndDevice() ? 'low' : 'medium',
+    exposure: 1.1,
+    postFx: true,
     reduceMotion: prefersReducedMotion(),
     music: 0.55,
     musicMuted: false,

@@ -76,7 +76,7 @@ class MaterialLibraryClass {
           map.colorSpace = THREE.SRGBColorSpace;
           for (const t of [map, normalMap, roughnessMap]) {
             t.wrapS = t.wrapT = THREE.RepeatWrapping;
-            t.anisotropy = 2;
+            t.anisotropy = 4;
           }
           this.sets.set(name, { map, normalMap, roughnessMap, id });
         } catch (err) {
@@ -101,7 +101,8 @@ class MaterialLibraryClass {
     if (!set) return null;
     const {
       repeatX = 1, repeatY = 1, color = '#ffffff',
-      roughness = 0.92, metalness = 0.02, normalScale = 1, side = THREE.FrontSide
+      roughness = 0.92, metalness = 0.02, normalScale = 1, side = THREE.FrontSide,
+      emissive = '#000000', emissiveIntensity = 0
     } = opts;
     const tx = (t) => {
       const c = t.clone();
@@ -117,7 +118,9 @@ class MaterialLibraryClass {
       color: new THREE.Color(color),
       roughness,
       metalness,
-      side
+      side,
+      emissive: new THREE.Color(emissive),
+      emissiveIntensity
     });
     mat.normalScale.set(normalScale, normalScale);
     return mat;

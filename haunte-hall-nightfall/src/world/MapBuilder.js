@@ -19,6 +19,27 @@ import { scheduleImportedMaps, sceneryClear } from './ImportedMaps.js';
 import { slotGridPositions, adjoiningWallTile, MAX_EXPANSIONS } from '../core/RoomLayout.js';
 
 export const DOOR_BASE_HP = 240;
+
+// Shared soft radial texture for light halos, light pools, god rays and mist.
+let _glowTex = null;
+function glowTexture() {
+  if (_glowTex) return _glowTex;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = c.height = 96;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.3, 'rgba(255,255,255,0.62)');
+  g.addColorStop(0.68, 'rgba(255,255,255,0.16)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 96, 96);
+  _glowTex = new THREE.CanvasTexture(c);
+  _glowTex.colorSpace = THREE.SRGBColorSpace;
+  return _glowTex;
+}
 const ROOM_GLOW_COLORS = { unclaimed: '#9aa0a8', claimed: '#2f8cff', dead: '#ff3333' };
 const ROOM_GLOW_BASE = { unclaimed: 0.15, claimed: 0.23, dead: 0.28 };
 
@@ -365,6 +386,16 @@ export class World {
     this.dressingGroups = [];
     this.dressingZones = [];
     this.stairsProps = [];
+    this.atmosphere = null;
+    this.atmoRays = [];
+    this.atmoMist = [];
+    this.atmoPuddles = [];
+    this.atmoRain = null;
+    this.atmoLightning = null;
+    this.lightning = 0;
+    this.lightningTimer = 6 + Math.random() * 10;
+    this._lightningEvent = false;
+    this._doorShakes = [];
 
     const n = def.roomsPerSide;
     const topSizes = this._pickRoomSizes(n);
@@ -431,6 +462,7 @@ export class World {
     this._buildRoomGlow();
     this._buildScenery();
     this._buildAmbient();
+    this._buildAtmosphere();
     // Real imported walls, floors, doorways and furniture are added on top of
     // the tile grid as soon as the interior models are loaded (lazy).
     scheduleInteriorDressing(this);
@@ -1298,15 +1330,169 @@ export class World {
       this.group.add(light);
       this.lights.push({ light, fixture: f, base: 1.25 + this.rng() * 0.45, flicker: this.rng() < 0.4 });
       f.linked = light;
+      // Soft halo around the lamp and a pool of light on the floor beneath it.
+      const glowCfg = this.quality?.glow || 0;
+      if (glowCfg > 0) {
+        const tex = glowTexture();
+        if (tex) {
+          const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: tex, color: palette.light, transparent: true, opacity: 0.42 * glowCfg,
+            blending: THREE.AdditiveBlending, depthWrite: false
+          }));
+          halo.position.set(f.x, 2.3, f.z);
+          halo.scale.setScalar(2.4 + glowCfg * 1.3);
+          this.group.add(halo);
+          f.halo = halo;
+          const pool = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), new THREE.MeshBasicMaterial({
+            map: tex, color: palette.light, transparent: true, opacity: 0.2 * glowCfg,
+            blending: THREE.AdditiveBlending, depthWrite: false
+          }));
+          pool.rotation.x = -Math.PI / 2;
+          pool.position.set(f.x, 0.046, f.z);
+          pool.renderOrder = 1;
+          this.group.add(pool);
+          f.pool = pool;
+        }
+      }
     }
     // Cool fill plus a low ambient so interiors read without light baking.
-    const hemi = new THREE.HemisphereLight('#8a8ea8', '#2c2620', 1.5);
+    // The theme accent warms the sky fill and the ground bounce follows the fog.
+    const theme = this.theme || {};
+    const hemi = new THREE.HemisphereLight(theme.accent || '#8a8ea8', '#241d1a', 1.5);
     hemi.position.set(0, 20, 0);
     this.group.add(hemi);
     this.hemi = hemi;
-    const ambient = new THREE.AmbientLight('#6a6478', 0.75);
+    const ambient = new THREE.AmbientLight(theme.fog ? new THREE.Color(theme.fog).offsetHSL(0, 0.05, 0.22) : '#6a6478', 0.75);
     this.group.add(ambient);
-    this.ambient = ambient;
+    this.ambientLight = ambient;
+  }
+
+  /** God rays, drifting mist, wet-floor puddles, perimeter rain and lightning. */
+  _buildAtmosphere() {
+    const cfg = this.quality || {};
+    const atmo = new THREE.Group();
+    atmo.name = 'atmosphere';
+    this.group.add(atmo);
+    this.atmosphere = atmo;
+    const theme = this.theme || {};
+    const accent = theme.accent || this.def.palette.light || '#ffcf8a';
+    const fogColor = theme.fog || this.def.palette.fog || '#0a0a10';
+    const sx = this.W * TILE, sz = this.H * TILE;
+    const tex = glowTexture();
+    const rng = this.rng;
+
+    // Soft light shafts fanning across the floor from a few lamps (Medium and up).
+    // They lie flat and stay faint, so walls never clip them into hard streaks.
+    if (cfg.godRays && tex && this.fixtures.length) {
+      const step = Math.max(1, Math.floor(this.fixtures.length / 5));
+      const picks = [];
+      for (let i = 0; i < this.fixtures.length && picks.length < 5; i += step) picks.push(this.fixtures[i]);
+      for (const f of picks) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex, color: accent, transparent: true, opacity: 0.05,
+          blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const ray = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 7.5), mat);
+        ray.position.set(f.x, 0.062, f.z);
+        ray.rotation.set(-Math.PI / 2, 0, rng() * Math.PI);
+        atmo.add(ray);
+        this.atmoRays.push({ mesh: ray, base: 0.05, phase: rng() * 6 });
+      }
+    }
+
+    // Low mist cards near the floor.
+    const mistCount = Math.min(20, cfg.mist || 0);
+    if (mistCount > 0 && tex) {
+      const tint = new THREE.Color(fogColor).offsetHSL(0, 0.04, 0.3);
+      const geo = new THREE.PlaneGeometry(10, 7);
+      for (let i = 0; i < mistCount; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex, color: tint, transparent: true, opacity: 0.075, depthWrite: false
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.rotation.x = -Math.PI / 2;
+        m.rotation.z = rng() * Math.PI;
+        const x = 4 + rng() * Math.max(4, sx - 8);
+        const z = 4 + rng() * Math.max(4, sz - 8);
+        m.position.set(x, 0.26 + rng() * 0.12, z);
+        atmo.add(m);
+        this.atmoMist.push({ mesh: m, baseX: x, phase: rng() * 8, base: 0.075 });
+      }
+    }
+
+    // Wet-floor puddles that pick up nearby light with a faint shimmer (High and up).
+    const puddleCount = Math.min(16, cfg.puddles || 0);
+    if (puddleCount > 0 && tex) {
+      for (let i = 0; i < puddleCount; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex, color: new THREE.Color(accent).lerp(new THREE.Color('#a9c2e8'), 0.6),
+          transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.3), mat);
+        m.rotation.x = -Math.PI / 2;
+        m.rotation.z = rng() * Math.PI;
+        m.scale.setScalar(0.8 + rng() * 0.9);
+        m.position.set(4 + rng() * Math.max(4, sx - 8), 0.036, 4 + rng() * Math.max(4, sz - 8));
+        atmo.add(m);
+        this.atmoPuddles.push({ mesh: m, base: 0.17, phase: rng() * 9 });
+      }
+    }
+
+    // Rain outside the building perimeter.
+    if (cfg.rain && typeof THREE.LineSegments === 'function') {
+      const drops = cfg.puddles > 0 ? 320 : 180;
+      const arr = new Float32Array(drops * 6);
+      const speeds = new Float32Array(drops);
+      const margin = 9;
+      for (let i = 0; i < drops; i++) {
+        const side = Math.floor(rng() * 4);
+        let x, z;
+        if (side === 0) { x = -margin + rng() * (sx + margin * 2); z = -margin + rng() * 6; }
+        else if (side === 1) { x = -margin + rng() * (sx + margin * 2); z = sz + rng() * margin; }
+        else if (side === 2) { x = -margin + rng() * 6; z = -margin + rng() * (sz + margin * 2); }
+        else { x = sx + rng() * margin; z = -margin + rng() * (sz + margin * 2); }
+        const y = rng() * 13;
+        const len = 0.45 + rng() * 0.45;
+        arr[i * 6] = x; arr[i * 6 + 1] = y; arr[i * 6 + 2] = z;
+        arr[i * 6 + 3] = x - 0.06; arr[i * 6 + 4] = y - len; arr[i * 6 + 5] = z;
+        speeds[i] = 13 + rng() * 9;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#a8bfe0', transparent: true, opacity: 0.24, depthWrite: false }));
+      rain.frustumCulled = false;
+      atmo.add(rain);
+      this.atmoRain = { mesh: rain, arr, speeds, drops };
+    }
+
+    // Lightning light (triggers thunder in Game).
+    if (cfg.rain) {
+      const light = new THREE.PointLight('#cfe0ff', 0, 70, 1.4);
+      light.position.set(sx * 0.5, 16, sz * 0.5);
+      atmo.add(light);
+      this.atmoLightning = light;
+      this.lightningTimer = 5 + Math.random() * 9;
+    }
+  }
+
+  consumeLightning() {
+    if (!this._lightningEvent) return false;
+    this._lightningEvent = false;
+    return true;
+  }
+
+  /** Kick a door leaf when it is struck. Power 0..2. */
+  shakeDoor(room, power = 1) {
+    const d = room?.door;
+    if (!d || !d.leaf || d.broken) return;
+    if (!this._doorShakes) this._doorShakes = [];
+    let s = this._doorShakes.find((x) => x.room === room);
+    if (!s) {
+      s = { room, t: 0, dur: 0.3, power: 0, baseX: d.leaf.position.x || 0, baseZ: d.leaf.rotation.z || 0 };
+      this._doorShakes.push(s);
+    }
+    s.t = 0;
+    s.power = Math.min(2, Math.max(s.power * 0.5, power));
   }
 
   /* ----------------------------- queries ----------------------------- */
@@ -1511,6 +1697,7 @@ export class World {
     }
     d.hp -= amount;
     d.hits++;
+    if (typeof this.shakeDoor === 'function') this.shakeDoor(room, Math.min(1.4, 0.45 + amount / 60));
     if (d.hp <= 0) {
       d.hp = 0;
       d.broken = true;
@@ -1599,11 +1786,71 @@ export class World {
     }
 
     for (const l of this.lights) {
-      if (!l.flicker) continue;
-      const f = Math.sin(t * 9 + l.fixture.phase) * Math.sin(t * 2.7 + l.fixture.phase * 2);
-      const on = f > -0.85 ? 1 : 0.15;
-      l.light.intensity = l.base * on * (this.lightScale ?? 1);
-      if (l.fixture.panel) l.fixture.panel.material.emissiveIntensity = on * 1.6;
+      const f = l.fixture;
+      if (l.flicker) {
+        const wave = Math.sin(t * 9 + f.phase) * Math.sin(t * 2.7 + f.phase * 2);
+        const on = wave > -0.85 ? 1 : 0.15;
+        l.light.intensity = l.base * on * (this.lightScale ?? 1);
+        if (f.panel) f.panel.material.emissiveIntensity = on * 1.6;
+        if (f.halo) f.halo.material.opacity = 0.42 * (this.quality?.glow || 0) * on;
+        if (f.pool) f.pool.material.opacity = 0.2 * (this.quality?.glow || 0) * on;
+      }
+    }
+
+    // Door impact shakes: wobble the leaf around its closed pose, then restore it.
+    for (let i = (this._doorShakes?.length || 0) - 1; i >= 0; i--) {
+      const s = this._doorShakes[i];
+      const d = s.room?.door;
+      if (!d || !d.leaf || d.broken) { this._doorShakes.splice(i, 1); continue; }
+      s.t += dt;
+      const k = Math.max(0, 1 - s.t / s.dur);
+      d.leaf.position.x = s.baseX + Math.sin(s.t * 68) * 0.04 * s.power * k;
+      d.leaf.rotation.z = s.baseZ + Math.sin(s.t * 56 + 1) * 0.035 * s.power * k;
+      if (k <= 0) {
+        d.leaf.position.x = s.baseX;
+        d.leaf.rotation.z = s.baseZ;
+        this._doorShakes.splice(i, 1);
+      }
+    }
+
+    // Atmosphere: shafts breathe, mist drifts, puddles shimmer, rain falls, lightning flashes.
+    for (const r of this.atmoRays) {
+      r.mesh.material.opacity = r.base * (0.72 + 0.28 * Math.sin(t * 0.5 + r.phase));
+    }
+    for (const m of this.atmoMist) {
+      m.mesh.position.x = m.baseX + Math.sin(t * 0.14 + m.phase) * 1.4;
+      m.mesh.material.opacity = m.base * (0.7 + 0.3 * Math.sin(t * 0.27 + m.phase));
+    }
+    for (const p of this.atmoPuddles) {
+      p.mesh.material.opacity = p.base * (0.72 + 0.28 * Math.sin(t * 1.7 + p.phase));
+    }
+    if (this.atmoRain) {
+      const { arr, speeds, drops, mesh } = this.atmoRain;
+      for (let i = 0; i < drops; i++) {
+        const len = arr[i * 6 + 1] - arr[i * 6 + 4];
+        let y = arr[i * 6 + 1] - speeds[i] * dt;
+        if (y < 0) y += 13;
+        arr[i * 6 + 1] = y;
+        arr[i * 6 + 4] = y - len;
+      }
+      mesh.geometry.attributes.position.needsUpdate = true;
+    }
+    if (this.atmoLightning) {
+      if (!this._lightningEvent && this.lightning <= 0) {
+        this.lightningTimer -= dt;
+        if (this.lightningTimer <= 0) {
+          this.lightning = 1;
+          this.lightningTimer = 9 + Math.random() * 16;
+          this._lightningEvent = true;
+        }
+      }
+      if (this.lightning > 0) {
+        this.lightning = Math.max(0, this.lightning - dt * 3.8);
+        const flick = 0.7 + 0.3 * Math.sin(t * 95);
+        this.atmoLightning.intensity = this.lightning * 7 * flick;
+      } else {
+        this.atmoLightning.intensity = 0;
+      }
     }
 
     for (const s of this.scrap) {
@@ -1630,6 +1877,13 @@ export class World {
     this.disposed = true;
     this.adjoiningDoors = [];
     this.dressingZones = [];
+    this._doorShakes = [];
+    this.atmosphere = null;
+    this.atmoRays = [];
+    this.atmoMist = [];
+    this.atmoPuddles = [];
+    this.atmoRain = null;
+    this.atmoLightning = null;
     this.group.traverse((o) => { if (o.isMesh && o.parent && (o.parent.name || '').startsWith('dress:')) o.geometry.dispose?.(); });
     this.group.removeFromParent();
   }
