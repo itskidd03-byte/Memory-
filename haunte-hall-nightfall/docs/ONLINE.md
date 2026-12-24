@@ -28,6 +28,8 @@ other projects in the Supabase project "Memory api" (`totqbxkvxczgtdafktyu`).
   [`0006_hauntehall_leaderboard.sql`](../supabase/migrations/0006_hauntehall_leaderboard.sql)
   and
   [`0007_hauntehall_exact_totals.sql`](../supabase/migrations/0007_hauntehall_exact_totals.sql)
+  and
+  [`0008_hauntehall_research_board.sql`](../supabase/migrations/0008_hauntehall_research_board.sql)
 - **Function source:** [`supabase/functions/hauntehall-api/index.ts`](../supabase/functions/hauntehall-api/index.ts)
 
 All thirteen tables have RLS enabled with no anon/authenticated grants. Only the
@@ -144,13 +146,14 @@ player key; the raw key never leaves the server.
 
 ### Global leaderboard (API v6, server-validated profiles)
 
-- The real global board lives in `hauntehall_profiles`. It has **11
-  categories**: **Overall Player Ranking** (`overall`, default) and the 10
+- The real global board lives in `hauntehall_profiles`. It has **12
+  categories**: **Overall Player Ranking** (`overall`, default) and the 11
   ranked stats **Total Cash** (`cash`), **Total Scrap** (`scrap`), **Total
   Gold** (`gold`), **Total Electric** (`electric`), **Total Lifetime Currency
-  Earned** (`lifetime` = cash + scrap + gold + electric), **Highest Night
-  Survived** (`night`, the game's waves are nights), **Total Monsters Killed**
-  (`kills`), **Total Bosses Killed** (`bosses`), **Total Playtime**
+  Earned** (`lifetime` = cash + scrap + gold + electric), **Total Research**
+  (`research`), **Highest Night Survived** (`night`, the game's waves are
+  nights), **Total Monsters Killed** (`kills`), **Total Bosses Killed**
+  (`bosses`), **Total Playtime**
   (`playtime`, in seconds) and **Highest Prestige** (`prestige`).
 - **No client totals for ranking.** The game never sends lifetime totals for
   the new board. When a regular run starts while logged in, the game asks for
@@ -191,7 +194,7 @@ player key; the raw key never leaves the server.
   The client never writes ranks.
 - **Overall ranking** is computed on read (not stored): every ranked category
   gives up to 1000 points scaled by rank position (ties share a rank), for a
-  maximum of 10000 points.
+  maximum of 11000 points.
 - **Milestones and rewards.** Reaching **Top 100**, **Top 10**, **Top 3** or
   **Rank 1** in any category earns a milestone in `hauntehall_milestones`
   worth **500**, **2500**, **6000** or **15000** echoes. `leaderboard.get`
@@ -287,7 +290,7 @@ from several hosts. Requests larger than 220 KB are rejected.
 | `progress.start` | `token, mode, mapId, survivorId?, character?` | Starts a server-validated run session for the global leaderboard; `mode`: `solo`, `endless` or `daily`; `mapId` known dorm; `survivorId`/`character` known survivor; max 60 sessions per account per hour; returns `{ ok, sessionId, startedAt, expiresAt, minSecondsPerNight: 20 }`. Requires a login token. |
 | `progress.submit` | `token, sessionId, mode, mapId, survivorId?, character?, nights, kills, bossKills, cash, scrap, gold, electric, research, playSeconds, win` | Posts one finished run's deltas for the matching open session; currency values are non-negative decimal strings; run data must match the session; every value is capped by elapsed wall-clock time (see Global leaderboard above); over-cap runs return `{ ok: true, verified: false, flagged: true, reasons, credited: null }` and add nothing; a session can be posted once; verified runs return `{ ok: true, verified: true, flagged: false, credited, profile, session }`; max 60 submits per account per hour |
 | `progress.prestige` | `token, prestige` | Sets a higher prestige on the verified profile only when `prestige × 10^13` ≤ lifetime research; returns `{ ok, verified, profile, reason? }` |
-| `leaderboard.get` | `category?, limit?, search?, token?` | Public global board; `category`: `overall` (default), `cash`, `scrap`, `gold`, `electric`, `lifetime`, `night`, `kills`, `bosses`, `playtime` or `prestige`; `limit` 1–100 (default 100); optional viewer by `token`; returns `{ ok, category, updatedAt, total, top, featured, me, searchResults }`; rows: `{ rank, username, character, score (exact text), verified, legacy, movement, you, stats }`; `me` adds `milestones` and `pendingRewards`; max 120 reads per minute per viewer (or anonymous) |
+| `leaderboard.get` | `category?, limit?, search?, token?` | Public global board; `category`: `overall` (default), `cash`, `scrap`, `gold`, `electric`, `lifetime`, `research`, `night`, `kills`, `bosses`, `playtime` or `prestige`; `limit` 1–100 (default 100); optional viewer by `token`; returns `{ ok, category, updatedAt, total, top, featured, me, searchResults }`; rows: `{ rank, username, character, score (exact text), verified, legacy, movement, you, stats }`; `me` adds `milestones` and `pendingRewards`; max 120 reads per minute per viewer (or anonymous) |
 | `leaderboard.claim` | `token, id` | Claims an earned milestone reward; `id`: `top100`, `top10`, `top3` or `rank1`; returns `{ ok, id, echoes }`; 404 when not reached, 409 when already claimed |
 | `usage` | `playerKey` | Your public id, recent use and current limits |
 | `room.create` | `playerKey, name, mapId, mode` | Creates a room; max 8 rooms per player per hour; map and mode must be known; blocked names rejected |

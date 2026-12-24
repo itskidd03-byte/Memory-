@@ -229,7 +229,12 @@ test('local leaderboard records runs offline, ranks categories and tracks moveme
   assert.equal(bad.highestNight, 0);
   assert.equal(bad.prestige, 2);
   assert.deepEqual(Object.keys(emptyStats()).sort(), Object.keys(addStats({}, {})).sort());
-  assert.deepEqual(BOARD_CATEGORIES.length, 11);
+  assert.deepEqual(BOARD_CATEGORIES.length, 12);
+  assert.ok(BOARD_CATEGORIES.includes('research'), 'research is a board category');
+  const researchTop = localBoardTop('research', 100, { storage });
+  assert.equal(researchTop.top[0].username, 'Shawn');
+  assert.equal(researchTop.top[0].score, '12');
+  assert.equal(researchTop.top[1].score, '0');
   assert.equal(categoryScore({ cash: '1e100' }, 'cash'), '1e100');
   assert.equal(compareCategory('cash', { cash: '2e100' }, { cash: '1e100' }), 1);
   assert.equal(removeLocalPlayer('Mara', storage), true);

@@ -64,9 +64,9 @@ function sampleState(overrides = {}) {
   };
 }
 
-test('leaderboard categories: all 11 ids in order', () => {
+test('leaderboard categories: all 12 ids in order', () => {
   assert.deepEqual(LEADERBOARD_CATEGORIES.map((c) => c.id), [
-    'overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'
+    'overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'research', 'night', 'kills', 'bosses', 'playtime', 'prestige'
   ]);
   for (const c of LEADERBOARD_CATEGORIES) {
     assert.ok(c.label && c.short && c.group, `category ${c.id} has label, short and group`);
@@ -89,6 +89,7 @@ test('formatPlaytime and formatCategoryScore', () => {
   assert.equal(formatCategoryScore('cash', '1' + '0'.repeat(200)), '1 Googol Googol');
   assert.equal(formatCategoryScore('cash', '9' + '0'.repeat(200)), '9 Googol Googol');
   assert.equal(formatCategoryScore('cash', '9000000000000000'), '9Qa');
+  assert.equal(formatCategoryScore('research', '9' + '0'.repeat(200)), '9 Googol Googol');
   assert.equal(formatCategoryScore('cash', '1' + '0'.repeat(99)), '1DTg');
   assert.equal(formatCategoryScore('prestige', 5), '5');
   assert.equal(formatCategoryScore('kills', '1234'), '1,234');
@@ -111,6 +112,7 @@ test('online leaderboard renders tabs, podium order, rows, personal card, claim 
   for (const c of LEADERBOARD_CATEGORIES) assert.ok(html.includes(`data-lb-cat="${c.id}"`), `category button ${c.id}`);
   assert.ok(html.includes('CURRENCY') && html.includes('COMBAT'));
   assert.ok(html.includes('TOTAL CASH'));
+  assert.ok(renderLeaderboard(sampleState({ category: 'research' })).includes('TOTAL RESEARCH'));
 
   // Podium order: 2nd, 1st, 3rd.
   const podium = html.slice(html.indexOf('<div class="lb-podium">'), html.indexOf('lb-list-head'));

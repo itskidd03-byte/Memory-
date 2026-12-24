@@ -106,7 +106,7 @@ async function main() {
     try {
       const res = await fetch(healthUrl, { headers: { Accept: 'application/json' } });
       const data = await readJson(res);
-      if (res.ok && data && data.ok === true && data.version === 5) {
+      if (res.ok && data && data.ok === true && data.version === 6) {
         health = data;
         break;
       }
@@ -114,8 +114,8 @@ async function main() {
     } catch { /* retry until deadline */ }
     await sleep(2000);
   }
-  if (!health || health.ok !== true || health.version !== 5) {
-    throw new Error(`Public health did not report version 5 within 30s${health ? ` (last: ${safeError(health)})` : ''}.`);
+  if (!health || health.ok !== true || health.version !== 6) {
+    throw new Error(`Public health did not report version 6 within 30s${health ? ` (last: ${safeError(health)})` : ''}.`);
   }
   console.log(`Public health ok: ${JSON.stringify(health)}`);
 }

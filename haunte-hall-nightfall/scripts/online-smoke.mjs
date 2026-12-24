@@ -268,6 +268,8 @@ try {
   check(lbAnon.ok && lbAnon.category === 'cash' && Array.isArray(lbAnon.top) && Array.isArray(lbAnon.featured) && typeof lbAnon.total === 'number', 'public leaderboard is readable without a login');
   check(lbAnon.featured.length <= 10 && lbAnon.top.every((e, i, a) => i === 0 || BigInt(a[i - 1].score) >= BigInt(e.score)), 'leaderboard is ordered by score and featured has at most 10 rows');
   check(lbAnon.top.every((e) => typeof e.rank === 'number' && typeof e.username === 'string' && typeof e.score === 'string' && e.stats && typeof e.stats.cash === 'string' && typeof e.verified === 'boolean' && typeof e.legacy === 'boolean'), 'leaderboard rows carry exact text scores, stats and verified flags');
+  const lbResearch = await post('leaderboard.get', { category: 'research', limit: 10 });
+  check(lbResearch.ok && lbResearch.category === 'research' && Array.isArray(lbResearch.top) && lbResearch.top.every((e, i, a) => i === 0 || BigInt(a[i - 1].score) >= BigInt(e.score)) && lbResearch.top.every((e) => typeof e.stats.research === 'string'), 'research leaderboard ranks exact research totals');
   const lbDefault = await post('leaderboard.get', {});
   check(lbDefault.ok && lbDefault.category === 'overall' && Array.isArray(lbDefault.top), 'leaderboard defaults to overall ranking');
   await mustFail('leaderboard.get', { category: 'nope' }, 'unknown leaderboard category is rejected', /Unknown leaderboard category/);

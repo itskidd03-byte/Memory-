@@ -10,7 +10,7 @@ export const LOCAL_BOARD_SLOT = 'hauntehall.localboard.v1';
 export const LOCAL_BOARD_VERSION = 1;
 
 /** Categories ranked on both the local and the global board. */
-export const BOARD_CATEGORIES = ['overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+export const BOARD_CATEGORIES = ['overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'research', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
 /** Categories stored as Big currency totals. */
 export const BIG_STAT_KEYS = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'research'];
 /** Categories counted up across runs. */
@@ -19,7 +19,7 @@ export const ADD_STAT_KEYS = ['cash', 'scrap', 'gold', 'electric', 'lifetime', '
 export const MAX_STAT_KEYS = ['night', 'prestige'];
 /** Server category id -> profile stats field. */
 export const CATEGORY_STAT_FIELD = {
-  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime',
+  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime', research: 'research',
   night: 'highestNight', kills: 'monstersKilled', bosses: 'bossesKilled',
   playtime: 'playSeconds', prestige: 'prestige'
 };
@@ -204,7 +204,7 @@ export function localBoardTop(category = 'cash', limit = 100, opts = {}) {
 }
 
 /**
- * Overall local ranking: every player is ranked in each of the 10 scored
+ * Overall local ranking: every player is ranked in each of the 11 scored
  * categories, then gets 1000 * (players - rank + 1) / players points per
  * category (the same formula as the global overall board).
  */
@@ -214,7 +214,7 @@ export function localBoardOverall(limit = 100, opts = {}) {
   const you = String(opts.you || '').toLowerCase();
   const rows = Object.values(data.players || {});
   const n = rows.length;
-  const scored = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+  const scored = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'research', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
   const points = new Map();
   for (const row of rows) points.set(row, 0);
   if (n > 0) {

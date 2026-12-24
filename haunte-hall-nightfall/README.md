@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.8.1) at
+Play the live web build (version 1.8.2) at
 https://haunte-hall-nightfall-zgibll.freebuff.site (preview:
 https://haunte-hall-nightfall-zgibll-preview.freebuff.site).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.8.1 release files are
-`builds/android/HaunteHall-1.8.1-release.aab` and
-`builds/android/HaunteHall-1.8.1-release.apk` (`versionCode 69`).
+copies `dist/` into the Android app. The current 1.8.2 release files are
+`builds/android/HaunteHall-1.8.2-release.aab` and
+`builds/android/HaunteHall-1.8.2-release.apk` (`versionCode 70`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -566,7 +566,9 @@ allows.
   weapons in the hand. The 1.6.18, 1.6.19 and 1.6.20 changes have logic tests
   but were not tested on a real phone. The 1.8.1 build shows exact Googol-scale
   lifetime totals on the leaderboard; it has tests and was not tested on the
-  emulator or a real phone.
+  emulator or a real phone. The 1.8.2 build adds research as a ranked
+  leaderboard category with exact unlimited totals and 11-category overall
+  scoring; it has tests and was not tested on the emulator or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They

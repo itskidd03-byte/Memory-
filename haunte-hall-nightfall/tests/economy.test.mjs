@@ -217,6 +217,18 @@ test('account progress sends exact Googol-scale lifetime totals', () => {
   });
 });
 
+test('account progress lifts research past the old 9Qa cap from the exact balance', () => {
+  withStorage(() => {
+    const save = new SaveManager();
+    save.data.career = sanitizeCareerForTest('1000', '9000000000000000');
+    const huge = '9' + '0'.repeat(200);
+    save.setResearchBig(Big.from(huge));
+    const progress = Game.prototype.accountProgress.call({ save });
+    assert.equal(progress.research, huge);
+    assert.equal(formatBig(progress.research), '9 Googol Googol');
+  });
+});
+
 function sanitizeCareerForTest(cash, research) {
   return {
     cash, scrap: '0', gold: '0', electric: '0', research,
@@ -277,7 +289,7 @@ test('finished runs save career totals, the local board and queue a validated on
 test('local board overall ranking, movement and searchable player rows work offline', () => {
   withStorage(() => {
     recordLocalRun({ name: 'Ada', character: 'shawn', cash: 1000, scrap: 10, nights: 3, kills: 20, bossKills: 1, playSeconds: 100, prestige: 0 });
-    recordLocalRun({ name: 'Bram', character: 'mara', cash: 5000, scrap: 50, gold: 5, electric: 4, nights: 6, kills: 40, bossKills: 2, playSeconds: 300, prestige: 2 });
+    recordLocalRun({ name: 'Bram', character: 'mara', cash: 5000, scrap: 50, gold: 5, electric: 4, research: 7, nights: 6, kills: 40, bossKills: 2, playSeconds: 300, prestige: 2 });
     recordLocalRun({ name: 'Cora', character: 'tiff', cash: 200, scrap: 5, nights: 1, kills: 5, bossKills: 0, playSeconds: 40, prestige: 0 });
     const overall = localBoardOverall(100, { you: 'bram' });
     assert.equal(overall.total, 3);
@@ -289,7 +301,7 @@ test('local board overall ranking, movement and searchable player rows work offl
     assert.equal(overall.top[0].verified, false);
     const points = overall.top.map((e) => Number(e.score));
     assert.ok(points[0] > points[1] && points[1] > points[2], 'points decrease with rank');
-    assert.equal(points[0], 10000, 'first in all ten scored categories gets the maximum');
+    assert.equal(points[0], 11000, 'first in all eleven scored categories gets the maximum');
     // First look at the kills board records the ranks (Bram is 1st).
     const before = localBoardTop('kills', 100, { you: 'Bram' });
     assert.equal(before.top[0].username, 'Bram');

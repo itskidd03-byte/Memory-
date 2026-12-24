@@ -12,6 +12,7 @@ export const LEADERBOARD_CATEGORIES = [
   { id: 'gold', label: 'TOTAL GOLD', short: 'GOLD', group: 'currency' },
   { id: 'electric', label: 'TOTAL ELECTRIC', short: 'ELECTRIC', group: 'currency' },
   { id: 'lifetime', label: 'LIFETIME CURRENCY EARNED', short: 'LIFETIME', group: 'currency' },
+  { id: 'research', label: 'TOTAL RESEARCH', short: 'RESEARCH', group: 'currency' },
   { id: 'night', label: 'HIGHEST NIGHT SURVIVED', short: 'NIGHTS', group: 'combat' },
   { id: 'kills', label: 'MONSTERS KILLED', short: 'KILLS', group: 'combat' },
   { id: 'bosses', label: 'BOSSES KILLED', short: 'BOSSES', group: 'combat' },

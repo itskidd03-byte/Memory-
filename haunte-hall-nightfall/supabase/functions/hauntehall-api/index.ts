@@ -138,9 +138,7 @@ function nameBlocked(v: unknown) {
 const plainObject = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 
 // ---- Player accounts (username + password) and public cash/research/prestige board ----
-const MAX_CASH_POINTS = 9_000_000_000_000_000;
 const MAX_PRESTIGE_POINTS = 100_000;
-const MAX_RESEARCH_POINTS = 9_000_000_000_000_000;
 const ACCOUNT_SESSION_DAYS = 30;
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,20}$/;
 const PASSWORD_MIN = 6;
@@ -306,21 +304,21 @@ function cleanInputPayload(raw: any) {
 // ---- Global leaderboard (API v6): server-validated profiles ----
 // The client never sends totals for ranking. Ranked totals grow only from
 // per-run deltas in progress.submit, checked against elapsed wall-clock time.
-const LEADERBOARD_CATEGORIES = ['overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
-const RANKED_CATEGORIES = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+const LEADERBOARD_CATEGORIES = ['overall', 'cash', 'scrap', 'gold', 'electric', 'lifetime', 'research', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
+const RANKED_CATEGORIES = ['cash', 'scrap', 'gold', 'electric', 'lifetime', 'research', 'night', 'kills', 'bosses', 'playtime', 'prestige'];
 /** Category -> numeric base column used for ordering and rank counts. */
 const CATEGORY_SORT_BASE: Record<string, string> = {
-  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime_currency',
+  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime_currency', research: 'research',
   night: 'highest_night', kills: 'monsters_killed', bosses: 'bosses_killed', playtime: 'play_seconds', prestige: 'prestige',
 };
 /** Category -> exact text column in the hauntehall_profiles_text view. */
 const CATEGORY_VIEW_FIELD: Record<string, string> = {
-  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime',
+  cash: 'cash', scrap: 'scrap', gold: 'gold', electric: 'electric', lifetime: 'lifetime', research: 'research',
   night: 'highest_night', kills: 'monsters_killed', bosses: 'bosses_killed', playtime: 'play_seconds', prestige: 'prestige',
 };
 /** Category -> numeric sort column exposed by the hauntehall_profiles_text view. */
 const CATEGORY_SORT_VIEW: Record<string, string> = {
-  cash: 'cash_sort', scrap: 'scrap_sort', gold: 'gold_sort', electric: 'electric_sort', lifetime: 'lifetime_sort',
+  cash: 'cash_sort', scrap: 'scrap_sort', gold: 'gold_sort', electric: 'electric_sort', lifetime: 'lifetime_sort', research: 'research_sort',
   night: 'night_sort', kills: 'kills_sort', bosses: 'bosses_sort', playtime: 'playtime_sort', prestige: 'prestige_sort',
 };
 const PROFILE_TEXT_COLS = 'account_id, username, character_id, cash, scrap, gold, electric, lifetime, research, highest_night, monsters_killed, bosses_killed, play_seconds, prestige, verified, legacy, created_at, updated_at';

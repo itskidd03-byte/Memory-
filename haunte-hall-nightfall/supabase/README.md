@@ -24,6 +24,11 @@ This folder holds only objects for HAUNTE HALL. It does not change the existing
   `hauntehall_credit_run` writer and the overall-ranking functions; seeds
   existing accounts once as grandfathered `legacy` rows. RLS on, anon and
   authenticated revoked, service role only.
+- `migrations/0007_hauntehall_exact_totals.sql` — exact numeric account totals,
+  `hauntehall_accounts_text` and `hauntehall_sync_legacy_totals` so legacy
+  profiles keep exact Googol-scale cash and research to 220 digits.
+- `migrations/0008_hauntehall_research_board.sql` — adds research to the
+  overall ranking (11 ranked categories, maximum 11000 points).
 - `functions/hauntehall-api/index.ts` — Edge Function `hauntehall-api` v6
   (`verify_jwt: false`). It is the only reader and writer of the tables and
   uses the built-in `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. It carries
@@ -47,7 +52,7 @@ curl -s "https://totqbxkvxczgtdafktyu.supabase.co/functions/v1/hauntehall-api?ac
 
 ## Apply the schema
 
-Run `migrations/0001_hauntehall.sql` through `migrations/0006_hauntehall_leaderboard.sql`
+Run `migrations/0001_hauntehall.sql` through `migrations/0008_hauntehall_research_board.sql`
 in the SQL editor or with `supabase db push`. They are safe to run again
 (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP VIEW IF EXISTS`). All are applied
 in the live project.
