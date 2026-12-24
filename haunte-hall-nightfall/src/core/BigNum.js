@@ -336,52 +336,68 @@ function scaleToHundredths(a) {
   const scaled = a.mulNum(100).floor();
   let q = scaled.e >= 0 ? scaled.n * tenpow(scaled.e) : scaled.n;
   if (q < 0n) q = -q;
-  return { whole: Number(q / 100n), frac2: Number(q % 100n) };
+  return { whole: q / 100n, frac2: Number(q % 100n) };
+}
+
+/** Digits for a decimal value with up to 2 decimal places, trailing zeros trimmed. */
+function decimalDigits(whole, frac2, group = false) {
+  const wholeText = group ? groupThousands(whole.toString()) : whole.toString();
+  if (!frac2) return wholeText;
+  const fracText = String(frac2).padStart(2, '0').replace(/0+$/, '');
+  return `${wholeText}.${fracText}`;
+}
+
+/** Digits for a fractional value, or null when the value has no hundredths. */
+function fractionDigits(a) {
+  const { whole, frac2 } = scaleToHundredths(a);
+  return frac2 ? decimalDigits(whole, frac2) : null;
 }
 
 /** Words for a small positive number under 1,000, keeping 2 decimals as point digits. */
 function smallDecimalWords(a) {
   const { whole, frac2 } = scaleToHundredths(a);
   const frac = decimalWords(frac2);
-  return `${underThousandWords(whole) || 'zero'}${frac ? ` point ${frac}` : ''}`;
+  return `${underThousandWords(Number(whole)) || 'zero'}${frac ? ` point ${frac}` : ''}`;
 }
 
 function formatBigPositiveWords(a) {
   const order = a.order();
-  if (order < 0) return 'zero';
-  if (order < 3) return groupThousands(a.trunc().toString());
   if (order >= GOOGOL_ORDER) {
     const k = Math.floor(order / GOOGOL_ORDER);
     const part = new Big(a.n, a.e - GOOGOL_ORDER * k);
     const partOrder = part.order();
-    let partText;
-    if (partOrder < 3) partText = smallDecimalWords(part);
-    else if (partOrder < 6) partText = integerWordsBig(part.floor());
-    else partText = formatBigPositiveWords(part);
+    let partText = fractionDigits(part);
+    if (partText === null) {
+      if (partOrder < 3) partText = smallDecimalWords(part);
+      else if (partOrder < 6) partText = integerWordsBig(part.floor());
+      else partText = formatBigPositiveWords(part);
+    }
     if (k <= MAX_GOOGOL_WORDS) return `${partText}${' googol'.repeat(k)}`;
     return `${partText} googol × ${k}`;
   }
-  if (order < 6) return integerWordsBig(a.floor());
+  if (order < 6) {
+    const { whole, frac2 } = scaleToHundredths(a);
+    return decimalDigits(whole, frac2, true);
+  }
   const unit = Math.floor(order / 3);
   const scaled = new Big(a.n, a.e - (3 * unit - 2)).floor();
   // floor() keeps an exact integer as n x 10^e, so expand it to a plain BigInt.
   let q = scaled.e >= 0 ? scaled.n * tenpow(scaled.e) : scaled.n;
   if (q < 0n) q = -q;
-  const whole = Number(q / 100n);
+  const whole = q / 100n;
   const frac2 = Number(q % 100n);
-  const frac = decimalWords(frac2);
   const name = SHORT_UNIT_WORDS[unit] || '';
-  return `${underThousandWords(whole)}${frac ? ` point ${frac}` : ''}${name ? ` ${name}` : ''}`;
+  if (frac2) return `${decimalDigits(whole, frac2)}${name ? ` ${name}` : ''}`;
+  return `${underThousandWords(Number(whole))}${name ? ` ${name}` : ''}`;
 }
 
 /**
- * Format a value for the UI with number words. Never throws; invalid input shows "0".
- * - under 1,000: digits (460)
- * - 1,000 to 999,999: full words (one thousand two hundred thirty four)
- * - 1,000,000 to under 1 googol: 2 decimals with short-scale words
- *   (one million, one point five million, two hundred fifty quadrillion)
+ * Format a value for the UI. Never throws; invalid input shows "0".
+ * - under 1,000,000: digits with up to 2 decimals (233.66, 12,345)
+ * - 1,000,000 and above: short-scale words; fractional values use digits
+ *   (one million, 1.5 million, 233.66 billion)
  * - 1 googol and above: repeat "googol" to match the number
- *   (one googol, one googol googol, one googol googol googol)
+ *   (one googol, 1.5 googol, one googol googol, one googol googol googol)
  */
 export function formatBig(value) {
   let b;

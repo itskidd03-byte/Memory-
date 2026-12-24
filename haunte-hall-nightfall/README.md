@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.8.7) at
+Play the live web build (version 1.8.8) at
 https://haunte-hall-nightfall-zgibll.freebuff.site (preview:
 https://haunte-hall-nightfall-zgibll-preview.freebuff.site).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.8.7 release files are
-`builds/android/HaunteHall-1.8.7-release.aab` and
-`builds/android/HaunteHall-1.8.7-release.apk` (`versionCode 75`).
+copies `dist/` into the Android app. The current 1.8.8 release files are
+`builds/android/HaunteHall-1.8.8-release.aab` and
+`builds/android/HaunteHall-1.8.8-release.apk` (`versionCode 76`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -583,7 +583,11 @@ allows.
   storage. Browser checks covered the HUD, build shop, structure panel, skill
   tree, Academy and gladiator panel, plus save and reload of exact research and
   pending gladiator research; it has tests and was not tested on the emulator
-  or a real phone.
+  or a real phone. The 1.8.8 build shows values under one million as digits
+  with up to two decimals such as `233.66`, and shows fractional million-scale
+  or larger values with digits and scale words such as `1.5 million` and
+  `233.66 googol`. It has tests and a live web check and was not tested on the
+  emulator or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They

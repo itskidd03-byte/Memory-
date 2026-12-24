@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.7**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.8**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.7 in-app update parts.
+holds the 1.8.8 in-app update parts.
 
 ## 1. What is already set up
 
@@ -303,6 +303,28 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Quality settings: Low, Medium, High and Ultra.
 >
 > No ads. No accounts. Progress saves on your device.
+
+## 9. Release notes — 1.8.8
+
+- Version 1.8.8 (`versionCode 76`). Signed files:
+  `builds/android/HaunteHall-1.8.8-release.aab` (SHA-256
+  `8a38c96c8aff528cf7d203aeb45b0dc1c8496beaaa3de9d3b3981e9f62d65387`,
+  151,293,010 bytes) and `builds/android/HaunteHall-1.8.8-release.apk`
+  (SHA-256 `47607b4a273137f781fc7507f25af04be0d03f55bb8b2637bddf3a62a047090f`,
+  157,192,433 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-C-fwutQ9.js` and `assets/index-PKNf1HeV.css`.
+- **Decimal values use digits:** values under 1,000,000 show digits with commas
+  and up to two decimals, such as `233.66` and `12,345.67`. Fractional values
+  at million scale and above show digits before the scale word, such as
+  `1.5 million`, `233.66 billion` and `233.66 googol`. Whole large values keep
+  their words, such as `one million`, `one trillion` and
+  `one googol googol googol`.
+- Checks: 251 tests pass; the web build and dist check pass; the signed APK
+  and AAB use the same release key; the joined update parts match the SHA-256
+  in `update.json`; the live site serves 1.8.8. The Android build was not
+  tested on the emulator or a real phone.
 
 ## 9. Release notes — 1.8.7
 
@@ -1155,7 +1177,13 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   `builds/android/HaunteHall-1.8.7-release.apk` (`versionCode 75`); it shows
   number words and removes caps on upgrades and resources. It has tests and
   browser checks but was not tested on the emulator or a real phone. The live
-  site serves the 1.8.7 build, split APK parts and `update.json`.
+  site serves the 1.8.7 build, split APK parts and `update.json`. The 1.8.8 build
+  is `builds/android/HaunteHall-1.8.8-release.aab` and
+  `builds/android/HaunteHall-1.8.8-release.apk` (`versionCode 76`); it shows
+  small and fractional values as digits while keeping million-scale and larger
+  scale words. It has tests and a live web check but was not tested on the
+  emulator or a real phone. The live site serves the 1.8.8 build, split APK
+  parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

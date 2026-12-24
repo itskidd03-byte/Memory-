@@ -57,12 +57,12 @@ test('doublingCost doubles each level', () => {
 
 test('format helpers', () => {
   assert.equal(fmt(999), '999');
-  assert.equal(fmt(1500), 'one thousand five hundred');
-  assert.equal(fmt(250000), 'two hundred fifty thousand');
-  assert.equal(fmt(2.5e6), 'two point five million');
-  assert.equal(fmt(3.2e9), 'three point two billion');
+  assert.equal(fmt(1500), '1,500');
+  assert.equal(fmt(250000), '250,000');
+  assert.equal(fmt(2.5e6), '2.5 million');
+  assert.equal(fmt(3.2e9), '3.2 billion');
   assert.equal(fmt(Big.from('1e100')), 'one googol');
-  assert.equal(fmt(Big.from('1.5e100')), 'one point five googol');
+  assert.equal(fmt(Big.from('1.5e100')), '1.5 googol');
   assert.equal(fmt(Big.from('1e200')), 'one googol googol');
   assert.equal(fmt(Big.from('1e300')), 'one googol googol googol');
   assert.equal(fmtTime(65), '1:05');
@@ -1642,18 +1642,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.8.7 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.8 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.8.7');
+  assert.equal(pkg.version, '1.8.8');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+75/);
-  assert.match(gradle, /versionName\s+"1\.8\.7"/);
+  assert.match(gradle, /versionCode\s+76/);
+  assert.match(gradle, /versionName\s+"1\.8\.8"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.8.7'));
-  assert.ok(html.includes('HAUNTE HALL v1.8.7'));
+  assert.ok(html.includes('v1.8.8'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.8'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
