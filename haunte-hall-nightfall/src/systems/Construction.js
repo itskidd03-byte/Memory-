@@ -8,7 +8,8 @@ import { buildStructure } from '../core/Assets.js';
 import { ModelLibrary } from '../core/ModelLibrary.js';
 import { STRUCTURES, buildCategory, tierMods, isTurretKind } from '../data/content.js';
 import { modsForGame, selectedStructureCosmetic, applyStructureCosmetic } from '../core/Expansion.js';
-import { clamp, doublingCost } from '../core/utils.js';
+import { clamp, doublingCost, pow2Amount, scaleBig, toBig } from '../core/utils.js';
+import { Big } from '../core/BigNum.js';
 import { armoryGunFor, helperShopBonus, helperModelKey, ARMORY_GUN_LEVEL } from '../core/Shop.js';
 import { prestigeShopMult, prestigeMythicMult } from '../core/Prestige.js';
 
@@ -143,7 +144,7 @@ export class Structure {
   incomeAt(level = this.level) {
     const mult = structureItemMult(this);
     if (this.kind === 'bed') return (this.def.income || 0) * mult * level * (1 + (modsForGame(this.game).bedIncome || 0));
-    if (this.kind === 'goldOre') return (this.def.income || 0) * mult * 2 ** Math.max(0, level - 1);
+    if (this.kind === 'goldOre') return pow2Amount((this.def.income || 0) * mult, level);
     return (this.def.income || 0) * mult;
   }
   turretDamageAt(level = this.level) {
@@ -164,7 +165,7 @@ export class Structure {
     return (this.def.fireRate || 0) * 2 ** Math.max(0, level - 1);
   }
   goldAt(level = this.level) {
-    return (this.def.gold || 0) * structureItemMult(this) * 2 ** Math.max(0, level - 1);
+    return pow2Amount((this.def.gold || 0) * structureItemMult(this), level);
   }
   /** Cursed Station blood output per second. */
   bloodAt(level = this.level) {
@@ -185,15 +186,11 @@ export class Structure {
   }
   // Research Station output doubles with every upgrade: 0.45, 0.9, 1.8...
   researchAt(level = this.level) {
-    return (this.def.research || 0) * structureItemMult(this) * 2 ** Math.max(0, level - 1);
-  }
-  /** Research Station storage in Gladiator mode doubles with every upgrade. */
-  researchStorageAt(level = this.level) {
-    return Math.round(30 * 2 ** Math.max(0, level - 1));
+    return pow2Amount((this.def.research || 0) * structureItemMult(this), level);
   }
   /** Academy passive research doubles with every upgrade: 0.1, 0.2, 0.4... */
   academyResearchAt(level = this.level) {
-    return 0.1 * 2 ** Math.max(0, level - 1);
+    return pow2Amount(0.1, level);
   }
   /** Health Station charge capacity and recharge speed. */
   healthCapAt(level = this.level) {
@@ -210,12 +207,12 @@ export class Structure {
     return this.oreRateAt(level) * (this.def.oreCash || 20);
   }
   // Generator output doubles with every upgrade: electric 8, 16, 32, 64...
-  // and scrap 0.5, 1, 2, 4...
+  // and scrap 0.5, 1, 2, 4... Values use Big past 2^40 so high levels never overflow.
   generatorPowerAt(level = this.level) {
-    return (this.def.power || 0) * structureItemMult(this) * 2 ** Math.max(0, level - 1);
+    return pow2Amount((this.def.power || 0) * structureItemMult(this), level);
   }
   generatorScrapAt(level = this.level) {
-    return (this.def.scrap || 0) * structureItemMult(this) * 2 ** Math.max(0, level - 1);
+    return pow2Amount((this.def.scrap || 0) * structureItemMult(this), level);
   }
   splashAt(level = this.level) {
     return ((this.def.splash || 0) + Math.max(0, level - 1) * (this.def.splashPerLevel || 0)) * structureItemMult(this);
@@ -769,15 +766,15 @@ export class Structure {
         const engineerBonus = this.game.mode === 'solo' && this.game.player?.def.id === 'theo' && this.room === this.game.playerRoom
           ? 1 + 0.2 * (this.game.save?.prestigeCharMult?.('theo') ?? 1) : 1;
         const roomEff = Number(this.room?.efficiency) || 1;
-        const gain = this.generatorPowerAt(lvl) * engineerBonus * roomEff * dt;
+        const gain = scaleBig(this.generatorPowerAt(lvl), engineerBonus, roomEff, dt);
         this.powered = true;
         this.game.addResource('power', gain);
         if (!this.game.gladiator) {
-          const scrapGain = this.generatorScrapAt(lvl) * dt * roomEff;
+          const scrapGain = scaleBig(this.generatorScrapAt(lvl), dt, roomEff);
           if (this.room.owner === 'player') this.game.addResource('scrap', scrapGain);
-          else if (this.room.owner === 'bot' && this.room.ai) this.room.ai.scrap += scrapGain;
+          else if (this.room.owner === 'bot' && this.room.ai) this.room.ai.scrap += scrapGain.toNumber();
         }
-        this.powerAccum += gain;
+        this.powerAccum += gain.toNumber();
         this.noiseTimer -= dt;
         if (this.noiseTimer <= 0) {
           this.noiseTimer = 3.2;
@@ -866,16 +863,16 @@ export class Structure {
         const researchBonus = this.game.mode === 'solo' && this.game.player?.def.id === 'kestrel' && this.room === this.game.playerRoom
           ? 1 + 0.25 * (this.game.save?.prestigeCharMult?.('kestrel') ?? 1) : 1;
         if (this.game.gladiator) {
-          // Gladiator Research Station needs electric and stores points until collected.
+          // Gladiator Research Station needs electric and stores points until collected. No storage cap.
           this.powered = this._power((def.powerDrain || 0.35) * dt);
           if (this.powered) {
             const roomEff = Number(this.room?.efficiency) || 1;
-            const cap = this.researchStorageAt(lvl);
-            this.researchStore = Math.min(cap, (this.researchStore || 0) + this.researchAt(lvl) * researchBonus * roomEff * dt);
+            const gain = scaleBig(this.researchAt(lvl), researchBonus, roomEff, dt);
+            this.researchStore = toBig(this.researchStore).add(gain);
           }
         } else {
           this.powered = true;
-          this.game.addResource('research', this.researchAt(lvl) * researchBonus * dt);
+          this.game.addResource('research', scaleBig(this.researchAt(lvl), researchBonus, dt));
         }
         break;
       }
@@ -895,7 +892,7 @@ export class Structure {
         this.powered = this._power((def.powerDrain || 0.2) * dt);
         if (this.powered) {
           const roomEff = Number(this.room?.efficiency) || 1;
-          const added = Math.max(0, this.game.addResource('cash', this.oreCashRateAt(lvl) * roomEff * dt));
+                      const added = Math.max(0, this.game.addResource('cash', scaleBig(this.oreCashRateAt(lvl), roomEff, dt)));
           if (this.game.gladiator) this.game.gladiator.cashEarned = (this.game.gladiator.cashEarned || 0) + added;
         }
         if (this.extras.drill) this.extras.drill.rotation.y += dt * (this.powered ? 5.5 : 0.4);
@@ -906,7 +903,7 @@ export class Structure {
         this.powered = this._power((def.powerDrain || 0.25) * dt);
         if (this.powered) {
           const roomEff = Number(this.room?.efficiency) || 1;
-          this.game.addResource('research', this.academyResearchAt(lvl) * roomEff * dt);
+          this.game.addResource('research', scaleBig(this.academyResearchAt(lvl), roomEff, dt));
         }
         if (this.extras.crystal) {
           this.extras.crystal.rotation.y += dt * (this.powered ? 1.8 : 0.15);
@@ -944,9 +941,9 @@ export class Structure {
       case 'crystalOre': {
         // Ores pay the player cash every second while they stand. Gold Ore also pays gold.
         if (this.game.mode === 'solo' && this.room.owner === 'player') {
-          this.game.addResource('cash', this.incomeAt(lvl) * dt);
+          this.game.addResource('cash', scaleBig(this.incomeAt(lvl), dt));
           const goldRate = this.goldAt(lvl);
-          if (goldRate) this.game.addResource('gold', goldRate * dt);
+          if (goldRate) this.game.addResource('gold', scaleBig(goldRate, dt));
         }
         break;
       }

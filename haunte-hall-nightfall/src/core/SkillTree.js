@@ -66,23 +66,24 @@ export const SURVIVOR_ABILITY_IDS = Object.keys(SURVIVOR_ABILITY_INFO);
 export const SKILL_TOTAL_SLOTS = SKILL_BRANCHES.length * SKILL_SLOTS;
 /** Prestige level that turns skill tree ranks into permanent base stats. Each prestige after can buy the tree again. */
 export const SKILL_KEEP_PRESTIGE = 4;
-/** Upper bound for permanent base ranks per branch. */
-export const SKILL_BASE_MAX = 9999;
+/** Skill ranks stack with no limit. Base ranks have no upper bound. */
+export const SKILL_BASE_MAX = Infinity;
+
+function rankCount(v) {
+  const n = Math.floor(Number(v) || 0);
+  return Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, n)) : 0;
+}
 
 export function sanitizeSkillTree(raw) {
   const out = {};
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  for (const b of SKILL_BRANCHES) {
-    const n = Math.floor(Number(src[b.id]) || 0);
-    out[b.id] = Math.max(0, Math.min(SKILL_SLOTS, n));
-  }
+  for (const b of SKILL_BRANCHES) out[b.id] = rankCount(src[b.id]);
   return out;
 }
 
 export function skillCount(skillTree, id) {
   if (!SKILL_BRANCHES.some((b) => b.id === id)) return 0;
-  const n = Math.floor(Number(skillTree?.[id]) || 0);
-  return Math.max(0, Math.min(SKILL_SLOTS, n));
+  return rankCount(skillTree?.[id]);
 }
 
 export function totalSkillSlots(skillTree) {
@@ -93,17 +94,13 @@ export function totalSkillSlots(skillTree) {
 export function sanitizeSkillBase(raw) {
   const out = {};
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  for (const b of SKILL_BRANCHES) {
-    const n = Math.floor(Number(src[b.id]) || 0);
-    out[b.id] = Math.max(0, Math.min(SKILL_BASE_MAX, n));
-  }
+  for (const b of SKILL_BRANCHES) out[b.id] = rankCount(src[b.id]);
   return out;
 }
 
 export function skillBaseCount(skillBase, id) {
   if (!SKILL_BRANCHES.some((b) => b.id === id)) return 0;
-  const n = Math.floor(Number(skillBase?.[id]) || 0);
-  return Math.max(0, Math.min(SKILL_BASE_MAX, n));
+  return rankCount(skillBase?.[id]);
 }
 
 /** Add one prestige's skill tree ranks onto the permanent base. Returns the base and ranks added. */
@@ -113,7 +110,7 @@ export function mergeSkillBase(currentBase, tree) {
   let added = 0;
   for (const b of SKILL_BRANCHES) {
     if (!ranks[b.id]) continue;
-    base[b.id] = Math.min(SKILL_BASE_MAX, base[b.id] + ranks[b.id]);
+    base[b.id] = Math.min(Number.MAX_SAFE_INTEGER, base[b.id] + ranks[b.id]);
     added += ranks[b.id];
   }
   return { base, added };

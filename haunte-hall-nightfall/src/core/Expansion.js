@@ -10,6 +10,8 @@ import { STORY_SURVIVORS, STORY_ORDER, STORY_CHAPTERS, storyBossPair } from '../
 import { ZOMBIE_TYPES, ZOMBIE_BOSSES } from '../data/horde.js';
 import * as D from '../data/expansionData.js';
 import { applyAttire, applyStructureAttire, removeAttire } from './Attire.js';
+import { Big, formatBig } from './BigNum.js';
+import { toBig } from './utils.js';
 
 const CLONE = (o) => JSON.parse(JSON.stringify(o));
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -155,7 +157,7 @@ export function sanitizeExpansion(raw) {
   out.equipment.owned = sanitizeBoolMap(eq.owned, EQUIP_IDS);
   out.equipment.equipped = sanitizeList(eq.equipped, EQUIP_IDS).filter((id) => out.equipment.owned[id]).slice(0, 2);
   out.equipment.levels = sanitizeNumMap(eq.levels, EQUIP_IDS);
-  for (const id of Object.keys(out.equipment.levels)) out.equipment.levels[id] = Math.max(1, Math.min(D.EQUIPMENT_UPGRADE_MAX, out.equipment.levels[id] || 1));
+  for (const id of Object.keys(out.equipment.levels)) out.equipment.levels[id] = Math.max(1, out.equipment.levels[id] || 1);
   out.equipment.shards = sanitizeNumMap(eq.shards, EQUIP_IDS);
   out.achievements = sanitizeBoolMap(raw.achievements, ACH_IDS);
   out.titles.unlocked = sanitizeBoolMap(raw.titles?.unlocked);
@@ -1152,7 +1154,7 @@ export function equipmentMods(save) {
   for (const id of e.equipment.equipped) {
     const item = D.EQUIPMENT_BY_ID[id];
     if (!item || !e.equipment.owned[id]) continue;
-    const lvl = Math.max(1, Math.min(D.EQUIPMENT_UPGRADE_MAX, INT(e.equipment.levels[id]) || 1));
+    const lvl = Math.max(1, INT(e.equipment.levels[id]) || 1);
     const scale = 1 + (lvl - 1) * 0.25;
     for (const [k, v] of Object.entries(item.effect || {})) {
       if (typeof v === 'number') out[k] = (out[k] || 0) + v * scale;
@@ -1239,12 +1241,12 @@ export function upgradeEquipment(save, id) {
   const item = D.EQUIPMENT_BY_ID[id];
   if (!item || !e.equipment.owned[id]) return { ok: false, reason: 'Item not owned.' };
   const lvl = Math.max(1, INT(e.equipment.levels[id]) || 1);
-  if (lvl >= D.EQUIPMENT_UPGRADE_MAX) return { ok: false, reason: 'Already at maximum tier.' };
-  const costResearch = 2500 * lvl;
+  const costBig = Big.from(2500).mul(Big.from(lvl));
   const needShards = lvl;
-  if (INT(dataOf(save).currency?.research) < costResearch) return { ok: false, reason: `Needs ${costResearch} research.` };
+  const cur = toBig(dataOf(save).currency?.research);
+  if (cur.cmp(costBig) < 0) return { ok: false, reason: `Needs ${formatBig(costBig)} research.` };
   if (INT(e.equipment.shards[id]) < needShards) return { ok: false, reason: `Needs ${needShards} ${item.name} shard${needShards > 1 ? 's' : ''}.` };
-  dataOf(save).currency.research -= costResearch;
+  dataOf(save).currency.research = cur.sub(costBig).toStorage();
   e.equipment.shards[id] -= needShards;
   e.equipment.levels[id] = lvl + 1;
   persist(save);

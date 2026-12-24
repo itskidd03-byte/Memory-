@@ -3,7 +3,7 @@
  * screen. No DOM access here: UI.js injects the HTML into #leaderboard-body
  * and binds clicks by delegation with the data-lb-* attributes produced here.
  */
-import { Big, formatBig } from '../core/BigNum.js';
+import { Big, formatBig, formatBigExactWords } from '../core/BigNum.js';
 
 export const LEADERBOARD_CATEGORIES = [
   { id: 'overall', label: 'OVERALL RANKING', short: 'OVERALL', group: 'overall' },
@@ -67,7 +67,7 @@ export function formatPlaytime(seconds) {
 /** Score text for a category: playtime as a duration, everything else with formatBig. */
 export function formatCategoryScore(category, value) {
   if (category === 'playtime') return formatPlaytime(value);
-  // Research always shows the full exact number (with commas), never a short form like 9Qa.
+  // Research always shows the full exact number in words, never a short form like 9Qa.
   if (category === 'research') return exactScoreText('research', value);
   if (value === null || value === undefined || value === '') return '0';
   const n = Number(value);
@@ -75,13 +75,13 @@ export function formatCategoryScore(category, value) {
   return formatBig(value);
 }
 
-/** Exact grouped digits for the score tooltip (for example 9,000,000,000,000,000). */
+/** Exact score in words for the tooltip (for example nine quadrillion). */
 export function exactScoreText(category, value) {
   if (category === 'playtime') return formatPlaytime(value);
   try {
     const b = Big.from(value ?? 0);
     if (b.sign <= 0) return '0';
-    return b.floor().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return formatBigExactWords(b);
   } catch { return '0'; }
 }
 

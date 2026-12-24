@@ -214,10 +214,10 @@ try {
   const synced = await post('account.sync', { token: acctLogin.token, cash: 500000, research: 1234567, prestige: 2 });
   check(synced.ok && synced.account.cash === 500000 && synced.account.research === 1234567 && synced.account.prestige === 2, 'score sync stores cash, research and prestige');
   const syncedLower = await post('account.sync', { token: acctLogin.token, cash: 5, research: 5, prestige: 1 });
-  check(syncedLower.account.cash === 500000 && syncedLower.account.research === 1234567 && syncedLower.account.prestige === 2, 'score sync never lowers the stored score');
+  check(syncedLower.account.cash === 500000 && syncedLower.account.research === 5 && syncedLower.account.prestige === 2, 'score sync keeps cash/prestige high and sets current research');
   const cashBoard = await post('account.board', { sort: 'cash', limit: 25 });
   const cashRow = cashBoard.accounts.find((r) => r.username === acctName);
-  check(cashRow && cashRow.cash === 500000 && cashRow.research === 1234567 && cashRow.prestige === 2, 'public cash board shows username, cash, research and prestige');
+  check(cashRow && cashRow.cash === 500000 && cashRow.research === 5 && cashRow.prestige === 2, 'public cash board shows username, cash, current research and prestige');
   check(cashRow && Object.keys(cashRow).sort().join(',') === 'cash,prestige,rank,research,username', 'public board returns only username and scores');
   const researchBoard = await post('account.board', { sort: 'research', limit: 25 });
   check(researchBoard.accounts.every((r, i, a) => i === 0 || a[i - 1].research >= r.research), 'public research board is ordered by research');

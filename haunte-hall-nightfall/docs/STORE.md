@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.6**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.7**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.6 in-app update parts.
+holds the 1.8.7 in-app update parts.
 
 ## 1. What is already set up
 
@@ -303,6 +303,34 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Quality settings: Low, Medium, High and Ultra.
 >
 > No ads. No accounts. Progress saves on your device.
+
+## 9. Release notes — 1.8.7
+
+- Version 1.8.7 (`versionCode 75`). Signed files:
+  `builds/android/HaunteHall-1.8.7-release.aab` (SHA-256
+  `de8408688b076b4fdbb2fc87cb9c9fd8c1819345e69fe0918bd983d96b999970`,
+  151,293,383 bytes) and `builds/android/HaunteHall-1.8.7-release.apk`
+  (SHA-256 `0e04d5777e413f48c7870cc43f47847df6a51b6171711d411bce870554d2df4b`,
+  157,192,696 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-BnFxUlsc.js` and `assets/index-PKNf1HeV.css`.
+- **Number words replace long zeros:** the HUD, build shop, structure panels,
+  skill tree, Academy, gladiator room, profile and leaderboard show values with
+  short-scale words such as `one million`, `one googol`, `one googol googol`
+  and `one googol googol googol`. Exact balances and leaderboard totals spell
+  the whole integer and keep any remainder after "and". Long labels wrap in
+  the HUD, structure panel, Academy and gladiator panels.
+- **Uncapped values:** cash, scrap, electric, research and gold use Big-safe
+  math for gains, carry, costs and rates. Structure upgrades, bulk upgrade,
+  Academy levels, skill ranks, equipment levels and research storage have no
+  cap. Saves keep the full exact research balance, including banked gladiator
+  research.
+- Checks: 251 tests pass; the web build and dist check pass; browser checks
+  covered the HUD, build shop, structure panel, skill tree, Academy, gladiator
+  panel, pending research, save and reload; the signed APK and AAB use the same
+  release key; the joined update parts match the SHA-256 in `update.json`. The
+  Android build was not tested on the emulator or a real phone.
 
 ## 9. Release notes — 1.8.6
 
@@ -1122,7 +1150,12 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   `builds/android/HaunteHall-1.8.6-release.apk` (`versionCode 74`); it syncs
   the exact current research balance even when an old saved value was higher.
   It has tests but was not tested on the emulator or a real phone. The live
-  site serves the 1.8.6 build, split APK parts and `update.json`.
+  site serves the 1.8.6 build, split APK parts and `update.json`. The 1.8.7 build
+  is `builds/android/HaunteHall-1.8.7-release.aab` and
+  `builds/android/HaunteHall-1.8.7-release.apk` (`versionCode 75`); it shows
+  number words and removes caps on upgrades and resources. It has tests and
+  browser checks but was not tested on the emulator or a real phone. The live
+  site serves the 1.8.7 build, split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

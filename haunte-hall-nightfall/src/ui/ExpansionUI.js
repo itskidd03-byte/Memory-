@@ -5,11 +5,12 @@
  * Installed on the existing UI instance (one UI object, DOM based).
  */
 import { SURVIVORS, MONSTERS } from '../data/content.js';
+import { Big, formatBig } from '../core/BigNum.js';
 import {
   LORE_ENTRIES, LORE_BY_ID, LORE_SETS, LORE_CATEGORIES, MATERIALS, MATERIAL_KEYS,
   RESEARCH_TREE, RESEARCH_BY_ID, RESEARCH_TIER_NAMES, CODEX_THRESHOLDS, CODEX_BOSS_THRESHOLDS, CODEX_TIER_NAMES,
   MUTATIONS, MASTERY_MAX, MASTERY_REWARDS, TITLES, EXPANSION_ACHIEVEMENTS, THEME_INFO,
-  EQUIPMENT, EQUIPMENT_BY_ID, EQUIPMENT_UPGRADE_MAX, EQUIPMENT_COLLECTION_BONUS, EQUIPMENT_CATEGORIES,
+  EQUIPMENT, EQUIPMENT_BY_ID, EQUIPMENT_COLLECTION_BONUS, EQUIPMENT_CATEGORIES,
   EXPEDITION_TIERS, EXPEDITION_PATHS, BOSS_RUSH_TIERS, QUEST_STEPS, RELATIONSHIPS,
   CORRUPTION_TREE, CORRUPTION_BY_ID, HIDDEN_ROOM_VARIANTS, SECRET_BOSSES, CURSED_TIERS, CURSED_DIFFICULTY_DEFS
 } from '../data/expansionData.js';
@@ -451,7 +452,7 @@ function equipmentTab(save) {
             <div class="exp-card-head"><b>${it.icon} ${has ? esc(it.name) : 'Undiscovered relic'}</b><em>${esc(it.rarity)}${has ? ` · T${lvl}` : ''}</em></div>
             <p class="small muted">${esc(it.desc)}</p>
             <p class="small"><b>Source:</b> ${esc(it.source)}${has ? ` · Shards: ${shards}` : ''}</p>
-            ${has ? `<div class="exp-row-btns"><button type="button" class="${eq ? 'primary' : ''}" data-equip="${it.id}">${eq ? 'UNEQUIP' : 'EQUIP'}</button><button type="button" data-upgrade-equip="${it.id}" ${lvl >= EQUIPMENT_UPGRADE_MAX ? 'disabled' : ''}>${lvl >= EQUIPMENT_UPGRADE_MAX ? 'MAX TIER' : `UPGRADE · ${fmtN(2500 * lvl)} research + ${lvl} shard${lvl > 1 ? 's' : ''}`}</button></div>` : ''}
+            ${has ? `<div class="exp-row-btns"><button type="button" class="${eq ? 'primary' : ''}" data-equip="${it.id}">${eq ? 'UNEQUIP' : 'EQUIP'}</button><button type="button" data-upgrade-equip="${it.id}">UPGRADE · ${formatBig(Big.from(2500).mul(Big.from(lvl)))} research + ${lvl} shard${lvl > 1 ? 's' : ''}</button></div>` : ''}
           </div>`;
         }).join('')}
       </div>`).join('')}`;

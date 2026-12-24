@@ -6,39 +6,40 @@
  * and each new run can buy Academy levels again on top of that base.
  * 10% of unspent run research is banked into the profile, or 100% at Prestige 6+.
  */
-import { clamp } from '../core/utils.js';
+import { clamp, bigToPlain, toBig } from '../core/utils.js';
+import { Big } from '../core/BigNum.js';
 
 export const ACADEMY_UPGRADES = [
   {
-    id: 'health', name: 'HEALTH', icon: '♥', maxLevel: 10,
+    id: 'health', name: 'HEALTH', icon: '♥', maxLevel: Infinity,
     desc: 'Increase maximum health for this run.',
     perLevel: 15, unit: 'max health',
     baseCost: 20, requires: null,
     nextText: (lv) => `+15 max health (total +${(lv + 1) * 15})`
   },
   {
-    id: 'armor', name: 'ARMOR', icon: '◆', maxLevel: 8,
+    id: 'armor', name: 'ARMOR', icon: '◆', maxLevel: Infinity,
     desc: 'Increase damage resistance for this run. Enemies still hit hard at high waves.',
     perLevel: 0.03, unit: 'damage resistance',
     baseCost: 28, requires: { id: 'health', level: 2 },
     nextText: (lv) => `+3% damage resistance (total +${Math.round((lv + 1) * 3)}%)`
   },
   {
-    id: 'weaponDamage', name: 'WEAPON DAMAGE', icon: '⚔', maxLevel: 10,
+    id: 'weaponDamage', name: 'WEAPON DAMAGE', icon: '⚔', maxLevel: Infinity,
     desc: 'Increase melee and gun damage for this run.',
     perLevel: 0.08, unit: 'weapon damage',
     baseCost: 32, requires: null,
     nextText: (lv) => `+8% weapon damage (total +${Math.round((lv + 1) * 8)}%)`
   },
   {
-    id: 'fireRate', name: 'FIRE RATE', icon: '⚡', maxLevel: 8,
+    id: 'fireRate', name: 'FIRE RATE', icon: '⚡', maxLevel: Infinity,
     desc: 'Attack faster for this run. Each weapon keeps its own minimum attack time.',
     perLevel: 0.04, unit: 'fire rate',
     baseCost: 36, requires: { id: 'weaponDamage', level: 2 },
     nextText: (lv) => `+4% fire rate (total +${Math.round((lv + 1) * 4)}%)`
   },
   {
-    id: 'weaponRange', name: 'WEAPON RANGE', icon: '⌁', maxLevel: 8,
+    id: 'weaponRange', name: 'WEAPON RANGE', icon: '⌁', maxLevel: Infinity,
     desc: 'Increase melee reach, gun range and targeting distance for this run.',
     perLevel: 0.06, unit: 'weapon range',
     baseCost: 40, requires: { id: 'fireRate', level: 2 },
@@ -54,8 +55,8 @@ export const FIRE_RATE_MIN_SECONDS = 0.12;
 export const ACADEMY_ARMOR_CAP = 0.8;
 /** Prestige level that unlocks permanent Academy base stats. */
 export const ACADEMY_KEEP_PRESTIGE = 3;
-/** Upper bound for permanent base levels per upgrade (base can pass the run cap). */
-export const ACADEMY_BASE_MAX = 9999;
+/** Academy levels stack with no limit. Kept for save compatibility. */
+export const ACADEMY_BASE_MAX = Infinity;
 /** Prestige level that keeps all unspent run research at run end. */
 export const RESEARCH_FULL_KEEP_PRESTIGE = 6;
 /** Share of unspent run research that is banked into the profile at run end. */
@@ -66,7 +67,7 @@ export function sanitizeAcademy(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   for (const u of ACADEMY_UPGRADES) {
     const n = Math.floor(Number(src[u.id]) || 0);
-    out[u.id] = clamp(n, 0, u.maxLevel);
+    out[u.id] = Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, n)) : 0;
   }
   return out;
 }
@@ -77,7 +78,7 @@ export function sanitizeAcademyBase(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   for (const u of ACADEMY_UPGRADES) {
     const n = Math.floor(Number(src[u.id]) || 0);
-    out[u.id] = clamp(n, 0, ACADEMY_BASE_MAX);
+    out[u.id] = Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, n)) : 0;
   }
   return out;
 }
@@ -87,7 +88,8 @@ export function academyBaseLevel(state, id) {
   const def = ACADEMY_BY_ID[id];
   if (!def) return 0;
   const tree = state?.academyBase || {};
-  return clamp(Math.floor(Number(tree[id]) || 0), 0, ACADEMY_BASE_MAX);
+  const n = Math.floor(Number(tree[id]) || 0);
+  return Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, n)) : 0;
 }
 
 /** Add one run's Academy levels onto the permanent base. Returns the base and levels added. */
@@ -97,7 +99,7 @@ export function mergeAcademyBase(currentBase, runLevels) {
   let added = 0;
   for (const u of ACADEMY_UPGRADES) {
     if (!run[u.id]) continue;
-    base[u.id] = Math.min(ACADEMY_BASE_MAX, base[u.id] + run[u.id]);
+    base[u.id] = Math.min(Number.MAX_SAFE_INTEGER, base[u.id] + run[u.id]);
     added += run[u.id];
   }
   return { base, added };
@@ -109,10 +111,14 @@ export function runResearchKeep(prestigeLevel = 0) {
   return level >= RESEARCH_FULL_KEEP_PRESTIGE ? 1 : RUN_RESEARCH_KEEP;
 }
 
-/** Research points kept from a run, rounded down. */
+/** Research points kept from a run, rounded down. Keeps exact Big digits. */
 export function runResearchBanked(runResearch, prestigeLevel = 0) {
-  const raw = Math.max(0, Number(runResearch) || 0);
-  return Math.floor(raw * runResearchKeep(prestigeLevel));
+  let b;
+  try { b = Big.from(runResearch ?? 0); } catch { b = Big.zero; }
+  if (b.sign < 0) b = Big.zero;
+  const keepFull = runResearchKeep(prestigeLevel) >= 1;
+  const out = keepFull ? b.floor() : b.floor().divNum(10, 0).floor();
+  return bigToPlain(out.sign < 0 ? Big.zero : out);
 }
 
 /** Read one run's Academy levels. Accepts a run state or a plain levels object. */
@@ -120,7 +126,8 @@ export function academyLevel(state, id) {
   const def = ACADEMY_BY_ID[id];
   if (!def) return 0;
   const tree = state?.academyLevels || state?.academy || state || {};
-  return clamp(Math.floor(Number(tree[id]) || 0), 0, def.maxLevel);
+  const n = Math.floor(Number(tree[id]) || 0);
+  return Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, n)) : 0;
 }
 
 /** Research cost to buy the next level when the current level is `level`. Doubles each level. */
@@ -128,7 +135,7 @@ export function academyCost(id, level = 0) {
   const def = ACADEMY_BY_ID[id];
   if (!def) return 0;
   const n = Math.max(0, Math.floor(Number(level) || 0));
-  return Math.round(def.baseCost * Math.pow(2, n));
+  return bigToPlain(Big.from(def.baseCost || 0).mul(Big.pow2(n)).round());
 }
 
 /** Returns null when unlocked, or { id, name, level, have } when a prerequisite is missing. */
@@ -158,12 +165,14 @@ export function academyUpgradeInfo(state, id) {
   const level = academyLevel(state, id);
   const baseLevel = academyBaseLevel(state, id);
   const totalLevel = baseLevel + level;
-  const maxed = level >= def.maxLevel;
+  const maxed = Number.isFinite(def.maxLevel) && level >= def.maxLevel;
   const lock = maxed ? null : academyLock(state, id);
-  const cost = maxed ? 0 : academyCost(id, level);
-  const research = Math.max(0, Math.floor(Number(state?.research) || 0));
+  const costBig = maxed ? Big.zero : Big.from(def.baseCost || 0).mul(Big.pow2(level)).round();
+  const cost = maxed ? 0 : bigToPlain(costBig);
+  const researchBig = toBig(state?.research).floor();
+  const research = bigToPlain(researchBig);
   const locked = Boolean(lock?.locked);
-  const canBuy = !maxed && !locked && research >= cost;
+  const canBuy = !maxed && !locked && researchBig.cmp(costBig) >= 0;
   const fmtVal = (lv) => {
     const value = lv * def.perLevel;
     if (def.unit === 'damage resistance' || def.unit === 'weapon damage' || def.unit === 'fire rate' || def.unit === 'weapon range') {
@@ -172,11 +181,11 @@ export function academyUpgradeInfo(state, id) {
     return `+${Math.round(value)}`;
   };
   return {
-    ...def, level, baseLevel, totalLevel, maxed, locked, lock, cost, canBuy,
+    ...def, level, baseLevel, totalLevel, maxed, locked, lock, cost, costBig, canBuy,
     currentValue: fmtVal(totalLevel),
     nextValue: maxed ? null : fmtVal(totalLevel + 1),
     nextText: maxed ? 'MAX LEVEL' : def.nextText(totalLevel),
-    afford: research >= cost
+    afford: researchBig.cmp(costBig) >= 0
   };
 }
 
@@ -189,7 +198,8 @@ export function buyAcademyUpgrade(state, id) {
   if (!state || !canBuyAcademyUpgrade(state, id)) return false;
   const info = academyUpgradeInfo(state, id);
   if (!state.academyLevels) state.academyLevels = sanitizeAcademy(state.academy || {});
-  state.research = Math.max(0, Math.floor(Number(state.research) || 0) - info.cost);
+  const left = toBig(state.research).floor().sub(toBig(info.cost)).floor();
+  state.research = bigToPlain(left.sign < 0 ? Big.zero : left);
   state.academyLevels[id] = info.level + 1;
   state.addStat?.('academyUpgrades', 1);
   state.addStat?.('skillsBought', 1);

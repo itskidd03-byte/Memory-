@@ -201,7 +201,7 @@ test('huge earned cash keeps exact Googol digits for the leaderboard', () => {
     const summary = Game.prototype._recordRunForLeaderboards.call(fake, true, 0, '9' + '0'.repeat(200));
     assert.equal(summary.cash, googolGoogol);
     assert.equal(summary.research, '9' + '0'.repeat(200));
-    assert.equal(formatBig(summary.cash), '1 Googol Googol');
+    assert.equal(formatBig(summary.cash), 'one googol googol');
     assert.equal(Big.compare(Big.from(save.career.cash), Big.from(googolGoogol)), 0);
   });
 });
@@ -214,7 +214,7 @@ test('account progress sends exact Googol-scale lifetime totals', () => {
     const progress = Game.prototype.accountProgress.call({ save });
     assert.equal(progress.cash, '9' + '0'.repeat(200));
     assert.equal(progress.research, '9' + '0'.repeat(200));
-    assert.equal(formatBig(progress.cash), '9 Googol Googol');
+    assert.equal(formatBig(progress.cash), 'nine googol googol');
   });
 });
 
@@ -226,7 +226,7 @@ test('account progress lifts research past the old 9Qa cap from the exact balanc
     save.setResearchBig(Big.from(huge));
     const progress = Game.prototype.accountProgress.call({ save });
     assert.equal(progress.research, huge);
-    assert.equal(formatBig(progress.research), '9 Googol Googol');
+    assert.equal(formatBig(progress.research), 'nine googol googol');
   });
 });
 
@@ -384,9 +384,9 @@ test('huge currency totals keep exact digits in local boards and display', () =>
     recordLocalRun(run);
     const board = localBoardTop('cash', 100, { you: 'Huge' });
     assert.equal(board.top[0].score, googol.mulNum(3000).toStorage());
-    assert.equal(formatBig(board.top[0].score), '3,000 Googol');
+    assert.equal(formatBig(board.top[0].score), 'three thousand googol');
     const lifetime = localBoardTop('lifetime', 100, { you: 'Huge' });
     assert.equal(formatBig(lifetime.top[0].score), formatBig(googol.mulNum(3002)));
-    assert.equal(formatBig(lifetime.top[0].score), '3,002 Googol');
+    assert.equal(formatBig(lifetime.top[0].score), 'three thousand two googol');
   });
 });

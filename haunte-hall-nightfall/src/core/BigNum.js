@@ -5,9 +5,9 @@
  * e is an integer. It never uses IEEE-754 floats for storage, so values above
  * 2^53 (and up to Googol and far beyond) keep every digit.
  *
- * Display uses short-scale names: K, M, B, T, Qa, Qi, Sx, Sp, Oc, No, Dc,
- * UDc … Vg … DTg (10^99). From 1 Googol (10^100) up the value is shown in
- * Googols: "1 Googol", "1,000 Googol", "1M Googol", "1 Googol Googol".
+ * Display uses short-scale words: thousand, million, billion ... duotrigintillion
+ * (10^99). From one googol (10^100) up the value repeats "googol" to match
+ * the number: "one googol", "one googol googol", "one googol googol googol".
  */
 
 const SMALL_POW10 = Array.from({ length: 31 }, (_, i) => 10n ** BigInt(i));
@@ -23,6 +23,24 @@ export const SHORT_UNITS = [
   'Tg', 'UTg', 'DTg'
 ];
 export const GOOGOL_ORDER = 100;
+
+/** Full short-scale words. Index i is 10^(3i). Index 33 is 10^99. */
+export const SHORT_UNIT_WORDS = [
+  '', 'thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion',
+  'sextillion', 'septillion', 'octillion', 'nonillion', 'decillion',
+  'undecillion', 'duodecillion', 'tredecillion', 'quattuordecillion',
+  'quindecillion', 'sexdecillion', 'septendecillion', 'octodecillion',
+  'novemdecillion', 'vigintillion', 'unvigintillion', 'duovigintillion',
+  'tresvigintillion', 'quattuorvigintillion', 'quinvigintillion',
+  'sesvigintillion', 'septemvigintillion', 'octovigintillion',
+  'novemvigintillion', 'trigintillion', 'untrigintillion', 'duotrigintillion'
+];
+
+const ONES_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_WORDS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const DIGIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+const MAX_GOOGOL_WORDS = 1000;
 
 export class Big {
   /**
@@ -278,53 +296,126 @@ function groupThousands(digits) {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/**
- * Format a value for the UI. Never throws; invalid input shows "0".
- * - under 100,000: plain with commas (1,000 / 12,345)
- * - 100,000 to 999,999: K (100K / 999.99K)
- * - 1M to under 1 Googol: short names M, B, T, Qa … DTg, 2 decimals, truncated
- * - 1 Googol and above: "1 Googol", "1,000 Googol", "1M Googol", "1 Googol Googol"
- */
-export function formatBig(value) {
-  let b;
-  try { b = Big.from(value); } catch { return '0'; }
-  if (b.isZero()) return '0';
-  const neg = b.sign < 0;
-  const sign = neg ? '-' : '';
-  const a = b.abs();
-  const order = a.order();
-  if (order < 0) return '0';
-  if (order < 5) {
-    return sign + groupThousands(a.trunc().toString());
+/** Words for 0..999. */
+function underThousandWords(n) {
+  n = Math.floor(Number(n) || 0);
+  if (n <= 0) return '';
+  if (n < 20) return ONES_WORDS[n];
+  if (n < 100) {
+    const t = Math.floor(n / 10), o = n % 10;
+    return o ? `${TENS_WORDS[t]} ${ONES_WORDS[o]}` : TENS_WORDS[t];
   }
+  const h = Math.floor(n / 100), r = n % 100;
+  return r ? `${ONES_WORDS[h]} hundred ${underThousandWords(r)}` : `${ONES_WORDS[h]} hundred`;
+}
+
+/** Decimal digits 00..99 said one by one, with trailing zeros dropped (50 -> "five"). */
+function decimalWords(frac2) {
+  if (!frac2) return '';
+  const s = String(frac2).padStart(2, '0').replace(/0+$/, '');
+  return s.split('').map((d) => DIGIT_WORDS[Number(d)]).join(' ');
+}
+
+/** Exact words for a non-negative integer Big below one googol. */
+function integerWordsBig(b) {
+  const s = b.floor().toString();
+  if (s === '0') return 'zero';
+  const groups = [];
+  for (let i = s.length; i > 0; i -= 3) groups.push(Number(s.slice(Math.max(0, i - 3), i)));
+  const parts = [];
+  for (let g = groups.length - 1; g >= 0; g--) {
+    const v = groups[g];
+    if (!v) continue;
+    const name = SHORT_UNIT_WORDS[g] || '';
+    parts.push(`${underThousandWords(v)}${name ? ` ${name}` : ''}`);
+  }
+  return parts.join(' ');
+}
+
+function scaleToHundredths(a) {
+  const scaled = a.mulNum(100).floor();
+  let q = scaled.e >= 0 ? scaled.n * tenpow(scaled.e) : scaled.n;
+  if (q < 0n) q = -q;
+  return { whole: Number(q / 100n), frac2: Number(q % 100n) };
+}
+
+/** Words for a small positive number under 1,000, keeping 2 decimals as point digits. */
+function smallDecimalWords(a) {
+  const { whole, frac2 } = scaleToHundredths(a);
+  const frac = decimalWords(frac2);
+  return `${underThousandWords(whole) || 'zero'}${frac ? ` point ${frac}` : ''}`;
+}
+
+function formatBigPositiveWords(a) {
+  const order = a.order();
+  if (order < 0) return 'zero';
+  if (order < 3) return groupThousands(a.trunc().toString());
   if (order >= GOOGOL_ORDER) {
     const k = Math.floor(order / GOOGOL_ORDER);
-    const mOrder = order - GOOGOL_ORDER * k;
-    let part;
-    if (mOrder < 5) {
-      // Small Googol mantissa (1 to 99,999): keep up to 2 decimals, truncated.
-      const mant = new Big(a.n, a.e - GOOGOL_ORDER * k);
-      const scaled = mant.mulNum(100).floor();
-      let q = scaled.e >= 0 ? scaled.n * tenpow(scaled.e) : scaled.n;
-      if (q < 0n) q = -q;
-      const whole = q / 100n;
-      const frac2 = q % 100n;
-      part = frac2 === 0n ? groupThousands(`${whole}`) : `${groupThousands(`${whole}`)}.${frac2.toString().padStart(2, '0').replace(/0+$/, '')}`;
-    } else {
-      part = formatBig(new Big(a.n, a.e - GOOGOL_ORDER * k));
-    }
-    if (k <= 3) return `${sign}${part}${' Googol'.repeat(k)}`;
-    return `${sign}${part} Googol×${k}`;
+    const part = new Big(a.n, a.e - GOOGOL_ORDER * k);
+    const partOrder = part.order();
+    let partText;
+    if (partOrder < 3) partText = smallDecimalWords(part);
+    else if (partOrder < 6) partText = integerWordsBig(part.floor());
+    else partText = formatBigPositiveWords(part);
+    if (k <= MAX_GOOGOL_WORDS) return `${partText}${' googol'.repeat(k)}`;
+    return `${partText} googol × ${k}`;
   }
+  if (order < 6) return integerWordsBig(a.floor());
   const unit = Math.floor(order / 3);
   const scaled = new Big(a.n, a.e - (3 * unit - 2)).floor();
   // floor() keeps an exact integer as n x 10^e, so expand it to a plain BigInt.
   let q = scaled.e >= 0 ? scaled.n * tenpow(scaled.e) : scaled.n;
   if (q < 0n) q = -q;
-  const whole = q / 100n;
-  const frac2 = q % 100n;
-  const frac = frac2 === 0n ? '' : `.${frac2.toString().padStart(2, '0').replace(/0+$/, '')}`;
-  return `${sign}${whole}${frac}${SHORT_UNITS[unit] || ''}`;
+  const whole = Number(q / 100n);
+  const frac2 = Number(q % 100n);
+  const frac = decimalWords(frac2);
+  const name = SHORT_UNIT_WORDS[unit] || '';
+  return `${underThousandWords(whole)}${frac ? ` point ${frac}` : ''}${name ? ` ${name}` : ''}`;
+}
+
+/**
+ * Format a value for the UI with number words. Never throws; invalid input shows "0".
+ * - under 1,000: digits (460)
+ * - 1,000 to 999,999: full words (one thousand two hundred thirty four)
+ * - 1,000,000 to under 1 googol: 2 decimals with short-scale words
+ *   (one million, one point five million, two hundred fifty quadrillion)
+ * - 1 googol and above: repeat "googol" to match the number
+ *   (one googol, one googol googol, one googol googol googol)
+ */
+export function formatBig(value) {
+  let b;
+  try { b = Big.from(value); } catch { return '0'; }
+  if (b.isZero()) return '0';
+  const sign = b.sign < 0 ? '-' : '';
+  return sign + formatBigPositiveWords(b.abs());
+}
+
+/**
+ * Exact words for a non-negative whole number. Values below one googol spell
+ * every digit group. Googol-scale values repeat "googol" and keep any remainder
+ * exact after "and" (for example "one googol googol and one").
+ */
+function exactIntegerWords(a) {
+  if (a.isZero()) return 'zero';
+  const order = a.order();
+  if (order < GOOGOL_ORDER) return integerWordsBig(a);
+  const k = Math.floor(order / GOOGOL_ORDER);
+  const factor = new Big(1n, GOOGOL_ORDER * k);
+  const q = new Big(a.n, a.e - GOOGOL_ORDER * k).floor();
+  const r = a.sub(q.mul(factor));
+  const partText = exactIntegerWords(q);
+  const googols = k <= MAX_GOOGOL_WORDS ? ' googol'.repeat(k) : ` googol × ${k}`;
+  return `${partText}${googols}${r.sign > 0 ? ` and ${exactIntegerWords(r)}` : ''}`;
+}
+
+export function formatBigExactWords(value) {
+  let b;
+  try { b = Big.from(value); } catch { return '0'; }
+  if (b.sign <= 0) return '0';
+  const a = b.abs().floor();
+  if (a.isZero()) return '0';
+  return exactIntegerWords(a);
 }
 
 /** Format with a fixed maximum of significant decimals for exact small numbers. */

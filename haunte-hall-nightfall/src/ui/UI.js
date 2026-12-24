@@ -12,7 +12,7 @@ import {
 import { SHOP_CATEGORIES, SHOP_ITEMS, SHOP_BY_ID, RESEARCH_PER_ECHO, ARMORY_GUN_LEVEL, HELPER_GUNS, armoryGunFor, shopImageFor } from '../core/Shop.js';
 import { TILE } from '../core/Assets.js';
 import { badgeList, BADGE_COUNT } from '../core/Badges.js';
-import { clamp, fmt, doublingCost } from '../core/utils.js';
+import { clamp, fmt, doublingCost, addCosts, rateText, toBig, bigToPlain } from '../core/utils.js';
 import { getErrors } from '../core/ErrorLog.js';
 import { appUrl } from '../core/paths.js';
 import { checkForUpdate, getNativeUpdater, resolveUpdateParts, reloadWebUpdate } from '../core/Updater.js';
@@ -26,7 +26,7 @@ import { installChapter6UI } from './Chapter6UI.js';
 import { selectedTitle, titleDisplayName, difficultyUnlocked, loreUnlockedByStory } from '../core/Expansion.js';
 import { renderLeaderboard, leaderboardSig } from './LeaderboardUI.js';
 import { multiplierSummaryText, multiplierLabel, MAX_PRODUCTION_DOUBLERS } from '../core/Multipliers.js';
-import { Big, formatBig } from '../core/BigNum.js';
+import { Big, formatBig, formatBigExactWords } from '../core/BigNum.js';
 import { localBoardTop, localBoardOverall } from '../core/LocalLeaderboard.js';
 
 /** Illustrated SVG icons for the skill-tree branches (graphics only). */
@@ -1038,9 +1038,9 @@ export class UI {
     setText('gladKills', $('glad-kills'), `${g.kills}`);
     setText('gladBest', $('glad-best'), `${Math.max(g.best, g.highest || 0)}`);
     setText('gladRoom', $('glad-room'), `${g.roomName.toUpperCase()} LV ${g.roomLevel}`);
-    setText('gladOre', $('glad-ore'), `${g.ore} / ${g.storage}`);
-    setText('gladResearch', $('glad-research'), `${g.research}`);
-    setText('gladCash', $('glad-cash'), `${g.cashEarned}`);
+    setText('gladOre', $('glad-ore'), `${fmt(g.ore)} / ${g.storage}`);
+    setText('gladResearch', $('glad-research'), fmt(g.research));
+    setText('gladCash', $('glad-cash'), fmt(g.cashEarned));
     setText('gladPrep', $('glad-prep'), g.prep ? `${g.countdown}s` : '—');
     box.classList.toggle('horde-prep-active', Boolean(g.prep));
   }
@@ -1298,22 +1298,32 @@ export class UI {
   _costText(cost) {
     if (!cost) return '';
     const parts = [];
-    if (cost.cash) parts.push(`${cost.cash} cash`);
-    if (cost.scrap) parts.push(`${cost.scrap} scrap`);
-    if (cost.ore) parts.push(`${cost.ore} ore`);
-    if (cost.gold) parts.push(`${cost.gold} gold`);
-    if (cost.power) parts.push(`${cost.power} electric`);
+    if (cost.cash) parts.push(`${formatBig(cost.cash)} cash`);
+    if (cost.scrap) parts.push(`${formatBig(cost.scrap)} scrap`);
+    if (cost.ore) parts.push(`${formatBig(cost.ore)} ore`);
+    if (cost.gold) parts.push(`${formatBig(cost.gold)} gold`);
+    if (cost.power) parts.push(`${formatBig(cost.power)} electric`);
     return parts.join(' · ') || 'Free';
+  }
+
+  /** Rate text with fixed decimals for small values and exact Big text for huge ones. */
+  _scaledRateText(v, digits = 2, ...factors) {
+    let b = toBig(v);
+    for (const f of factors) b = b.mulNum(Number(f) || 0);
+    const n = b.toNumber();
+    if (Number.isFinite(n) && Math.abs(n) < 1e15) return n.toFixed(digits);
+    return formatBig(b);
   }
 
   _missingText(cost) {
     const res = this.game.resources || {};
+    const resBig = (k) => (res.getBig ? res.getBig(k) : toBig(res[k]));
     const miss = [];
-    if ((cost.cash || 0) > (res.cash || 0)) miss.push(`${Math.ceil(cost.cash - res.cash)} more cash`);
-    if ((cost.scrap || 0) > (res.scrap || 0)) miss.push(`${Math.ceil(cost.scrap - res.scrap)} more scrap`);
-    if ((cost.ore || 0) > (res.ore || 0)) miss.push(`${Math.ceil(cost.ore - (res.ore || 0))} more ore`);
-    if ((cost.gold || 0) > (res.gold || 0)) miss.push(`${Math.ceil(cost.gold - (res.gold || 0))} more gold`);
-    if ((cost.power || 0) > (res.power || 0)) miss.push(`${Math.ceil(cost.power - res.power)} more electric`);
+    const add = (key, label) => {
+      const d = toBig(cost?.[key] ?? 0).sub(resBig(key));
+      if (d.sign > 0) miss.push(`${formatBig(d)} more ${label}`);
+    };
+    add('cash', 'cash'); add('scrap', 'scrap'); add('ore', 'ore'); add('gold', 'gold'); add('power', 'electric');
     return miss.length ? `Need ${miss.join(' and ')}` : '';
   }
 
@@ -1367,23 +1377,18 @@ export class UI {
       el.className = `build-item${selected === kind ? ' selected' : ''}${affordable ? '' : ' cant'}${locked ? ' locked' : ''}`;
       el._cost = def.cost;
       el._locked = Boolean(locked || (kind === 'expand' && expLvl >= expMax));
-      const miss = [];
-      if ((def.cost.cash || 0) > res.cash) miss.push(`${Math.ceil(def.cost.cash - res.cash)} more cash`);
-      if ((def.cost.scrap || 0) > res.scrap) miss.push(`${Math.ceil(def.cost.scrap - res.scrap)} more scrap`);
-      if ((def.cost.ore || 0) > (res.ore || 0)) miss.push(`${Math.ceil(def.cost.ore - (res.ore || 0))} more ore`);
-      if ((def.cost.gold || 0) > (res.gold || 0)) miss.push(`${Math.ceil(def.cost.gold - (res.gold || 0))} more gold`);
-      if ((def.cost.power || 0) > res.power) miss.push(`${Math.ceil(def.cost.power - res.power)} more electric`);
+      const missText = this._missingText(def.cost);
       const notes = [];
       if (locked) notes.push(`LOCKED · ${locked}`);
       if (kind === 'expand' && expLvl >= expMax) notes.push(room.noExpand ? 'Inner crypt chamber: cannot expand' : 'Room cannot expand further (max 3 bays)');
       if (already) notes.push(cap === 1 ? 'Only one can be placed' : `Limit ${cap} placed`);
+      const rateNum = toBig(this._buildRateNow.power).toNumber();
       if (def.cost.power) {
-        const rate = this._buildRateNow.power;
-        notes.push(rate > 0
-          ? `Charges in ${Math.ceil(def.cost.power / rate)} s at +${rate.toFixed(1)} electric/s`
+        notes.push(rateNum > 0
+          ? `Charges in ${Math.ceil(def.cost.power / rateNum)} s at +${this._scaledRateText(this._buildRateNow.power, 1)} electric/s`
           : `Needs a Generator: level 1 makes +8 electric/s (${Math.ceil(def.cost.power / 8)} s)`);
       }
-      if (!affordable && miss.length) notes.push(`Need ${miss.join(' and ')}`);
+      if (!affordable && missText) notes.push(missText);
       const noteHtml = notes.length ? `<span class="need">${notes.join(' · ')}</span>` : '';
       const descText = this.game.gladiator && kind === 'generator'
         ? 'Produces electric to power your stations. Higher levels double electric output. Quarter production efficiency boosts it further.'
@@ -1470,30 +1475,29 @@ export class UI {
   /* Electric and scrap rates from the player's built generators in one room. */
   _roomRates(room) {
     const g = this.game;
-    let power = 0, scrap = 0, generators = 0;
+    let power = Big.zero, scrap = Big.zero, generators = 0;
     const theo = g.player?.def.id === 'theo' ? 1.2 : 1;
     const eff = Number(room?.efficiency) || 1;
     for (const s of g.structures) {
       if (s.dead || !s.built || s.room !== room || s.kind !== 'generator') continue;
       generators++;
-      power += s.generatorPowerAt() * theo * eff;
-      scrap += g.gladiator ? 0 : s.generatorScrapAt() * eff;
+      power = power.add(toBig(s.generatorPowerAt()).mulNum(theo * eff));
+      scrap = scrap.add(g.gladiator ? Big.zero : toBig(s.generatorScrapAt()).mulNum(eff));
     }
     return { power, scrap, generators, eff };
   }
 
   _buildResourceLine(room) {
     const g = this.game;
-    const r = g.resources;
     const rate = this._roomRates(room);
     if (g.gladiator) {
-      const head = `You have ${fmt(r.cash)} cash · ${fmt(r.power)} electric · ${fmt(r.ore || 0)} / ${room.storage} ore · ${fmt(g.resources?.research || 0)} run research.`;
+      const head = `You have ${fmt(g._resText ? g._resText('cash') : g.resources?.cash)} cash · ${fmt(g._resText ? g._resText('power') : g.resources?.power)} electric · ${fmt(g._resText ? g._resText('ore') : g.resources?.ore)} / ${room.storage} ore · ${fmt(g._resText ? g._resText('research') : g.resources?.research)} run research.`;
       const effLine = ` Quarter production +${Math.round((rate.eff - 1) * 100)}%.`;
-      if (rate.generators) return `${head} Your ${rate.generators === 1 ? 'generator adds' : `${rate.generators} generators add`} +${rate.power.toFixed(1)} electric/s.${effLine}`;
+      if (rate.generators) return `${head} Your ${rate.generators === 1 ? 'generator adds' : `${rate.generators} generators add`} +${this._scaledRateText(rate.power, 1)} electric/s.${effLine}`;
       return `${head} No generator yet: build one for +8 electric/s. Structures need electric to work.${effLine}`;
     }
-    const head = `You have ${fmt(r.cash)} cash · ${fmt(r.scrap)} scrap · ${fmt(r.power)} electric · ${fmt(r.gold || 0)} gold.`;
-    if (rate.generators) return `${head} Your ${rate.generators === 1 ? 'generator adds' : `${rate.generators} generators add`} +${rate.power.toFixed(1)} electric/s and +${rate.scrap.toFixed(2)} scrap/s.`;
+    const head = `You have ${fmt(g._resText ? g._resText('cash') : g.resources?.cash)} cash · ${fmt(g._resText ? g._resText('scrap') : g.resources?.scrap)} scrap · ${fmt(g._resText ? g._resText('power') : g.resources?.power)} electric · ${fmt(g._resText ? g._resText('gold') : g.resources?.gold)} gold.`;
+    if (rate.generators) return `${head} Your ${rate.generators === 1 ? 'generator adds' : `${rate.generators} generators add`} +${this._scaledRateText(rate.power, 1)} electric/s and +${this._scaledRateText(rate.scrap, 2)} scrap/s.`;
     return `${head} No generator yet: build one for +8 electric/s and +0.5 scrap/s.`;
   }
 
@@ -1637,17 +1641,16 @@ export class UI {
     } else if (s.kind === 'researchStation') {
       const rate = s.researchAt ? s.researchAt() : (s.def.research || 0) * 2 ** (s.level - 1);
       if (this.game.gladiator) {
-        const cap = s.researchStorageAt ? s.researchStorageAt() : 30;
-        rows.push(['Stored research', `${Math.floor(s.researchStore || 0)} / ${cap}`]);
-        rows.push(['Research rate', `+${rate.toFixed(2)} /s`]);
-        rows.push(['Storage', `${cap} research (doubles each level)`]);
+        rows.push(['Stored research', this._researchExact(toBig(s.researchStore).floor())]);
+        rows.push(['Research rate', `+${rateText(rate, 2)} /s`]);
+        rows.push(['Storage', 'No limit']);
         rows.push(['Power', s.powered ? 'POWERED' : 'NEEDS ELECTRIC (0.35/s)']);
         rows.push(['Collection', 'Stand at the station and press USE to collect']);
-        if (up && s.researchAt) rows.push(['Next level', `+${s.researchAt(s.level + 1).toFixed(2)} /s, storage ${s.researchStorageAt(s.level + 1)}`]);
+        if (up && s.researchAt) rows.push(['Next level', `+${rateText(s.researchAt(s.level + 1), 2)} /s, no storage cap`]);
       } else {
-        rows.push(['Research', `+${rate.toFixed(2)} /s`]);
+        rows.push(['Research', `+${rateText(rate, 2)} /s`]);
         rows.push(['Each upgrade', 'Doubles research output']);
-        if (up && s.researchAt) rows.push(['Next level', `+${s.researchAt(s.level + 1).toFixed(2)} /s`]);
+        if (up && s.researchAt) rows.push(['Next level', `+${rateText(s.researchAt(s.level + 1), 2)} /s`]);
       }
     } else if (s.kind === 'computerStation') {
       rows.push(['Secret', 'Bram only · level-1 Health Station in a corner of the room or any expanded bay + level-1 Solar Crown in the same room']);
@@ -1684,13 +1687,13 @@ export class UI {
       const rate = s.academyResearchAt ? s.academyResearchAt() : 0.1 * 2 ** Math.max(0, s.level - 1);
       const nextRate = s.academyResearchAt ? s.academyResearchAt(s.level + 1) : 0.1 * 2 ** Math.max(0, s.level);
       rows.push(['Effect', 'Opens the Academy upgrade screen']);
-      rows.push(['Passive research', `+${(rate * eff).toFixed(2)} /s (doubles each level)`]);
+      rows.push(['Passive research', `+${this._scaledRateText(rate, 2, eff)} /s (doubles each level)`]);
       rows.push(['Academy levels bought', `${total} (this run)`]);
       if (baseTotal > 0 || prestigeLevel(this.game.save) >= ACADEMY_KEEP_PRESTIGE) rows.push(['Permanent base', `${baseTotal} levels`]);
       const keepPct = Math.round(runResearchKeep(prestigeLevel(this.game.save)) * 100);
-      rows.push(['Run research', `${Math.floor(run.research || 0)} · ${keepPct}% banked at run end`]);
+      rows.push(['Run research', `${this._researchExact(run.research)} · ${keepPct}% banked at run end`]);
       rows.push(['Power', s.powered ? 'POWERED' : 'NEEDS ELECTRIC (0.25/s)']);
-      if (up) rows.push(['Next level', `passive research +${(nextRate * eff).toFixed(2)}/s`]);
+      if (up) rows.push(['Next level', `passive research +${this._scaledRateText(nextRate, 2, eff)}/s`]);
     } else if (s.kind === 'diamondSwitch') {
       rows.push(['Switch', s.on ? 'ON · Diamond Doors active' : 'OFF · Diamond Doors inactive']);
       rows.push(['Effect', 'Every owned room door and connecting door becomes an unbreakable Diamond Door']);
@@ -1699,14 +1702,14 @@ export class UI {
     } else if (s.kind === 'generator') {
       const eff = Number(s.room?.efficiency) || 1;
       if (this.game.gladiator) {
-        rows.push(['Electric', `+${(s.generatorPowerAt() * eff).toFixed(1)} /s`]);
+        rows.push(['Electric', `+${this._scaledRateText(s.generatorPowerAt(), 1, eff)} /s`]);
         rows.push(['Quarter efficiency', `+${Math.round((eff - 1) * 100)}%`]);
         rows.push(['Role', 'Powers the Health Station, Ore Mining Station, Research Station and Academy']);
-        if (up) rows.push(['Next level', `electric ${(s.generatorPowerAt(s.level + 1) * eff).toFixed(1)}/s`]);
+        if (up) rows.push(['Next level', `electric ${this._scaledRateText(s.generatorPowerAt(s.level + 1), 1, eff)}/s`]);
       } else {
-        rows.push(['Electric', `+${s.generatorPowerAt().toFixed(1)} /s`]);
-        rows.push(['Scrap', `+${s.generatorScrapAt().toFixed(2)} /s`]);
-        if (up) rows.push(['Next level', `electric ${s.generatorPowerAt(s.level + 1).toFixed(1)}/s, scrap ${s.generatorScrapAt(s.level + 1).toFixed(2)}/s`]);
+        rows.push(['Electric', `+${rateText(s.generatorPowerAt(), 1)} /s`]);
+        rows.push(['Scrap', `+${rateText(s.generatorScrapAt(), 2)} /s`]);
+        if (up) rows.push(['Next level', `electric ${rateText(s.generatorPowerAt(s.level + 1), 1)}/s, scrap ${rateText(s.generatorScrapAt(s.level + 1), 2)}/s`]);
       }
     } else if (s.def.kind === 'income' && s.def.income) {
       rows.push(['Cash income', `+${fmt(s.incomeAt())} cash/s`]);
@@ -1720,15 +1723,14 @@ export class UI {
     let bulkLevels = 0;
     let bulkTotal = null;
     if (up && s.built && bulk !== 1) {
-      const limit = bulk === 'max' ? 1000 : Math.max(1, Number(bulk) || 1);
-      const total = { cash: 0, scrap: 0, gold: 0, power: 0 };
+      const limit = bulk === 'max' ? Infinity : Math.max(1, Number(bulk) || 1);
+      let total = { cash: 0, scrap: 0, gold: 0, power: 0 };
       for (let i = 0; i < limit; i++) {
         const c = doublingCost(s.def.upgrade, s.level + i);
         if (!c) break;
-        const next = { ...total };
-        for (const k of ['cash', 'scrap', 'gold', 'power']) if (c[k] !== undefined) next[k] = (next[k] || 0) + c[k];
+        const next = addCosts(total, c);
         if (!this.game.canAfford(next)) break;
-        for (const k of ['cash', 'scrap', 'gold', 'power']) total[k] = next[k] || 0;
+        total = next;
         bulkLevels++;
       }
       bulkTotal = total;
@@ -1748,14 +1750,15 @@ export class UI {
     });
     $('btn-struct-repair').disabled = !rep;
     const refundParts = [];
-    const cashRefund = Math.round((s.def.cost.cash || 0) * 0.5 * s.level);
-    const scrapRefund = Math.round((s.def.cost.scrap || 0) * 0.5 * s.level);
-    const powerRefund = Math.round((s.def.cost.power || 0) * 0.5 * s.level);
-    const oreRefund = Math.round((s.def.cost.ore || 0) * 0.5 * s.level);
-    if (cashRefund) refundParts.push(`${cashRefund} CASH`);
-    if (scrapRefund) refundParts.push(`${scrapRefund} SCRAP`);
-    if (oreRefund) refundParts.push(`${oreRefund} ORE`);
-    if (powerRefund) refundParts.push(`${powerRefund} ELECTRIC`);
+    const refund = (v) => toBig(v).mulNum(0.5).mulNum(s.level).round();
+    const cashRefund = refund(s.def.cost.cash || 0);
+    const scrapRefund = refund(s.def.cost.scrap || 0);
+    const powerRefund = refund(s.def.cost.power || 0);
+    const oreRefund = refund(s.def.cost.ore || 0);
+    if (cashRefund.sign > 0) refundParts.push(`${formatBig(cashRefund)} CASH`);
+    if (scrapRefund.sign > 0) refundParts.push(`${formatBig(scrapRefund)} SCRAP`);
+    if (oreRefund.sign > 0) refundParts.push(`${formatBig(oreRefund)} ORE`);
+    if (powerRefund.sign > 0) refundParts.push(`${formatBig(powerRefund)} ELECTRIC`);
     $('btn-struct-destroy').textContent = `SALVAGE +${refundParts.join(' · ')}`;
     const toggleBtn = $('btn-struct-toggle');
     if (toggleBtn) {
@@ -2530,13 +2533,9 @@ export class UI {
     try { return formatBig(Big.from(n ?? 0)); } catch { return '0'; }
   }
 
-  /** Full exact grouped digits for research, so it never looks stuck at 9Qa. */
+  /** Full exact research in words, so it never looks stuck at 9Qa or shows long zero runs. */
   _researchExact(n) {
-    try {
-      const b = Big.from(n ?? 0);
-      if (b.sign <= 0) return '0';
-      return b.floor().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    } catch { return '0'; }
+    try { return formatBigExactWords(n ?? 0); } catch { return '0'; }
   }
 
   _accountBoardHtml() {
@@ -2612,10 +2611,7 @@ export class UI {
   }
 
   _num(v) {
-    const n = Number(v) || 0;
-    if (n >= 1000000) return `${Number((n / 1000000).toFixed(n >= 10000000 ? 0 : 1))}m`;
-    if (n >= 10000) return fmt(n);
-    return Math.round(n).toLocaleString();
+    try { return formatBig(v ?? 0); } catch { return '0'; }
   }
 
   _buffLabel(b) {
@@ -2674,7 +2670,11 @@ export class UI {
     const baseTotal = ACADEMY_UPGRADES.reduce((sum, u) => sum + Math.max(0, Math.floor(Number(run.academyBase?.[u.id]) || 0)), 0);
     const keepOpen = prestigeLevel(save) >= ACADEMY_KEEP_PRESTIGE;
     const bal = $('academy-balance');
-    if (bal) bal.textContent = `${Math.floor(run.research || 0).toLocaleString()}`;
+    if (bal) {
+      const balText = this._researchExact(run.research);
+      bal.textContent = balText;
+      bal.closest('.academy-top')?.classList.toggle('long', balText.length > 24);
+    }
     const weapon = ALL_PLAYER_WEAPONS.find((w) => w.id === save.data?.selected?.weapon) || null;
     const stats = academyCharacterStats({ ...run, skillLevel: (id) => save.skillLevel(id) }, weapon);
     const p = this.game.state === 'playing' ? this.game.player : null;
@@ -2686,7 +2686,7 @@ export class UI {
       [weapon ? weapon.name.toUpperCase() : 'WEAPON DAMAGE', `+${Math.round((stats.damageMult - 1) * 100)}% · ${stats.weaponDamage.toFixed(1)} base hit`],
       ['FIRE RATE', `+${Math.round((stats.fireRateMult - 1) * 100)}% · weapon limits apply`],
       ['WEAPON RANGE', `+${Math.round((stats.rangeMult - 1) * 100)}%${stats.weaponRange ? ` · ${stats.weaponRange.toFixed(1)} m` : ''}`],
-      ['ACADEMY LEVEL', `${total} / ${ACADEMY_UPGRADES.reduce((sum, u) => sum + u.maxLevel, 0)} (this run)`],
+      ['ACADEMY LEVEL', `${total} (this run · no cap)`],
       ['PERMANENT BASE', keepOpen ? `${baseTotal} levels · kept from earlier runs` : 'Locked · opens at Prestige 3'],
       ['BONUSES APPLY', keepOpen ? 'Run levels + base · run levels join your base at run end' : 'This run only · resets on a new run']
     ];
@@ -2702,19 +2702,23 @@ export class UI {
       const card = document.createElement('button');
       const stateClass = info.maxed ? ' maxed' : info.locked ? ' locked' : info.canBuy ? ' can' : ' cant';
       card.className = `academy-card${stateClass}${isPending ? ' selected' : ''}`;
+      const researchBig = toBig(run.research).floor();
+      const costBig = toBig(info.cost);
+      const needBig = costBig.sub(researchBig);
+      const needText = needBig.sign > 0 ? this._researchExact(needBig) : '0';
       let status;
       if (info.maxed) status = 'MAX LEVEL';
       else if (info.locked) status = `LOCKED · ${info.lock?.reason || 'Requires another upgrade'}`;
-      else if (!info.afford) status = `NEED ${Math.max(0, info.cost - Math.floor(run.research || 0))} MORE RUN RESEARCH`;
+      else if (!info.afford) status = `NEED ${needText} MORE RUN RESEARCH`;
       else if (isPending) status = 'SELECTED · CONFIRM BELOW';
       else status = 'SELECT UPGRADE';
       card.innerHTML = `
-        <div class="academy-card-head"><span class="academy-icon">${u.icon}</span><b>${u.name}</b><span class="academy-lv">LV ${info.level} / ${u.maxLevel}${info.baseLevel ? ` · BASE ${info.baseLevel}` : ''}</span></div>
+        <div class="academy-card-head"><span class="academy-icon">${u.icon}</span><b>${u.name}</b><span class="academy-lv">LV ${info.level}${info.baseLevel ? ` · BASE ${info.baseLevel}` : ''}</span></div>
         <p>${u.desc}</p>
         <div class="academy-vals">
           <span><small>NOW</small><b>${info.currentValue}</b></span>
           <span><small>NEXT</small><b>${info.maxed ? 'MAX' : info.nextValue}</b></span>
-          <span><small>COST</small><b>${info.maxed ? '—' : `${info.cost} research`}</b></span>
+          <span><small>COST</small><b>${info.maxed ? '—' : `${formatBig(info.cost)} research`}</b></span>
         </div>
         <span class="academy-next">${info.maxed ? 'All levels bought.' : `Next: ${info.nextText}`}</span>
         <span class="academy-status">${status}</span>`;
@@ -2728,7 +2732,7 @@ export class UI {
         this.game.audio.play('click');
         this._academyPending = info.id;
         const msg = $('academy-msg');
-        if (msg) msg.textContent = info.canBuy ? 'Check the cost and press CONFIRM UPGRADE to spend run research.' : `You need ${Math.max(0, info.cost - Math.floor(run.research || 0))} more run research for ${u.name} LV ${info.level + 1}.`;
+        if (msg) msg.textContent = info.canBuy ? 'Check the cost and press CONFIRM UPGRADE to spend run research.' : `You need ${needText} more run research for ${u.name} LV ${info.level + 1}.`;
         this.renderAcademy();
       });
       list.appendChild(card);
@@ -2739,11 +2743,14 @@ export class UI {
     if (confirm && text && okBtn) {
       confirm.classList.toggle('hidden', !pending);
       if (pending) {
+        const haveBig = toBig(run.research).floor();
+        const needBig = toBig(pending.cost).sub(haveBig);
+        const needText = needBig.sign > 0 ? this._researchExact(needBig) : '0';
         text.textContent = pending.canBuy
-          ? `Spend ${pending.cost} research on ${pending.name} LV ${pending.level} → LV ${pending.level + 1}? Next benefit: ${pending.nextText}.`
-          : `${pending.name} LV ${pending.level + 1} costs ${pending.cost} run research. You have ${Math.floor(run.research || 0)}. Need ${Math.max(0, pending.cost - Math.floor(run.research || 0))} more run research.`;
+          ? `Spend ${formatBig(pending.cost)} research on ${pending.name} LV ${pending.level} → LV ${pending.level + 1}? Next benefit: ${pending.nextText}.`
+          : `${pending.name} LV ${pending.level + 1} costs ${formatBig(pending.cost)} run research. You have ${this._researchExact(haveBig)}. Need ${needText} more run research.`;
         okBtn.disabled = !pending.canBuy;
-        okBtn.textContent = pending.canBuy ? `CONFIRM · SPEND ${pending.cost} RESEARCH` : 'NOT ENOUGH RESEARCH';
+        okBtn.textContent = pending.canBuy ? `CONFIRM · SPEND ${formatBig(pending.cost)} RESEARCH` : 'NOT ENOUGH RESEARCH';
       }
     }
   }
@@ -2765,7 +2772,7 @@ export class UI {
     const keepMsg = prestigeLevel(save) >= ACADEMY_KEEP_PRESTIGE
       ? 'Added to your permanent base when the run ends.'
       : 'Lasts for this run only.';
-    const doneMsg = `${info.name} upgraded to LV ${info.level + 1}. Spent ${paid} run research. ${keepMsg}`;
+    const doneMsg = `${info.name} upgraded to LV ${info.level + 1}. Spent ${formatBig(paid)} run research. ${keepMsg}`;
     const msg = $('academy-msg');
     if (msg) msg.textContent = doneMsg;
     this.game.audio.play('build');
@@ -2809,11 +2816,9 @@ export class UI {
     if (s.upgradeSkill(b.id)) {
       s.save();
       this.game.audio.play('build');
-      this._skillMsg = `${b.name} upgraded to rank ${treeLvl(b.id)}/${SKILL_SLOTS}.`;
+      this._skillMsg = `${b.name} upgraded to rank ${treeLvl(b.id)}.`;
     } else {
-      this._skillMsg = treeLvl(b.id) >= SKILL_SLOTS
-        ? `${b.name} is already at max rank.`
-        : `Need ${SKILL_COST.toLocaleString()} research for the next rank.`;
+      this._skillMsg = `Need ${formatBig(SKILL_COST)} research for the next rank.`;
     }
     this.renderSkillTree();
     this.refreshMenuProfile();
@@ -2835,9 +2840,15 @@ export class UI {
     const COLW = Math.max(102, Math.min(162, Math.floor((avail - LEFT - 18) / cols)));
     const width = Math.max(avail, LEFT + cols * COLW + 18);
     const bandLabel = 26, headYOff = 62, nodesTop = 118, colTopOff = headYOff - 19;
-    const bandH = nodesTop + (SKILL_SLOTS - 1) * GAP + 50;
+    const lvlOf = (id) => (typeof s.skillTreeLevel === 'function' ? s.skillTreeLevel(id) : s.skillLevel(id));
+    // Show at least the 10 classic nodes; extra ranks extend the branch (display capped at 30 nodes).
+    const showNodes = (id) => Math.max(SKILL_SLOTS, Math.min(30, lvlOf(id) + 1));
+    const tierLayout = SKILL_TIERS.map((tier) => {
+      const nodes = Math.max(1, ...tier.ids.map(showNodes));
+      return { nodes, bandH: nodesTop + (nodes - 1) * GAP + 50 };
+    });
     const firstTierY = 150;
-    const height = firstTierY + SKILL_TIERS.length * bandH + 14;
+    const height = firstTierY + tierLayout.reduce((sum, t) => sum + t.bandH, 0) + 14;
     const rootX = HUBX;
     const canvas = document.createElement('div');
     canvas.className = 'skill-canvas';
@@ -2874,8 +2885,10 @@ export class UI {
     canvas.appendChild(core);
 
     let trunkFromY = ROOT_Y + 38;
+    let tierTop = firstTierY;
     SKILL_TIERS.forEach((tier, ti) => {
-      const ty = firstTierY + ti * bandH;
+      const ty = tierTop;
+      tierTop += tierLayout[ti].bandH;
       const hubY = ty + 16;
       const litTier = tier.ids.some((id) => s.skillLevel(id) > 0);
       // Root spine from the Survivor Core down through the tier hubs.
@@ -2906,15 +2919,16 @@ export class UI {
         const colX = LEFT + ci * COLW + COLW / 2;
         const headY = ty + headYOff;
         const startY = ty + nodesTop;
-        const lvl = typeof s.skillTreeLevel === 'function' ? s.skillTreeLevel(b.id) : s.skillLevel(b.id);
-        const maxed = lvl >= SKILL_SLOTS;
+        const lvl = lvlOf(b.id);
+        const branchNodes = showNodes(b.id);
+        const maxed = false;
         const selected = b.id === this._selectedSkill;
         // Bough from the tier hub to the branch crown; glows when ranks are owned.
         addPath(`M ${HUBX} ${hubY} C ${HUBX + 54} ${hubY}, ${colX - 44} ${headY - 10}, ${colX} ${headY - 8}`, `bough${lvl > 0 ? ' lit' : ''}`, lvl > 0);
         // Vein down the rank nodes, with the unlocked part glowing.
-        const endY = startY + (SKILL_SLOTS - 1) * GAP;
+        const endY = startY + (branchNodes - 1) * GAP;
         addPath(`M ${colX} ${headY + 42} L ${colX} ${endY + 18}`, 'branch-vein');
-        if (lvl > 0) addPath(`M ${colX} ${headY + 42} L ${colX} ${startY + (lvl - 1) * GAP}`, 'branch-vein lit', true);
+        if (lvl > 0) addPath(`M ${colX} ${headY + 42} L ${colX} ${startY + (Math.min(lvl, branchNodes) - 1) * GAP}`, 'branch-vein lit', true);
         // Secondary roots linking neighbouring boughs (the occult lattice).
         if (ci > 0) {
           const px = LEFT + (ci - 1) * COLW + COLW / 2;
@@ -2928,10 +2942,10 @@ export class UI {
         col.style.left = `${colX - COLW / 2 + 6}px`;
         col.style.top = `${ty + colTopOff}px`;
         col.style.width = `${COLW - 12}px`;
-        col.style.height = `${nodesTop + (SKILL_SLOTS - 1) * GAP + 28 - colTopOff}px`;
+        col.style.height = `${nodesTop + (branchNodes - 1) * GAP + 28 - colTopOff}px`;
         col.tabIndex = 0;
         col.setAttribute('role', 'group');
-        col.setAttribute('aria-label', `${b.name}: rank ${lvl} of ${SKILL_SLOTS}`);
+        col.setAttribute('aria-label', `${b.name}: rank ${lvl}`);
         const selectBranch = () => {
           if (this._selectedSkill === b.id) return;
           this._selectedSkill = b.id;
@@ -2942,17 +2956,17 @@ export class UI {
         head.type = 'button';
         head.className = 'skill-branch-head';
         head.title = `${b.name}: ${b.desc}`;
-        head.innerHTML = `<span class="skill-glyph">${SKILL_GLYPH[b.id] || '◆'}</span><span class="skill-name"><b>${esc(b.name)}</b><small>${lvl} / ${SKILL_SLOTS}</small></span>`;
+        head.innerHTML = `<span class="skill-glyph">${SKILL_GLYPH[b.id] || '◆'}</span><span class="skill-name"><b>${esc(b.name)}</b><small>${lvl} ranks</small></span>`;
         head.addEventListener('click', (ev) => { ev.stopPropagation(); selectBranch(); });
         col.appendChild(head);
-        for (let i = 0; i < SKILL_SLOTS; i++) {
+        for (let i = 0; i < branchNodes; i++) {
           const btn = document.createElement('button');
           btn.type = 'button';
           const state = i < lvl ? ' owned' : i === lvl ? ' next' : ' locked';
           btn.className = `skill-node${state}${maxed && i < lvl ? ' maxed-node' : ''}${selected && i === lvl && !maxed ? ' selected' : ''}`;
           btn.textContent = i < lvl ? '★' : i === lvl ? '+' : '·';
           btn.style.top = `${nodesTop - colTopOff - NODE / 2 + i * GAP}px`;
-          btn.title = i < lvl ? 'Unlocked' : i === lvl ? `Unlock rank ${i + 1} for ${SKILL_COST.toLocaleString()} research` : 'Unlock the earlier rank first';
+          btn.title = i < lvl ? 'Unlocked' : i === lvl ? `Unlock rank ${i + 1} for ${formatBig(SKILL_COST)} research` : 'Unlock the earlier rank first';
           btn.setAttribute('aria-label', `${b.name} rank ${i + 1}${i < lvl ? ' (unlocked)' : ''}`);
           if (i !== lvl) {
             btn.setAttribute('aria-disabled', 'true');
@@ -2985,36 +2999,37 @@ export class UI {
     const s = this.game.save;
     const tree = $('skill-tree');
     if (!tree) return;
-    const research = Math.floor(s.research || 0);
+    const researchBig = toBig(s.researchBig ?? s.research).floor();
+    const researchText = this._researchExact(researchBig);
     const echoes = s.echoes || 0;
     const total = s.skillSlotsTotal ? s.skillSlotsTotal() : 0;
     const baseTotal = s.skillBaseSlotsTotal ? s.skillBaseSlotsTotal() : 0;
     const bal = $('skill-balance');
-    if (bal) bal.textContent = `${research.toLocaleString()} research · ${echoes.toLocaleString()} echoes`;
-    $('skill-sub').textContent = `Research points: ${research.toLocaleString()} · Each rank costs ${SKILL_COST.toLocaleString()} research · ${total} / ${SKILL_TOTAL_SLOTS} ranks unlocked${baseTotal > 0 ? ` · permanent base +${baseTotal} ranks` : ''}`;
+    if (bal) bal.textContent = `${researchText} research · ${echoes.toLocaleString()} echoes`;
+    $('skill-sub').textContent = `Research points: ${researchText} · Each rank costs ${formatBig(SKILL_COST)} research · ${total} ranks unlocked (no cap)${baseTotal > 0 ? ` · permanent base +${baseTotal} ranks` : ''}`;
     this._renderSkillCanvas(tree, s);
     const detail = $('skill-detail');
     const selB = SKILL_BRANCHES.find((b) => b.id === this._selectedSkill) || SKILL_BRANCHES[0];
     if (detail && selB) {
       const lvl = typeof s.skillTreeLevel === 'function' ? s.skillTreeLevel(selB.id) : s.skillLevel(selB.id);
       const baseLvl = typeof s.skillBaseLevel === 'function' ? s.skillBaseLevel(selB.id) : 0;
-      const maxed = lvl >= SKILL_SLOTS;
       const can = s.canUpgradeSkill(selB.id);
-      const missing = Math.max(0, SKILL_COST - research);
-      const nextRank = Math.min(SKILL_SLOTS, lvl + 1);
-      const reqText = maxed ? 'All ranks unlocked.' : lvl > 0 ? `Rank ${lvl} unlocked. Rank ${nextRank} is next.` : 'No earlier rank needed.';
-      const confirmLabel = maxed ? 'MAX RANK REACHED' : can ? `CONFIRM RANK ${nextRank} · ${SKILL_COST.toLocaleString()} RESEARCH` : `NEED ${missing.toLocaleString()} MORE RESEARCH`;
+      const needBig = toBig(SKILL_COST).sub(researchBig);
+      const missingText = needBig.sign > 0 ? this._researchExact(needBig) : '0';
+      const nextRank = lvl + 1;
+      const reqText = lvl > 0 ? `Rank ${lvl} unlocked. Rank ${nextRank} is next.` : 'No earlier rank needed.';
+      const confirmLabel = can ? `CONFIRM RANK ${nextRank} · ${formatBig(SKILL_COST)} RESEARCH` : `NEED ${missingText} MORE RESEARCH`;
       detail.innerHTML = `
         <div class="skill-detail-glyph">${SKILL_GLYPH[selB.id] || '◆'}</div>
         <h3 class="skill-detail-name"><em>${selB.icon}</em> ${esc(selB.name)}</h3>
         <p class="skill-detail-desc">${esc(selB.desc)}</p>
         <div class="skill-detail-rule" aria-hidden="true"></div>
-        <div class="skill-stat-row"><span>CURRENT RANK</span><b class="gold">${lvl} / ${SKILL_SLOTS}</b></div>
+        <div class="skill-stat-row"><span>CURRENT RANK</span><b class="gold">${lvl}</b></div>
         <div class="skill-stat-row"><span>PERMANENT BASE · PRESTIGE ${SKILL_KEEP_PRESTIGE}+</span><b class="gold">+${baseLvl} ranks</b></div>
-        <div class="skill-stat-row"><span>MAXIMUM RANK</span><b>${SKILL_SLOTS}</b></div>
-        <div class="skill-stat-row"><span>UPGRADE COST</span><b class="gold">${SKILL_COST.toLocaleString()} research</b></div>
+        <div class="skill-stat-row"><span>MAXIMUM RANK</span><b>No limit</b></div>
+        <div class="skill-stat-row"><span>UPGRADE COST</span><b class="gold">${formatBig(SKILL_COST)} research</b></div>
         <div class="skill-stat-row"><span>REQUIREMENTS</span><b>${reqText}</b></div>
-        <button type="button" class="skill-confirm${can ? '' : ' cant'}${maxed ? ' maxed' : ''}" ${maxed ? 'disabled' : ''}>${confirmLabel}</button>
+        <button type="button" class="skill-confirm${can ? '' : ' cant'}">${confirmLabel}</button>
         <p class="skill-detail-note">Confirming spends research through the existing skill upgrade system. Each rank is saved at once.</p>`;
       detail.querySelector('.skill-confirm')?.addEventListener('click', () => this._upgradeSkillBranch(selB));
     }
@@ -3089,7 +3104,8 @@ export class UI {
     if (!wrap) return;
     const s = this.game.save;
     const echoes = s.echoes || 0;
-    const research = Math.floor(s.research || 0);
+    const researchBig = toBig(s.researchBig ?? s.data?.currency?.research ?? s.research).floor();
+    const research = researchBig.toNumber();
     const categories = SHOP_CATEGORIES.filter((c) => SHOP_ITEMS.some((it) => it.category === c.id));
     if (prestigeLevel(s) >= 1) {
       categories.unshift({
@@ -3114,7 +3130,7 @@ export class UI {
     conv.className = 'research-convert';
     const convText = document.createElement('p');
     convText.className = 'muted small';
-    convText.textContent = `Convert research to echoes: ${RESEARCH_PER_ECHO.toLocaleString()} research = 1 echo. You have ${research.toLocaleString()} research.`;
+    convText.textContent = `Convert research to echoes: ${formatBig(RESEARCH_PER_ECHO)} research = one echo. You have ${this._researchExact(researchBig)} research.`;
     const convRow = document.createElement('div');
     convRow.className = 'research-convert-row';
     const input = document.createElement('input');
@@ -3122,15 +3138,15 @@ export class UI {
     input.min = String(RESEARCH_PER_ECHO);
     input.step = String(RESEARCH_PER_ECHO);
     input.placeholder = String(RESEARCH_PER_ECHO * 10);
-    input.value = String(Math.min(research, RESEARCH_PER_ECHO * 10));
+    input.value = String(Math.min(Number.isFinite(research) ? research : RESEARCH_PER_ECHO * 10, RESEARCH_PER_ECHO * 10));
     input.setAttribute('aria-label', 'Research to convert');
     const btn = document.createElement('button');
     btn.className = 'primary';
     btn.textContent = 'CONVERT';
-    btn.disabled = research < RESEARCH_PER_ECHO;
+    btn.disabled = researchBig.cmp(RESEARCH_PER_ECHO) < 0;
     const btnAll = document.createElement('button');
     btnAll.textContent = 'CONVERT ALL';
-    btnAll.disabled = research < RESEARCH_PER_ECHO;
+    btnAll.disabled = researchBig.cmp(RESEARCH_PER_ECHO) < 0;
     const doConvert = (amount) => {
       const gain = s.convertResearchToEchoes(amount);
       if (gain > 0) {
@@ -3326,7 +3342,7 @@ export class UI {
       <div><small>BASE DAMAGE · P6+</small><b>+${moneyPct}%</b></div>
       <div><small>MONEY GAIN · P6+</small><b>+${moneyPct}%</b></div>
       <div><small>WAYNE</small><b>${waynePct}% stats · +${moneyPct}% money</b></div>
-      <div><small>NEXT COST</small><b>${PRESTIGE_COST.toLocaleString()} research</b></div>`;
+      <div><small>NEXT COST</small><b>${formatBig(PRESTIGE_COST)} research</b></div>`;
     panel.appendChild(summary);
 
     const ritual = document.createElement('div');
@@ -3334,7 +3350,7 @@ export class UI {
     ritual.innerHTML = `
       <div>
         <h4>PRESTIGE RITUAL</h4>
-        <p>Cost: ${PRESTIGE_COST.toLocaleString()} research. You have ${research.toLocaleString()} research and ${echoes.toLocaleString()} echoes.</p>
+        <p>Cost: ${formatBig(PRESTIGE_COST)} research. You have ${this._researchExact(toBig(s.researchBig ?? s.data?.currency?.research ?? research))} research and ${echoes.toLocaleString()} echoes.</p>
         ${nextIsExtra
           ? '<p>Next reward: <b>Prestige 6+ bonus</b> — +10% store item base stats, +10% character base stats, +10% base damage, +10% cash, gold, electric and scrap gain, and 100% of unspent run research kept at run end. Wayne loses 10% base stats and damage but gains +10% money gain.</p>'
           : `<p>Next reward: <b>${esc(next.ability.name)}</b> (Mythic ability), <b>${esc(next.weapon.name)}</b> (Mythic weapon) and <b>${esc(next.turret.name)}</b> (Mythic turret).</p>`}
@@ -3457,8 +3473,8 @@ export class UI {
   openPrestigePanel(message = '') {
     const s = this.game.save;
     const level = prestigeLevel(s);
-    const research = Math.floor(s.research || 0);
-    const can = s.canPrestige ? s.canPrestige() : research >= PRESTIGE_COST;
+    const researchBig = toBig(s.researchBig ?? s.data?.currency?.research ?? s.research).floor();
+    const can = s.canPrestige ? s.canPrestige() : researchBig.cmp(PRESTIGE_COST) >= 0;
     const armed = Boolean(this._prestigeArmed) && can;
     const nextLevel = level + 1;
     const next = mythicSetForPrestige(nextLevel);
@@ -3472,21 +3488,22 @@ export class UI {
     const wayneLoss = Math.min(90, level * 10);
     const skillTreeTotal = s.skillSlotsTotal ? s.skillSlotsTotal() : 0;
     const skillBaseTotal = s.skillBaseSlotsTotal ? s.skillBaseSlotsTotal() : 0;
-    const missing = Math.max(0, PRESTIGE_COST - research);
+    const missingBig = toBig(PRESTIGE_COST).sub(researchBig);
+    const missingText = missingBig.sign > 0 ? formatBigExactWords(missingBig) : '0';
     const label = !can
-      ? `NEED ${missing.toLocaleString()} MORE RESEARCH`
-      : armed ? 'CONFIRM PRESTIGE — RESET ALL PROGRESS' : `PRESTIGE NOW · SPEND ${PRESTIGE_COST.toLocaleString()} RESEARCH`;
+      ? `NEED ${missingText} MORE RESEARCH`
+      : armed ? 'CONFIRM PRESTIGE — RESET ALL PROGRESS' : `PRESTIGE NOW · SPEND ${formatBig(PRESTIGE_COST)} RESEARCH`;
     const html = `
       <div class="stats-list">
         <div class="row"><span>Prestige level</span><b>${level}</b></div>
-        <div class="row"><span>Research</span><b>${research.toLocaleString()} / ${PRESTIGE_COST.toLocaleString()}</b></div>
+        <div class="row"><span>Research</span><b>${this._researchExact(researchBig)} / ${formatBig(PRESTIGE_COST)}</b></div>
         <div class="row"><span>Store item base stats</span><b>+10% per prestige (now +${shopPct}%)</b></div>
         <div class="row"><span>Character stats and perks (not movement speed)</span><b>+10% per prestige (now +${level * 10}%)</b></div>
         <div class="row"><span>Base damage · Prestige 6+</span><b>+10% per prestige (now +${moneyPct}%)</b></div>
         <div class="row"><span>Cash, gold, electric and scrap gain · Prestige 6+</span><b>+10% per prestige (now +${moneyPct}%)</b></div>
         <div class="row"><span>Run research kept · Prestige ${RESEARCH_FULL_KEEP_PRESTIGE}+</span><b>${researchKeepPct}% at run end</b></div>
         <div class="row"><span>Wayne</span><b>-10% stats and damage per prestige (now -${wayneLoss}%) · +${moneyPct}% money gain</b></div>
-        <div class="row"><span>Skill tree · Prestige ${SKILL_KEEP_PRESTIGE}+</span><b>${skillTreeTotal} / ${SKILL_TOTAL_SLOTS} ranks this cycle · permanent base +${skillBaseTotal} ranks</b></div>
+        <div class="row"><span>Skill tree · Prestige ${SKILL_KEEP_PRESTIGE}+</span><b>${skillTreeTotal} ranks this cycle (no cap) · permanent base +${skillBaseTotal} ranks</b></div>
       </div>
       <h4>NEXT PRESTIGE REWARD</h4>
       <p>${esc(nextReward)}. This unlocks automatically. Each prestige adds +10% to store item base stats, character stats and perks, and ability mastery. Prestige does not change movement speed. From Prestige 6, each prestige also adds +10% base damage and +10% cash, gold, electric and scrap gain, and 100% of unspent run research is kept at run end; no new mythic set unlocks. Wayne loses 10% stats and damage instead, but gets the money bonus.</p>
@@ -3634,7 +3651,7 @@ export class UI {
         <div class="row"><span>Monsters killed</span><b>${st.kills || 0}</b></div>
         <div class="row"><span>Structures built</span><b>${st.built || 0}</b></div>
         <div class="row"><span>Structure upgrades</span><b>${st.upgrades || 0}</b></div>
-        <div class="row"><span>Research banked</span><b>${Math.round(st.researchEarned || 0).toLocaleString()}</b></div>
+        <div class="row"><span>Research banked</span><b>${formatBig(st.researchEarned || 0)}</b></div>
         <div class="row"><span>Achievement buffs</span><b>${s.achievementBuffs().length} active</b></div>
         <div class="row"><span>Scrap collected</span><b>${st.scraps || 0}</b></div>
         <div class="row"><span>Achievements</span><b>${achCount} / ${ACHIEVEMENTS.length}</b></div>

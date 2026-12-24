@@ -23,9 +23,9 @@ import { TILE } from '../core/Assets.js';
 import { applyControlLayout } from '../core/ControlLayout.js';
 import { SURVIVOR_ABILITY_INFO, SKILL_ABILITY_IDS, SHOP_ABILITY_IDS, MYTHIC_ABILITY_IDS } from '../core/SkillTree.js';
 import { prestigeLevel, prestigeDurationMult, prestigeCooldownMult, prestigeCharMult, prestigeMythicMult, prestigeShopMult, prestigeMoneyMult } from '../core/Prestige.js';
-import { clamp, damp, dist, lerp } from '../core/utils.js';
+import { clamp, damp, dist, lerp, addCosts, bigToPlain, toBig, scaleBig, rateText } from '../core/utils.js';
 import { Wallet } from './Wallet.js';
-import { Big } from './BigNum.js';
+import { Big, formatBig } from './BigNum.js';
 import { currencyMultiplier, multiplierBreakdown, multiplierLabel, CURRENCY_RESOURCE_KEYS, productionDoublers } from './Multipliers.js';
 import { recordLocalRun } from './LocalLeaderboard.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
@@ -107,6 +107,12 @@ function utcWeekInfo(now = new Date()) {
   const start = Date.UTC(year, 0, 1);
   const week = Math.ceil((((d.getTime() - start) / 86400000) + 1) / 7);
   return { year, week, label: `${year}-W${String(week).padStart(2, '0')}`, slot: year * 53 + week };
+}
+
+/** Exact Big view of one run resource for plain objects and Wallet alike. */
+function bigOfResource(resources, key) {
+  if (resources?.getBig) return resources.getBig(key);
+  return toBig(resources?.[key]);
 }
 
 export class Game {
@@ -628,14 +634,14 @@ export class Game {
     if (this.mode === 'solo' && !this.gladiator && !expMode && !c6Unlocked) {
       const carry = this.save?.carryCurrency?.();
       if (carry) {
-        let kept = 0;
+        let kept = Big.zero;
         for (const k of ['cash', 'scrap', 'power', 'gold']) {
-          const v = Math.max(0, Math.floor(Number(carry[k]) || 0));
-          if (!v) continue;
+          const v = toBig(carry[k]).floor();
+          if (v.isZero()) continue;
           this.resources.add(k, v);
-          kept += v;
+          kept = kept.add(v);
         }
-        if (kept > 0) this.ui?.toast?.(`Bank kept ${Math.round(carry.pct * 100)}% of your last run.`, 'good');
+        if (kept.sign > 0) this.ui?.toast?.(`Bank kept ${Math.round(carry.pct * 100)}% of your last run.`, 'good');
       }
     }
     // Cursed difficulty tiers reduce starting resources.
@@ -1713,10 +1719,10 @@ export class Game {
       if (this.resources) this.resources.set('research', 0);
       const resArr = Array.isArray(state.res) ? state.res : [];
       s.setLastRun({
-        cash: Number(resArr[0] ?? state.cash) || 0,
-        scrap: Number(resArr[1] ?? state.scrap) || 0,
-        power: Number(resArr[2] ?? state.power) || 0,
-        gold: Number(resArr[3] ?? state.gold) || 0
+        cash: resArr[0] ?? state.cash ?? 0,
+        scrap: resArr[1] ?? state.scrap ?? 0,
+        power: resArr[2] ?? state.power ?? 0,
+        gold: resArr[3] ?? state.gold ?? 0
       });
       s.addStat('matches');
       s.addStat(win ? 'wins' : 'losses');
@@ -2003,10 +2009,10 @@ export class Game {
     }
     this.syncAccountProgress?.();
     if (this.state === 'playing' || this.state === 'ending' || this.coopGuest) {
-      const raw = Math.floor(Math.max(0, Number(this.resources?.research) || 0));
+      const raw = (typeof this._runResearchBig === 'function' ? this._runResearchBig() : toBig(this.resources?.research ?? 0)).floor();
       const banked = this.bankRunResearch();
       const keptAcademy = this.keepAcademyBase();
-      if (raw > 0 && banked > 0) this.ui?.toast?.(`+${banked} research banked.`, 'good');
+      if (raw.sign > 0 && banked > 0) this.ui?.toast?.(`+${banked} research banked.`, 'good');
       if (keptAcademy > 0) this.ui?.toast?.(`+${keptAcademy} Academy levels kept as permanent base.`, 'good');
     }
     if (this.online?.inRoom && (this.online.isHost || this.coopGuest)) this.online.leaveRoom();
@@ -2865,8 +2871,11 @@ export class Game {
    */
   addResource(key, amount) {
     if (!this.resources) return 0;
-    let gain = Number(amount) || 0;
-    if (gain > 0) gain *= (this.resourceGainMult?.(key) ?? 1);
+    // Exact Big gain keeps every digit and keeps stacking past 9Qa, Googol and beyond.
+    const baseGain = toBig(amount);
+    if (baseGain.sign <= 0) return 0;
+    const mult = Number(this.resourceGainMult?.(key) ?? 1);
+    const gain = Number.isFinite(mult) ? baseGain.mulNum(mult) : baseGain;
     // Shared resources have no cap: values keep building past Googol with exact Big numbers.
     // Gladiator ore still respects the room storage limit.
     const oreCap = key === 'ore' && this.gladiator ? this.playerRoom?.storage : null;
@@ -2877,12 +2886,17 @@ export class Game {
       const d = deltaBig.toNumber();
       delta = Number.isFinite(d) ? d : 0;
     } else {
-      const cur = Number(this.resources[key]) || 0;
-      let next = Math.max(0, cur + (Number.isFinite(gain) ? gain : 0));
-      if (oreCap) next = Math.min(oreCap, next);
-      this.resources[key] = next;
-      delta = next - cur;
-      try { deltaBig = Big.from(delta); } catch { deltaBig = Big.zero; }
+      const curBig = toBig(this.resources[key]);
+      let next = curBig.add(gain);
+      if (oreCap) {
+        const cap = Big.from(oreCap);
+        if (next.cmp(cap) > 0) next = cap;
+      }
+      deltaBig = next.sub(curBig);
+      const nextNum = next.toNumber();
+      this.resources[key] = Number.isFinite(nextNum) ? nextNum : next.toStorage();
+      delta = deltaBig.toNumber();
+      if (!Number.isFinite(delta)) delta = 0;
     }
     if (delta > 0 || deltaBig.sign > 0) {
       if (key === 'cash') this.save?.addStat?.('cashEarned', delta);
@@ -2899,35 +2913,39 @@ export class Game {
       }
     }
     if (key === 'research' && this.gladiator && this.save?.data?.gladiator) {
-      this.save.data.gladiator.pendingResearch = Math.floor(this.resources.research || 0);
+      this.save.data.gladiator.pendingResearch = bigToPlain((typeof this._runResearchBig === 'function' ? this._runResearchBig() : toBig(this.resources?.research ?? 0)).floor());
       this.save.markDirty?.();
     }
     return delta;
   }
 
-  canAfford(cost) {
-    if (this.resources instanceof Wallet) {
-      return this.resources.hasAtLeast('cash', cost.cash || 0)
-        && this.resources.hasAtLeast('scrap', cost.scrap || 0)
-        && this.resources.hasAtLeast('power', cost.power || 0)
-        && this.resources.hasAtLeast('ore', cost.ore || 0)
-        && this.resources.hasAtLeast('gold', cost.gold || 0);
-    }
-    return this.resources.cash >= (cost.cash || 0)
-      && this.resources.scrap >= (cost.scrap || 0)
-      && this.resources.power >= (cost.power || 0)
-      && (this.resources.gold || 0) >= (cost.gold || 0);
+  _resBig(key) {
+    if (this.resources?.getBig) return this.resources.getBig(key);
+    return toBig(this.resources?.[key]);
   }
 
-  spend(cost) {
+  _bigRes(key) {
+    if (typeof this._resBig === 'function') return this._resBig(key);
+    if (this.resources?.getBig) return this.resources.getBig(key);
+    return toBig(this.resources?.[key]);
+  }
+
+  canAfford(cost) {
+    const has = (key) => bigOfResource(this.resources, key).cmp(toBig(cost?.[key] ?? 0)) >= 0;
+    return has('cash') && has('scrap') && has('power') && has('ore') && has('gold');
+  }
+
+  spend(cost, quiet = false) {
     if (!this.canAfford(cost)) {
-      const need = [];
-      if ((cost.cash || 0) > this.resources.cash) need.push(`${Math.ceil((cost.cash || 0) - this.resources.cash)} more cash`);
-      if ((cost.scrap || 0) > this.resources.scrap) need.push(`${Math.ceil((cost.scrap || 0) - this.resources.scrap)} more scrap`);
-      if ((cost.power || 0) > this.resources.power) need.push(`${Math.ceil((cost.power || 0) - this.resources.power)} more electric`);
-      if ((cost.ore || 0) > (this.resources.ore || 0)) need.push(`${Math.ceil((cost.ore || 0) - (this.resources.ore || 0))} more ore`);
-      if ((cost.gold || 0) > (this.resources.gold || 0)) need.push(`${Math.ceil((cost.gold || 0) - (this.resources.gold || 0))} more gold`);
-      this.ui.toast(`Need ${need.join(' and ')}.`, 'bad');
+      if (!quiet) {
+        const need = [];
+        const miss = (key, label) => {
+          const d = toBig(cost?.[key] ?? 0).sub(bigOfResource(this.resources, key));
+          if (d.sign > 0) need.push(`${formatBig(d)} more ${label}`);
+        };
+        miss('cash', 'cash'); miss('scrap', 'scrap'); miss('power', 'electric'); miss('ore', 'ore'); miss('gold', 'gold');
+        this.ui.toast(`Need ${need.join(' and ')}.`, 'bad');
+      }
       return false;
     }
     if (this.resources instanceof Wallet) {
@@ -2938,11 +2956,12 @@ export class Game {
       if (cost.gold) this.resources.sub('gold', cost.gold);
       return true;
     }
-    this.resources.cash -= cost.cash || 0;
-    this.resources.scrap -= cost.scrap || 0;
-    this.resources.power -= cost.power || 0;
-    if (cost.ore) this.resources.ore = Math.max(0, (this.resources.ore || 0) - cost.ore);
-    if (this.resources.gold !== undefined) this.resources.gold -= cost.gold || 0;
+    for (const key of ['cash', 'scrap', 'power', 'ore', 'gold']) {
+      if (!cost[key]) continue;
+      const next = bigOfResource(this.resources, key).sub(toBig(cost[key]));
+      const num = next.toNumber();
+      this.resources[key] = Number.isFinite(num) && Math.abs(num) <= Number.MAX_SAFE_INTEGER ? num : next.toStorage();
+    }
     return true;
   }
 
@@ -3515,12 +3534,12 @@ export class Game {
     if (!s || s.dead) return;
     if (!s.built) { this.ui.toast('Wait until it is built.', 'bad'); return; }
     if (!s.upgradeCost) return;
-    const maxTries = amount === 'max' ? 1000 : Math.max(1, Math.min(1000, Math.floor(Number(amount) || 1)));
+    const maxTries = amount === 'max' ? Infinity : Math.max(1, Math.floor(Number(amount) || 1));
     let done = 0;
     for (let i = 0; i < maxTries; i++) {
       if (s.dead || !s.built) break;
       const cost = s.upgradeCost;
-      if (!cost || !this.spend(cost)) break;
+      if (!cost || !this.spend(cost, true)) break;
       if (!s.upgrade(true)) break;
       done++;
     }
@@ -4499,13 +4518,15 @@ export class Game {
     const has = (k) => built.some((s) => s.kind === k);
     const generators = built.filter((s) => s.kind === 'generator');
     const theo = this.player.def.id === 'theo' ? 1.2 : 1;
-    const powerRate = generators.reduce((a, s) => a + s.generatorPowerAt(), 0) * theo;
+    let powerRate = Big.zero;
+    for (const s of generators) powerRate = powerRate.add(toBig(s.generatorPowerAt()));
+    powerRate = powerRate.mulNum(theo);
     const secBehavior = (s) => s.def?.behavior || s.kind;
     const usesPower = built.some((s) => isTurretKind(s.kind) || ['electricTrap', 'flameTrap'].includes(secBehavior(s)) || ['camera', 'thermalCamera', 'motionSensor', 'radarSensor', 'strobeLight', 'repairStation', 'medStation'].includes(secBehavior(s)));
     const hasDefense = built.some((s) => isTurretKind(s.kind) || isTrapKind(s.kind) || ['barricade', 'motionSensor', 'radarSensor', 'strobeLight', 'alarm'].includes(secBehavior(s)));
     const ores = ['copperOre', 'silverOre', 'goldOre', 'crystalOre'];
     if (this.phase === 'prep') {
-      if (usesPower && powerRate <= 0) {
+      if (usesPower && powerRate.sign <= 0) {
         const gc = STRUCTURES.generator.cost;
         return this.resources.cash >= gc.cash
           ? 'Your defenses need electric. Open BUILD (B) and build a Generator.'
@@ -4515,17 +4536,17 @@ export class Game {
       const owned = ores.some(has);
       const affordableOre = ores.find((k) => !this.bannedBuilds.has(k) && this.resources.power >= STRUCTURES[k].cost.power);
       if (!owned && affordableOre) {
-        return `You have ${Math.floor(this.resources.power)} electric. Build ${STRUCTURES[affordableOre].name} (B) to turn electric into cash.`;
+        return `You have ${formatBig(this._resBig('power'))} electric. Build ${STRUCTURES[affordableOre].name} (B) to turn electric into cash.`;
       }
       const nextOre = ores.find((k) => !this.bannedBuilds.has(k) && !has(k));
-      if (powerRate > 0 && nextOre && this.timer > 12) {
-        return `Ores cost electric: ${STRUCTURES[nextOre].name} needs ${STRUCTURES[nextOre].cost.power}. You have ${Math.floor(this.resources.power)}.`;
+      if (powerRate.sign > 0 && nextOre && this.timer > 12) {
+        return `Ores cost electric: ${STRUCTURES[nextOre].name} needs ${STRUCTURES[nextOre].cost.power}. You have ${formatBig(this._resBig('power'))}.`;
       }
-      if (!powerRate && !usesPower && this.timer > 20) return 'Generators make +8 electric/s and +0.5 scrap/s. Build one (B) for turrets and ores';
+      if (powerRate.sign <= 0 && !usesPower && this.timer > 20) return 'Generators make +8 electric/s and +0.5 scrap/s. Build one (B) for turrets and ores';
       if (this.timer > 25) return 'Stand at your bed and press USE to sleep for cash';
       return `Night falls in ${Math.ceil(this.timer)} s. Hold your door.`;
     }
-    if (usesPower && powerRate <= 0) return 'Your defenses have no electric. Build a Generator (B).';
+    if (usesPower && powerRate.sign <= 0) return 'Your defenses have no electric. Build a Generator (B).';
     if (room.door.hp < room.door.maxHp) return 'Your door is damaged. Press REPAIR or USE at the door';
     return `Survive until dawn: ${Math.ceil(this.timer)} s`;
   }
@@ -4779,14 +4800,14 @@ export class Game {
       gs.structures = (room.structures || []).filter((x) => x && !x.dead && x.kind !== 'computerStation').map((x) => ({
         kind: x.kind, slot: room.slots.indexOf(x.slot), level: x.level, built: Boolean(x.built)
       })).filter((x) => x.slot >= 0);
-      let cap = 0;
+      let cap = Big.zero;
       for (const x of room.structures || []) {
-        if (x && !x.dead && x.built && x.kind === 'generator' && x.generatorPowerAt) cap += x.generatorPowerAt(x.level);
+        if (x && !x.dead && x.built && x.kind === 'generator' && x.generatorPowerAt) cap = cap.add(toBig(x.generatorPowerAt(x.level)));
       }
-      gs.generatorCapacity = Math.round(cap);
+      gs.generatorCapacity = bigToPlain(cap.round());
     }
     gs.ore = Math.max(0, Math.floor(Number(this.resources?.ore) || 0));
-    gs.pendingResearch = Math.max(0, Math.floor(Number(this.resources?.research) || 0));
+    gs.pendingResearch = bigToPlain((typeof this._runResearchBig === 'function' ? this._runResearchBig() : toBig(this.resources?.research ?? 0)).floor());
     gs.enemyRoomTier = Math.max(1, Math.min(4, Math.max(Number(gs.enemyRoomTier) || 1, gladiatorEnemyRoomTier(this.night || 1))));
     gs.records = gs.records || { standard: { bestWave: 0, kills: 0, cashEarned: 0, runs: 0, wins: 0 }, endless: { bestWave: 0, kills: 0, cashEarned: 0, runs: 0, wins: 0 } };
     const cleared = Math.max(0, Math.floor(Number(this.matchStats?.nights) || 0));
@@ -4966,7 +4987,7 @@ export class Game {
     return {
       academyLevels: this.academyLevels,
       academyBase: this.academyBase,
-      research: Math.floor(Number(this.resources?.research) || 0)
+      research: bigToPlain(this._runResearchBig().floor())
     };
   }
 
@@ -5070,10 +5091,9 @@ export class Game {
       return { label: `Heal ${Math.floor(Math.min(missing, s.charge))} HP`, hint: `Health Station charge: ${Math.floor(s.charge)} / ${Math.floor(s.healthCapAt())}.` };
     }
     if (s.kind === 'researchStation' && this.gladiator) {
-      const amt = Math.floor(s.researchStore || 0);
-      const cap = s.researchStorageAt();
-      if (amt >= 1) return { label: `Collect ${amt} research`, hint: `Research store: ${amt} / ${cap}.` };
-      return { label: s.powered ? 'Research in progress…' : 'Research Station needs electric', hint: `Research store: ${amt} / ${cap}. ${s.powered ? '' : 'Needs electric.'}` };
+      const amt = toBig(s.researchStore).floor();
+      if (amt.cmp(1) >= 0) return { label: `Collect ${formatBig(amt)} research`, hint: `Research store: ${formatBig(amt)}. No storage cap.` };
+      return { label: s.powered ? 'Research in progress…' : 'Research Station needs electric', hint: `Research store: ${formatBig(amt)}. No storage cap. ${s.powered ? '' : 'Needs electric.'}` };
     }
     return null;
   }
@@ -5086,14 +5106,15 @@ export class Game {
     if (s.kind === 'computerStation') { this.useSecretComputer(s); return true; }
     if (s.kind === 'healthStation') { this.useHealthStation(s); return true; }
     if (s.kind === 'researchStation' && this.gladiator) {
-      const amt = Math.floor(s.researchStore || 0);
-      if (amt < 1) { this.ui.toast(s.powered ? 'The Research Station has no research stored yet.' : 'Research Station needs electric to work.', 'bad'); return true; }
-      s.researchStore = Math.max(0, (s.researchStore || 0) - amt);
+      const store = toBig(s.researchStore);
+      const amt = store.floor();
+      if (amt.cmp(1) < 0) { this.ui.toast(s.powered ? 'The Research Station has no research stored yet.' : 'Research Station needs electric to work.', 'bad'); return true; }
+      s.researchStore = store.sub(amt);
       const added = Math.max(0, this.addResource('research', amt));
       this.gladiator.researchEarned += added;
       this.audio.play('cash', { volume: 0.6 });
       this.effects.spawnBurst(p.x, 1.0, p.z, '#b8a0ff', 10, 1.6);
-      this.ui.toast(`+${added} research collected. Run total: ${Math.floor(this.resources.research || 0)}.`, 'good');
+      this.ui.toast(`+${formatBig(amt)} research collected. Run total: ${formatBig(this._runResearchBig())}.`, 'good');
       this._saveGladiatorProgress();
       return true;
     }
@@ -5506,9 +5527,9 @@ export class Game {
         kills: g.kills || 0, waveKills: g.waveKills || 0,
         best: g.variant === 'standard' ? (gs.standardBest || 0) : (gs.endlessBest || 0),
         highest: gs.highestWave || 0, roomLevel: rd.level, roomName: rd.name,
-        ore: Math.floor(this.resources?.ore || 0), storage: this.playerRoom?.storage || 80,
-        research: Math.floor(this.resources?.research || 0), cashEarned: Math.round(g.cashEarned || 0),
-        researchEarned: Math.round(g.researchEarned || 0), oreEarned: Math.round(g.oreEarned || 0),
+        ore: this._resText('ore'), storage: this.playerRoom?.storage || 80,
+        research: this._resText('research'), cashEarned: g.cashEarned || 0,
+        researchEarned: g.researchEarned || 0, oreEarned: g.oreEarned || 0,
         bonus: g.bonus || null, inArena: Boolean(actor && this.world.isInArena(actor.x, actor.z)),
         enemyTier: this.world?._enemyTier !== undefined ? this.world._enemyTier + 1 : 1
       };
@@ -7471,10 +7492,10 @@ export class Game {
       keptAcademy = this.keepAcademyBase();
       if (!isGladiator) {
         s.setLastRun({
-          cash: Math.round(this.resources?.cash || 0),
-          scrap: Math.round(this.resources?.scrap || 0),
-          power: Math.round(this.resources?.power || 0),
-          gold: Math.round(this.resources?.gold || 0)
+          cash: this._resBig('cash').round(),
+          scrap: this._resBig('scrap').round(),
+          power: this._resBig('power').round(),
+          gold: this._resBig('gold').round()
         });
       }
     }

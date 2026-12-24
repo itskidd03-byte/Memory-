@@ -1,5 +1,5 @@
 /** Small math and helper utilities used across the game. */
-import { formatBig } from './BigNum.js';
+import { Big, formatBig } from './BigNum.js';
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -12,14 +12,69 @@ export const dist2 = (ax, az, bx, bz) => (ax - bx) * (ax - bx) + (az - bz) * (az
 export const dist = (ax, az, bx, bz) => Math.sqrt(dist2(ax, az, bx, bz));
 export const angleTo = (ax, az, bx, bz) => Math.atan2(bx - ax, bz - az);
 
+/** Lossless non-negative Big value for a number, string or Big. */
+export function toBig(v) {
+  try { const b = Big.from(v ?? 0); return b.sign < 0 ? Big.zero : b; } catch { return Big.zero; }
+}
+
+/** Number while the Big value fits a safe integer, else lossless storage text. */
+export function bigToPlain(b) {
+  const n = b.toNumber();
+  return Number.isSafeInteger(n) ? n : b.toStorage();
+}
+
+/** Multiply a value by number factors in exact Big arithmetic. */
+export function scaleBig(v, ...factors) {
+  let b = Big.from(v ?? 0);
+  for (const f of factors) {
+    const n = Number(f);
+    if (!Number.isFinite(n)) return Big.zero;
+    b = b.mulNum(n);
+  }
+  return b;
+}
+
+/**
+ * Value that doubles each level. Stays a JS number while it is small and exact;
+ * returns a Big value past the safe-integer or 2^40 range so high levels never
+ * overflow to Infinity.
+ */
+export function pow2Amount(base, level) {
+  const lv = Math.max(0, Math.floor(Number(level) || 1) - 1);
+  if (lv <= 40) {
+    const n = (Number(base) || 0) * 2 ** lv;
+    if (Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER) return n;
+  }
+  return Big.from(base ?? 0).mul(Big.pow2(lv));
+}
+
 /** Cost for the next upgrade at a given level. Each level costs twice as much as the last. */
 export function doublingCost(base, level) {
-  const mult = Math.pow(2, Math.max(0, level - 1));
+  const lv = Math.max(0, Math.floor(Number(level) || 1) - 1);
+  const mult = Big.pow2(lv);
   const out = {};
   for (const key of ['cash', 'scrap', 'gold', 'power']) {
-    if (base[key] !== undefined) out[key] = Math.round((base[key] || 0) * mult);
+    if (base[key] === undefined) continue;
+    const cost = Big.from(base[key] ?? 0).mul(mult).round();
+    out[key] = bigToPlain(cost);
   }
   return out;
+}
+
+/** Add two cost objects with Big precision. */
+export function addCosts(a = {}, b = {}) {
+  const out = { ...a };
+  for (const key of ['cash', 'scrap', 'gold', 'power']) {
+    if (b[key] === undefined) continue;
+    out[key] = bigToPlain(toBig(out[key]).add(toBig(b[key])));
+  }
+  return out;
+}
+
+/** Rate text with fixed decimals for small values, compact Big text for huge values. */
+export function rateText(v, digits = 2) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v.toFixed(digits);
+  try { return formatBig(v); } catch { return '0'; }
 }
 
 /** Frame-rate independent smoothing factor. */

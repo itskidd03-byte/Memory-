@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Big, formatBig, SHORT_UNITS, isNonNegativeDecimalString } from '../src/core/BigNum.js';
+import { Big, formatBig, formatBigExactWords, SHORT_UNITS, isNonNegativeDecimalString } from '../src/core/BigNum.js';
 import { Wallet, WALLET_KEYS } from '../src/core/Wallet.js';
 import {
   CHARACTER_MULTIPLIERS, CURRENCY_RESOURCE_KEYS, MAX_PRODUCTION_DOUBLERS, DOUBLER_BASE_COST, DOUBLER_COST_GROWTH,
@@ -55,30 +55,41 @@ test('Big stores exact values above 2^53 and does basic maths', () => {
 test('formatBig uses the full short-number scale through Vigintillion and Googol', () => {
   assert.equal(formatBig(0), '0');
   assert.equal(formatBig(999), '999');
-  assert.equal(formatBig(1000), '1,000');
-  assert.equal(formatBig(12345), '12,345');
-  assert.equal(formatBig(100000), '100K');
-  assert.equal(formatBig(999999), '999.99K');
-  assert.equal(formatBig(1e6), '1M');
-  assert.equal(formatBig(1.5e6), '1.5M');
-  assert.equal(formatBig(1.25e9), '1.25B');
-  assert.equal(formatBig(1e12), '1T');
-  assert.equal(formatBig(1e15), '1Qa');
-  assert.equal(formatBig(1e18), '1Qi');
-  assert.equal(formatBig(1e21), '1Sx');
-  assert.equal(formatBig(1e24), '1Sp');
-  assert.equal(formatBig(1e27), '1Oc');
-  assert.equal(formatBig(1e30), '1No');
-  assert.equal(formatBig(1e33), '1Dc');
-  assert.equal(formatBig('1e36'), '1UDc');
-  assert.equal(formatBig('1e63'), '1Vg');
-  assert.equal(formatBig('1e99'), '1DTg');
-  assert.equal(formatBig('1e100'), '1 Googol');
-  assert.equal(formatBig('1000e100'), '1,000 Googol');
-  assert.equal(formatBig('1e106'), '1M Googol');
-  assert.equal(formatBig('1e200'), '1 Googol Googol');
-  assert.equal(formatBig('1e1000'), '1 Googol×10');
-  assert.equal(formatBig(Big.from('1.23e100')), '1.23 Googol');
+  assert.equal(formatBig(1000), 'one thousand');
+  assert.equal(formatBig(12345), 'twelve thousand three hundred forty five');
+  assert.equal(formatBig(100000), 'one hundred thousand');
+  assert.equal(formatBig(999999), 'nine hundred ninety nine thousand nine hundred ninety nine');
+  assert.equal(formatBig(1e6), 'one million');
+  assert.equal(formatBig(1.5e6), 'one point five million');
+  assert.equal(formatBig(1.25e9), 'one point two five billion');
+  assert.equal(formatBig(1e12), 'one trillion');
+  assert.equal(formatBig(1e15), 'one quadrillion');
+  assert.equal(formatBig(1e18), 'one quintillion');
+  assert.equal(formatBig(1e21), 'one sextillion');
+  assert.equal(formatBig(1e24), 'one septillion');
+  assert.equal(formatBig(1e27), 'one octillion');
+  assert.equal(formatBig(1e30), 'one nonillion');
+  assert.equal(formatBig(1e33), 'one decillion');
+  assert.equal(formatBig('1e36'), 'one undecillion');
+  assert.equal(formatBig('1e63'), 'one vigintillion');
+  assert.equal(formatBig('1e99'), 'one duotrigintillion');
+  assert.equal(formatBig('1e100'), 'one googol');
+  assert.equal(formatBig('1000e100'), 'one thousand googol');
+  assert.equal(formatBig('1e106'), 'one million googol');
+  assert.equal(formatBig('1e200'), 'one googol googol');
+  assert.equal(formatBig('1e300'), 'one googol googol googol');
+  assert.equal(formatBig('1e400'), 'one googol googol googol googol');
+  assert.equal(formatBig('1e1000'), `one${' googol'.repeat(10)}`);
+  assert.equal(formatBig(Big.from('1.23e100')), 'one point two three googol');
+  assert.equal(formatBigExactWords('9000000000000000'), 'nine quadrillion');
+  assert.equal(formatBigExactWords('9007199254740991'), 'nine quadrillion seven trillion one hundred ninety nine billion two hundred fifty four million seven hundred forty thousand nine hundred ninety one');
+  assert.equal(formatBigExactWords('1234567'), 'one million two hundred thirty four thousand five hundred sixty seven');
+  assert.equal(formatBigExactWords('1' + '0'.repeat(200)), 'one googol googol');
+  assert.equal(formatBigExactWords('9' + '0'.repeat(200)), 'nine googol googol');
+  assert.equal(formatBigExactWords('1' + '0'.repeat(300)), 'one googol googol googol');
+  assert.equal(formatBigExactWords('1' + '0'.repeat(199) + '1'), 'one googol googol and one');
+  assert.equal(formatBigExactWords('1' + '0'.repeat(200) + '1'), 'ten googol googol and one');
+  assert.equal(formatBigExactWords('460'), 'four hundred sixty');
   assert.equal(SHORT_UNITS[20], 'NoDc');
   assert.equal(SHORT_UNITS[21], 'Vg');
   // Every listed progression step formats cleanly.
@@ -89,8 +100,8 @@ test('formatBig uses the full short-number scale through Vigintillion and Googol
   // Huge values never lose precision or show scientific notation unexpectedly.
   const huge = Big.from('123456789012345678901234567890');
   assert.equal(huge.add(1).toString(), '123456789012345678901234567891');
-  assert.equal(formatBig(huge), '123.45Oc');
-  assert.equal(formatBig('-1500000'), '-1.5M');
+  assert.equal(formatBig(huge), 'one hundred twenty three point four five octillion');
+  assert.equal(formatBig('-1500000'), '-one point five million');
   assert.equal(isNonNegativeDecimalString('123456'), true);
   assert.equal(isNonNegativeDecimalString('-1'), false);
   assert.equal(isNonNegativeDecimalString('1.5'), false);
@@ -125,7 +136,7 @@ test('Wallet keeps exact balances and clamps at zero and the cap', () => {
   const g = new Wallet({ cash: '1e100' });
   g.add('cash', '5e99');
   assert.equal(g.text('cash'), '1.5e100');
-  assert.equal(formatBig(g.text('cash')), '1.5 Googol');
+  assert.equal(formatBig(g.text('cash')), 'one point five googol');
   const back = Wallet.from(g.toStorage());
   assert.equal(back.text('cash'), '1.5e100');
   // Merge and mul.

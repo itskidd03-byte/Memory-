@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.8.6) at
+Play the live web build (version 1.8.7) at
 https://haunte-hall-nightfall-zgibll.freebuff.site (preview:
 https://haunte-hall-nightfall-zgibll-preview.freebuff.site).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.8.6 release files are
-`builds/android/HaunteHall-1.8.6-release.aab` and
-`builds/android/HaunteHall-1.8.6-release.apk` (`versionCode 74`).
+copies `dist/` into the Android app. The current 1.8.7 release files are
+`builds/android/HaunteHall-1.8.7-release.aab` and
+`builds/android/HaunteHall-1.8.7-release.apk` (`versionCode 75`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -576,8 +576,14 @@ allows.
   tested on the emulator or a real phone. The 1.8.5 build shows the full exact
   research number and syncs it when the menu opens; it has tests and was not
   tested on the emulator or a real phone. The 1.8.6 build syncs the exact
-  current research balance even when an old saved value was higher; it has
-  tests and was not tested on the emulator or a real phone.
+  current research balance even when an old saved value was higher. The 1.8.7
+  build shows cash, scrap, electric, research and gold as number words such as
+  `one million` and `one googol googol googol`, and removes the caps on
+  structure upgrades, Academy levels, skill ranks, resource gains and research
+  storage. Browser checks covered the HUD, build shop, structure panel, skill
+  tree, Academy and gladiator panel, plus save and reload of exact research and
+  pending gladiator research; it has tests and was not tested on the emulator
+  or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They

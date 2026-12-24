@@ -42,13 +42,15 @@ function sanitizeGladiator(raw) {
     if (!Number.isFinite(slot) || slot < 0 || slot >= maxSlots || seen.has(slot)) continue;
     seen.add(slot);
     out.structures.push({
-      kind: s.kind, slot, level: Math.max(1, Math.min(999, Math.floor(Number(s.level) || 1))),
+      kind: s.kind, slot, level: Math.max(1, Math.floor(Number(s.level) || 1)),
       built: s.built !== false
     });
   }
-  for (const key of ['ore', 'highestWave', 'standardBest', 'endlessBest', 'totalKills', 'totalRuns', 'wins', 'cashEarned', 'researchEarned', 'oreEarned', 'generatorCapacity', 'pendingResearch']) {
+  for (const key of ['ore', 'highestWave', 'standardBest', 'endlessBest', 'totalKills', 'totalRuns', 'wins', 'cashEarned', 'researchEarned', 'oreEarned']) {
     out[key] = Math.max(0, Math.floor(Number(raw[key]) || 0));
   }
+  out.generatorCapacity = bigPlain(raw.generatorCapacity);
+  out.pendingResearch = bigPlain(raw.pendingResearch);
   out.enemyRoomTier = Math.max(1, Math.min(4, Math.floor(Number(raw.enemyRoomTier) || 1)));
   out.lastVariant = raw.lastVariant === 'endless' ? 'endless' : 'standard';
   out.records = { ...base.records };
@@ -177,6 +179,15 @@ function defaults() {
   };
 }
 
+/** Number when the value fits a safe integer, else lossless storage text. */
+function bigPlain(value) {
+  let b;
+  try { b = Big.from(value ?? 0); } catch { b = Big.zero; }
+  if (b.sign < 0) b = Big.zero;
+  const n = b.toNumber();
+  return Number.isSafeInteger(n) ? n : b.toStorage();
+}
+
 /** Lossless storage string for a Big-able currency value. */
 function bigStorage(_raw, value) {
   let b;
@@ -251,10 +262,10 @@ function sanitize(raw) {
   // Permanent skill base ranks only exist from Prestige 4 and above.
   out.skillBase = out.prestige.level >= SKILL_KEEP_PRESTIGE ? sanitizeSkillBase(raw.skillBase) : sanitizeSkillBase({});
   out.lastRun = {
-    cash: Math.max(0, Number(raw.lastRun?.cash) || 0),
-    scrap: Math.max(0, Number(raw.lastRun?.scrap) || 0),
-    power: Math.max(0, Number(raw.lastRun?.power) || 0),
-    gold: Math.max(0, Number(raw.lastRun?.gold) || 0)
+    cash: bigPlain(raw.lastRun?.cash),
+    scrap: bigPlain(raw.lastRun?.scrap),
+    power: bigPlain(raw.lastRun?.power),
+    gold: bigPlain(raw.lastRun?.gold)
   };
   out.unlocks = {
     survivors: Array.isArray(raw.unlocks?.survivors) ? raw.unlocks.survivors.filter((id) => SURVIVORS.some((s) => s.id === id)) : base.unlocks.survivors,
@@ -614,7 +625,7 @@ export class SaveManager {
   }
 
   canUpgradeSkill(id) {
-    return SKILL_BRANCHES.some((b) => b.id === id) && this.skillTreeLevel(id) < SKILL_SLOTS && this.research >= SKILL_COST;
+    return SKILL_BRANCHES.some((b) => b.id === id) && this.researchBig.cmp(SKILL_COST) >= 0;
   }
 
   /** Spend 100,000 research on the next slot of one branch. */
@@ -837,24 +848,30 @@ export class SaveManager {
 
   setLastRun(resources = {}) {
     this.data.lastRun = {
-      cash: Math.max(0, Number(resources.cash) || 0),
-      scrap: Math.max(0, Number(resources.scrap) || 0),
-      power: Math.max(0, Number(resources.power) || 0),
-      gold: Math.max(0, Number(resources.gold) || 0)
+      cash: bigPlain(resources.cash),
+      scrap: bigPlain(resources.scrap),
+      power: bigPlain(resources.power),
+      gold: bigPlain(resources.gold)
     };
     this.markDirty();
   }
 
-  /** Currency kept from the last run: 5% per Bank slot (0% to 25%). */
+  /** Currency kept from the last run: 5% per Bank slot (0% to 50%). Keeps exact Big digits. */
   carryCurrency() {
     const pct = Math.min(0.5, 0.05 * this.skillLevel('banking') + this.achievementBuff('bank'));
     const last = this.data.lastRun || {};
+    const keep = (v) => {
+      let b;
+      try { b = Big.from(v ?? 0); } catch { b = Big.zero; }
+      if (b.sign <= 0 || !(pct > 0)) return 0;
+      return bigPlain(b.mul(Big.from(pct)).floor());
+    };
     return {
       pct,
-      cash: Math.floor((Number(last.cash) || 0) * pct),
-      scrap: Math.floor((Number(last.scrap) || 0) * pct),
-      power: Math.floor((Number(last.power) || 0) * pct),
-      gold: Math.floor((Number(last.gold) || 0) * pct)
+      cash: keep(last.cash),
+      scrap: keep(last.scrap),
+      power: keep(last.power),
+      gold: keep(last.gold)
     };
   }
 

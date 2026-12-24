@@ -57,13 +57,14 @@ test('doublingCost doubles each level', () => {
 
 test('format helpers', () => {
   assert.equal(fmt(999), '999');
-  assert.equal(fmt(1500), '1,500');
-  assert.equal(fmt(250000), '250K');
-  assert.equal(fmt(2.5e6), '2.5M');
-  assert.equal(fmt(3.2e9), '3.2B');
-  assert.equal(fmt(Big.from('1e100')), '1 Googol');
-  assert.equal(fmt(Big.from('1.5e100')), '1.5 Googol');
-  assert.equal(fmt(Big.from('1e200')), '1 Googol Googol');
+  assert.equal(fmt(1500), 'one thousand five hundred');
+  assert.equal(fmt(250000), 'two hundred fifty thousand');
+  assert.equal(fmt(2.5e6), 'two point five million');
+  assert.equal(fmt(3.2e9), 'three point two billion');
+  assert.equal(fmt(Big.from('1e100')), 'one googol');
+  assert.equal(fmt(Big.from('1.5e100')), 'one point five googol');
+  assert.equal(fmt(Big.from('1e200')), 'one googol googol');
+  assert.equal(fmt(Big.from('1e300')), 'one googol googol googol');
   assert.equal(fmtTime(65), '1:05');
   assert.equal(fmtTime(9), '9s');
 });
@@ -981,7 +982,7 @@ test('skill tree has 21 branches, 210 slots and costs 100,000 research per slot'
     assert.ok(SKILL_BRANCHES.some((b) => b.id === id), id);
   }
   const clean = sanitizeSkillTree({ vitality: 99, strength: -4, banking: 2.9, bogus: 5 });
-  assert.equal(clean.vitality, SKILL_SLOTS);
+  assert.equal(clean.vitality, 99, 'ranks above 10 stay saved');
   assert.equal(clean.strength, 0);
   assert.equal(clean.banking, 2);
   assert.equal(clean.bogus, undefined);
@@ -1012,7 +1013,11 @@ test('skill tree has 21 branches, 210 slots and costs 100,000 research per slot'
     }
     assert.equal(bought, 208);
     assert.equal(save.skillSlotsTotal(), 210);
-    assert.equal(save.upgradeSkill('agility'), false);
+    // Ranks keep stacking past the old 10-rank limit.
+    save.addResearch(SKILL_COST);
+    assert.equal(save.upgradeSkill('agility'), true);
+    assert.equal(save.skillTreeLevel('agility'), SKILL_SLOTS + 1);
+    assert.equal(save.skillSlotsTotal(), 211);
   } finally {
     if (prev === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prev;
@@ -1637,18 +1642,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.8.6 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.7 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.8.6');
+  assert.equal(pkg.version, '1.8.7');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+74/);
-  assert.match(gradle, /versionName\s+"1\.8\.6"/);
+  assert.match(gradle, /versionCode\s+75/);
+  assert.match(gradle, /versionName\s+"1\.8\.7"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.8.6'));
-  assert.ok(html.includes('HAUNTE HALL v1.8.6'));
+  assert.ok(html.includes('v1.8.7'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.7'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
@@ -3559,11 +3564,12 @@ test('gladiator starting cash adds 25% of bank savings without draining them', (
 test('Academy upgrades double in cost, are run-only and reset on a new run', () => {
   assert.deepEqual(ACADEMY_UPGRADES.map((u) => u.id), ['health', 'armor', 'weaponDamage', 'fireRate', 'weaponRange']);
   for (const u of ACADEMY_UPGRADES) {
-    for (let lv = 0; lv < u.maxLevel - 1; lv++) {
-      assert.equal(academyCost(u.id, lv + 1), academyCost(u.id, lv) * 2, `${u.id} cost doubles each level`);
+    assert.equal(u.maxLevel, Infinity, `${u.id} has no level cap`);
+    for (let lv = 0; lv < 12; lv++) {
+      assert.equal(Big.from(academyCost(u.id, lv + 1)).cmp(Big.from(academyCost(u.id, lv)).mulNum(2)), 0, `${u.id} cost doubles each level`);
     }
   }
-  assert.deepEqual(sanitizeAcademy({ health: 999, armor: -3, nope: 5 }), { health: 10, armor: 0, weaponDamage: 0, fireRate: 0, weaponRange: 0 });
+  assert.deepEqual(sanitizeAcademy({ health: 999, armor: -3, nope: 5 }), { health: 999, armor: 0, weaponDamage: 0, fireRate: 0, weaponRange: 0 });
   // Academy structure upgrades double in cost and passive research like other structures.
   assert.deepEqual(doublingCost(STRUCTURES.academy.upgrade, 1), { cash: 320 });
   assert.deepEqual(doublingCost(STRUCTURES.academy.upgrade, 2), { cash: 640 });
@@ -3599,10 +3605,11 @@ test('Academy upgrades double in cost, are run-only and reset on a new run', () 
   assert.equal(buyAcademyUpgrade(run, 'weaponDamage'), true);
   assert.equal(buyAcademyUpgrade(run, 'fireRate'), true);
   assert.equal(academyLevel(run, 'fireRate'), 1);
-  for (let i = 0; i < 30; i++) buyAcademyUpgrade(run, 'health');
-  assert.equal(academyLevel(run, 'health'), 10, 'max level cap holds');
+  run.research = 1e13;
+  for (let i = 0; i < 30; i++) assert.equal(buyAcademyUpgrade(run, 'health'), true);
+  assert.equal(academyLevel(run, 'health'), 32, 'academy levels keep stacking past the old cap');
   const bonus = academyBonuses(run);
-  assert.equal(bonus.maxHpBonus, 150);
+  assert.ok(bonus.maxHpBonus > 150, 'academy health bonus keeps growing');
   assert.ok(bonus.armorBonus >= 0.03);
   assert.ok(bonus.damageMult > 1 && bonus.fireRateMult > 1 && bonus.rangeMult >= 1);
   assert.ok(bonus.armorBonus < ACADEMY_ARMOR_CAP, 'armor stays below the hard cap');
@@ -4268,23 +4275,25 @@ test('Prestige 4 turns skill tree ranks into permanent base stats and the tree c
     for (let i = 0; i < 9; i++) assert.equal(save.upgradeSkill('vitality'), true);
     assert.equal(save.skillTreeLevel('vitality'), SKILL_SLOTS);
     assert.equal(save.skillLevel('vitality'), SKILL_SLOTS + 2);
-    assert.equal(save.canUpgradeSkill('vitality'), false, 'one cycle still caps at 10 ranks per branch');
-    assert.equal(save.upgradeSkill('vitality'), false);
+    assert.equal(save.canUpgradeSkill('vitality'), true, 'ranks keep stacking past 10');
+    assert.equal(save.upgradeSkill('vitality'), true);
+    assert.equal(save.skillTreeLevel('vitality'), SKILL_SLOTS + 1);
+    assert.equal(save.skillLevel('vitality'), SKILL_SLOTS + 3);
 
     // Save reload keeps base and current tree.
     save.save();
     const reload = new SaveManager();
     assert.equal(reload.skillBaseLevel('vitality'), 2);
-    assert.equal(reload.skillTreeLevel('vitality'), SKILL_SLOTS);
-    assert.equal(reload.skillLevel('vitality'), SKILL_SLOTS + 2);
+    assert.equal(reload.skillTreeLevel('vitality'), SKILL_SLOTS + 1);
+    assert.equal(reload.skillLevel('vitality'), SKILL_SLOTS + 3);
 
     // Next prestige adds the finished cycle onto the base again and resets the tree.
     reload.data.currency.research = PRESTIGE_COST;
     assert.equal(reload.prestige(), true);
     assert.equal(reload.prestigeLevel, 5);
-    assert.equal(reload.skillBaseLevel('vitality'), SKILL_SLOTS + 2);
+    assert.equal(reload.skillBaseLevel('vitality'), SKILL_SLOTS + 3);
     assert.equal(reload.skillTreeLevel('vitality'), 0);
-    assert.equal(reload.skillLevel('vitality'), SKILL_SLOTS + 2);
+    assert.equal(reload.skillLevel('vitality'), SKILL_SLOTS + 3);
 
     // Below Prestige 4 a saved skill base is dropped.
     const low = new SaveManager();
@@ -4353,4 +4362,41 @@ test('prestige keeps the Hell completion buff, Story rewards, Story progress and
     if (prev === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prev;
   }
+});
+
+test('resources, costs, rates and upgrade levels stack with no cap', () => {
+  // Upgrade costs keep doubling past the safe-integer limit.
+  const c100 = doublingCost({ cash: 10 }, 100);
+  assert.equal(typeof c100.cash, 'string', 'high costs use lossless storage text');
+  assert.equal(Big.from(c100.cash).cmp(Big.from(10).mul(Big.pow2(99))), 0);
+  assert.equal(Big.from(academyCost('health', 100)).cmp(Big.from(academyCost('health', 99)).mulNum(2)), 0);
+
+  // Generator, research and Academy rates use Big past level 40 and 1024.
+  const gen = { def: STRUCTURES.generator, level: 1200 };
+  const power = Structure.prototype.generatorPowerAt.call(gen);
+  assert.equal(Big.from(power).cmp(Big.from(8).mul(Big.pow2(1199))), 0, 'generator electric keeps doubling');
+  const scrap = Structure.prototype.generatorScrapAt.call(gen);
+  assert.ok(Big.from(scrap).sign > 0, 'generator scrap is still positive');
+  const station = { def: STRUCTURES.researchStation, level: 1025 };
+  assert.ok(Big.from(Structure.prototype.researchAt.call(station)).sign > 0, 'research rate stays positive');
+  assert.equal(Structure.prototype.researchStorageAt, undefined, 'gladiator research station has no storage cap');
+
+  // Huge run resources add, compare and spend without a cap.
+  const wallet = new Wallet();
+  const g = {
+    resources: wallet, save: { addStat() {}, markDirty() {} }, matchStats: { earned: {} }, gladiator: null,
+    addResource: Game.prototype.addResource, canAfford: Game.prototype.canAfford, spend: Game.prototype.spend
+  };
+  const huge = '9000000000000000000000000000000';
+  g.addResource('cash', huge);
+  g.addResource('scrap', huge);
+  g.addResource('power', huge);
+  g.addResource('research', huge);
+  assert.equal(wallet.text('cash'), huge);
+  assert.equal(wallet.text('research'), huge);
+  g.addResource('cash', huge);
+  assert.equal(wallet.text('cash'), Big.from(huge).mulNum(2).toStorage());
+  assert.equal(g.canAfford({ cash: huge, scrap: huge, power: huge }), true);
+  assert.equal(g.spend({ cash: huge, scrap: huge, power: huge }), true);
+  assert.equal(wallet.text('cash'), huge);
 });
