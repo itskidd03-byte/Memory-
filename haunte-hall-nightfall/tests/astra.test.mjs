@@ -92,6 +92,8 @@ test('Astra conversion uses exact Big numbers: 10 Googol research = 1 Astra Poin
     assert.equal(save.astraPointsBig.toStorage(), '1e49');
     assert.equal(save.researchBig.toStorage(), '0');
     assert.equal(Big.compare(astraCurrencyCost(gained), Big.from('1e150')), 0);
+    const massive = astraPointsForCurrency(Big.from('1e100000'));
+    assert.equal(massive.toStorage(), '1e99899', 'huge research converts without giant digit strings');
 
     // Buy a set number of Astra Points and leave the remainder intact.
     save.data.currency.research = Big.from('350e100').toStorage(); // 3.5e102 = 35 AP

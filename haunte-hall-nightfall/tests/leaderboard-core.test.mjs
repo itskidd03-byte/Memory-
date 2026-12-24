@@ -112,6 +112,17 @@ test('formatBig uses the full short-number scale through Vigintillion and Googol
   assert.equal(isNonNegativeDecimalString(5), false);
 });
 
+test('huge balances stay compact and never build giant digit strings', () => {
+  const huge = Big.from('1e100000');
+  const withGain = huge.add(12345);
+  assert.equal(withGain.toStorage(), '1e100000');
+  assert.ok(formatBig(withGain).length < 80, 'HUD text stays short');
+  assert.ok(formatBigExactWords(huge).length < 80, 'skill tree text stays short');
+  const legacy = Big.from('1' + '0'.repeat(99990) + '123');
+  assert.ok(legacy.toStorage().length < 80, 'old giant save strings load compact');
+  assert.equal(Big.from('1.25e1000').div(100, 2).toStorage(), '1.25e998');
+});
+
 test('Wallet keeps exact balances and clamps at zero and the cap', () => {
   const w = new Wallet({ cash: 500, scrap: 100, power: 0, research: 0, gold: 0 });
   assert.equal(w.cash, 500);

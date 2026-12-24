@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.9.1) at
+Play the live web build (version 1.9.2) at
 https://itskidd03-byte.github.io/Memory-/ (privacy policy:
 https://itskidd03-byte.github.io/Memory-/privacy.html).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.9.1 release files are
-`builds/android/HaunteHall-1.9.1-release.aab` and
-`builds/android/HaunteHall-1.9.1-release.apk` (`versionCode 79`).
+copies `dist/` into the Android app. The current 1.9.2 release files are
+`builds/android/HaunteHall-1.9.2-release.aab` and
+`builds/android/HaunteHall-1.9.2-release.apk` (`versionCode 80`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -597,7 +597,9 @@ allows.
   Astra Points with exact 10 Googol = 1 AP conversion, permanent gameplay
   effects, cloud and local saving, and the Astra tree screen. It has tests,
   browser checks and a live web check and was not tested on the emulator or a
-  real phone.
+  real phone. The 1.9.2 build fixes the money freeze in playing and the skill
+  tree with huge balances and research. It has tests, browser checks and a
+  live web check and was not tested on the emulator or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They

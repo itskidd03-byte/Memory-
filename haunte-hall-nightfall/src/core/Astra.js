@@ -399,12 +399,10 @@ export function astraPointsForCurrency(currency) {
   if (b.sign <= 0 || b.isZero()) return Big.zero;
   // Exact floor division by 10^101 using Big's mantissa and exponent fields.
   const exp = b.e - 101;
-  if (exp >= 0) {
-    if (exp > 200000) return Big.zero;
-    return new Big(b.n * (10n ** BigInt(exp)), 0);
-  }
+  if (exp >= 0) return new Big(b.n, exp);
   const k = -exp;
-  if (k > 200000) return Big.zero;
+  const digits = (b.n < 0n ? -b.n : b.n).toString().length;
+  if (k >= digits) return Big.zero;
   const q = b.n / (10n ** BigInt(k));
   return q > 0n ? new Big(q, 0) : Big.zero;
 }

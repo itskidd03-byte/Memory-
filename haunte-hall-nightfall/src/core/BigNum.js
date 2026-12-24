@@ -15,6 +15,9 @@ function tenpow(k) {
   return k <= 30 ? SMALL_POW10[k] : 10n ** BigInt(k);
 }
 
+/** Keep at most this many significant digits in a coefficient. */
+const MAX_SIG_DIGITS = 512;
+
 /** Short-scale unit names. Index i is 10^(3i). Index 33 is 10^99 (DTg). */
 export const SHORT_UNITS = [
   '', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc',
@@ -40,7 +43,7 @@ const ONES_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven
   'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS_WORDS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 const DIGIT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
-const MAX_GOOGOL_WORDS = 1000;
+const MAX_GOOGOL_WORDS = 32;
 
 export class Big {
   /**
@@ -56,8 +59,20 @@ export class Big {
       this.e = 0;
       return;
     }
-    // Canonical form: move trailing zeros of n into e while e is non-zero.
-    if (be !== 0) {
+    // Canonical form: move trailing zeros of n into e.
+    while (bn % 10n === 0n) {
+      bn /= 10n;
+      be += 1;
+    }
+    // Extremely large values keep their leading digits and exponent only.
+    // This prevents giant digit strings from freezing the HUD and skill tree.
+    const neg = bn < 0n;
+    const digits = (neg ? -bn : bn).toString();
+    if (digits.length > MAX_SIG_DIGITS) {
+      const drop = digits.length - MAX_SIG_DIGITS;
+      const kept = BigInt(digits.slice(0, MAX_SIG_DIGITS));
+      bn = neg ? -kept : kept;
+      be += drop;
       while (bn % 10n === 0n) {
         bn /= 10n;
         be += 1;
@@ -100,8 +115,13 @@ export class Big {
       exp = Number(m[3] || 0);
     }
     if (!Number.isFinite(exp) || Math.abs(exp) > 1e7) return new Big(0n, 0);
-    const digits = (intPart + frac).replace(/^0+/, '') || '0';
-    return new Big(sign * BigInt(digits), exp - frac.length);
+    let digits = (intPart + frac).replace(/^0+/, '') || '0';
+    let e = exp - frac.length;
+    if (digits.length > MAX_SIG_DIGITS) {
+      e += digits.length - MAX_SIG_DIGITS;
+      digits = digits.slice(0, MAX_SIG_DIGITS);
+    }
+    return new Big(sign * BigInt(digits), e);
   }
 
   static cmp(a, b) { return Big.from(a).cmp(b); }
@@ -131,11 +151,11 @@ export class Big {
     if (this.e === b.e) return new Big(this.n + b.n, this.e);
     if (this.e > b.e) {
       const diff = this.e - b.e;
-      if (diff > 200000) return this;
+      if (diff > MAX_SIG_DIGITS) return this;
       return new Big(this.n * tenpow(diff) + b.n, b.e);
     }
     const diff = b.e - this.e;
-    if (diff > 200000) return b;
+    if (diff > MAX_SIG_DIGITS) return b;
     return new Big(b.n * tenpow(diff) + this.n, this.e);
   }
 
@@ -146,11 +166,11 @@ export class Big {
     if (this.e === b.e) return new Big(this.n - b.n, this.e);
     if (this.e > b.e) {
       const diff = this.e - b.e;
-      if (diff > 200000) return this;
+      if (diff > MAX_SIG_DIGITS) return this;
       return new Big(this.n * tenpow(diff) - b.n, b.e);
     }
     const diff = b.e - this.e;
-    if (diff > 200000) return b.neg();
+    if (diff > MAX_SIG_DIGITS) return b.neg();
     return new Big(this.n - b.n * tenpow(diff), this.e);
   }
 
@@ -167,8 +187,14 @@ export class Big {
     const b = Big.from(num);
     if (b.n === 0n) return Big.zero;
     const p = Math.max(0, Math.floor(precision));
-    const diff = b.e - this.e + p;
+    const diff = this.e - b.e + p;
     let n;
+    if (diff > MAX_SIG_DIGITS) {
+      const shift = MAX_SIG_DIGITS;
+      n = (this.n * tenpow(shift)) / b.n;
+      return new Big(n, diff - shift - p);
+    }
+    if (diff < -MAX_SIG_DIGITS) return Big.zero;
     if (diff >= 0) n = (this.n * tenpow(diff)) / b.n;
     else n = this.n / (b.n * tenpow(-diff));
     return new Big(n, -p);
@@ -211,7 +237,7 @@ export class Big {
   floor() {
     if (this.e >= 0 || this.n === 0n) return this;
     const k = -this.e;
-    if (k > 200000) return this.n < 0n ? new Big(-1n, 0) : Big.zero;
+    if (k > MAX_SIG_DIGITS) return this.n < 0n ? new Big(-1n, 0) : Big.zero;
     const d = tenpow(k);
     let q = this.n / d;
     if (this.n < 0n && this.n % d !== 0n) q -= 1n;
@@ -222,7 +248,7 @@ export class Big {
   trunc() {
     if (this.e >= 0 || this.n === 0n) return this;
     const k = -this.e;
-    if (k > 200000) return Big.zero;
+    if (k > MAX_SIG_DIGITS) return Big.zero;
     return new Big(this.n / tenpow(k), 0);
   }
 
@@ -230,7 +256,7 @@ export class Big {
   round() {
     if (this.e >= 0 || this.n === 0n) return this;
     const k = -this.e;
-    if (k > 200000) return Big.zero;
+    if (k > MAX_SIG_DIGITS) return Big.zero;
     const d = tenpow(k);
     const neg = this.n < 0n;
     const a = neg ? -this.n : this.n;

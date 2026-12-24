@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.1**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.2**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.1 in-app update parts.
+holds the 1.9.2 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,29 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.2
+
+- Version 1.9.2 (`versionCode 80`). Signed files:
+  `builds/android/HaunteHall-1.9.2-release.aab` (SHA-256
+  `0d3d45975414c3e234404a45db1e2408d6985671e2b1631deecca0098ea6503c`,
+  151,323,833 bytes) and `builds/android/HaunteHall-1.9.2-release.apk`
+  (SHA-256 `b387bed0976429819a3fb995a16ff42c6082546668901a8517a51017e3e5f7ac`,
+  157,223,237 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+- **Money freeze fix:**
+  - Large balances keep at most 512 significant digits, so small income no
+    longer builds giant digit strings in the HUD or skill tree.
+  - Research-to-Astra-Point conversion keeps the number compact instead of
+    building a giant value.
+  - Huge numbers show as `googol × N` instead of thousands of repeated words.
+  - Legacy saves with giant digit strings load in compact form.
+- Checks: 263 tests pass; the web build and dist check pass; browser checks
+  confirm fast HUD updates and Astra tree opening with balances up to
+  10^1,000,000; the signed APK and AAB use the same release key; the joined
+  update parts match the SHA-256 in `update.json`; the live site serves 1.9.2.
+  The Android build was not tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.9.1
 
 - Version 1.9.1 (`versionCode 79`). Signed files:
@@ -314,7 +337,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   157,223,101 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
   `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
-  assets served live: `assets/index-NFD0mQc_.js` and `assets/index-BxRW8u97.css`.
+  assets served live: `assets/index-BbSZoIdC.js` and `assets/index-C50I6R9g.css`.
 - **Astra endgame overhaul:**
   - Added permanent Heavenly and Demonic skill trees with 15 one-time abilities
     each and exact tier costs from 1 million to 999 trillion Astra Points.
