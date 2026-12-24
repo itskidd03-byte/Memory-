@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.0**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.1**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.0 in-app update parts.
+holds the 1.9.1 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,40 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.1
+
+- Version 1.9.1 (`versionCode 79`). Signed files:
+  `builds/android/HaunteHall-1.9.1-release.aab` (SHA-256
+  `78661ba548d385e9468bdedf057b39571b6b0d98c142d1a91216d922b8ac74a1`,
+  151,323,695 bytes) and `builds/android/HaunteHall-1.9.1-release.apk`
+  (SHA-256 `c7486183e0fa8d08d4f7609b02dfd2485f826e92d270ce8d8dbea2a211b07af4`,
+  157,223,101 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-NFD0mQc_.js` and `assets/index-BxRW8u97.css`.
+- **Astra endgame overhaul:**
+  - Added permanent Heavenly and Demonic skill trees with 15 one-time abilities
+    each and exact tier costs from 1 million to 999 trillion Astra Points.
+  - Added exact Big-number conversion of research into Astra Points: 10 Googol
+    research = 1 Astra Point (1 Googol = 0.1 AP).
+  - Added real gameplay effects for all 30 abilities: health, damage, speed,
+    regeneration, automatic resurrection, damage immunity, turret and structure
+    boosts, explosions, chain attacks, resource multipliers, passive resource
+    creation, divine strikes, singularities, demon allies, boss bonuses, contact
+    kills and battlefield annihilations.
+  - Heavenly and Demonic abilities stack with each other and with existing
+    upgrades. Purchases remain after death, restart, mode change, prestige and
+    save load. Local saves and cloud imports merge owned abilities so purchases
+    cannot be lost.
+  - Added the ASTRA tab with celestial and demonic styling, branching 15-tier
+    paths, emblems, owned/locked/available labels, exact costs, conversion
+    buttons, purchase animation and a mobile layout.
+- Checks: 262 tests pass; the web build and dist check pass; browser checks on
+  the Astra screen pass with no console errors and purchases persist after
+  reload; the signed APK and AAB use the same release key; the joined update
+  parts match the SHA-256 in `update.json`; the live site serves 1.9.1. The
+  Android build was not tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.9.0
 
 - Version 1.9.0 (`versionCode 78`). Signed files:
@@ -314,7 +348,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   157,209,325 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
   `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
-  assets `assets/index-2u7zKGvR.js` and `assets/index-BYQ5AZwQ.css`.
+  assets served live: `assets/index-DC20crHt.js` and `assets/index-Cxpecsmf.css`.
 - **Graphics overhaul:**
   - Film look: ACES tone mapping, bloom, vignette, film grain, chromatic
     edges, red damage flash, low-health drain and monster-vision tint.

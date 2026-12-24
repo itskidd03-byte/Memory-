@@ -12,6 +12,7 @@ import { clamp, doublingCost, pow2Amount, scaleBig, toBig } from '../core/utils.
 import { Big } from '../core/BigNum.js';
 import { armoryGunFor, helperShopBonus, helperModelKey, ARMORY_GUN_LEVEL } from '../core/Shop.js';
 import { prestigeShopMult, prestigeMythicMult } from '../core/Prestige.js';
+import { astraMods } from '../core/Astra.js';
 
 // Library models that replace a code-built structure once loaded. They are
 // requested on demand so the boot preload stays small.
@@ -34,6 +35,11 @@ function structureItemMult(st) {
   return mult;
 }
 
+/** Permanent Astra turret/structure modifiers for a structure's game profile. */
+function astraOf(st) {
+  try { return astraMods(st?.game?.save); } catch { return astraMods(null); }
+}
+
 export class Structure {
   constructor(game, room, kind, slot, level = 1) {
     this.game = game;
@@ -43,7 +49,7 @@ export class Structure {
     this.behavior = this.def.behavior || kind;
     this.slot = slot;
     this.level = level;
-    this.maxHp = this.def.hp * structureItemMult(this) * (1 + 0.5 * (level - 1));
+    this.maxHp = this.def.hp * structureItemMult(this) * (1 + 0.5 * (level - 1)) * Math.max(1, astraOf(this).structureHpMult || 1);
     this.hp = this.maxHp;
     this.built = false;
     this.buildProgress = 0;
@@ -148,13 +154,19 @@ export class Structure {
     return (this.def.income || 0) * mult;
   }
   turretDamageAt(level = this.level) {
-    return ((this.def.damage || 0) + (level - 1) * (this.def.damagePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretDmg || 0));
+    const a = astraOf(this);
+    const base = ((this.def.damage || 0) + (level - 1) * (this.def.damagePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretDmg || 0));
+    return Number.isFinite(base * a.turretDamageMult) ? base * a.turretDamageMult : 1e100;
   }
   turretFireRateAt(level = this.level) {
-    return ((this.def.fireRate || 0) + (level - 1) * (this.def.fireRatePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretRate || 0));
+    const a = astraOf(this);
+    const base = ((this.def.fireRate || 0) + (level - 1) * (this.def.fireRatePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretRate || 0));
+    return Number.isFinite(base * a.turretRateMult) ? base * a.turretRateMult : 1e6;
   }
   turretRangeAt(level = this.level) {
-    return ((this.def.range || 0) + Math.max(0, level - 1) * (this.def.rangePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretRange || 0));
+    const a = astraOf(this);
+    const base = ((this.def.range || 0) + Math.max(0, level - 1) * (this.def.rangePerLevel || 0)) * structureItemMult(this) * (1 + (modsForGame(this.game).turretRange || 0));
+    return Number.isFinite(base * a.turretRangeMult) ? base * a.turretRangeMult : 1e4;
   }
   /** Wayne's Revenge: each upgrade doubles damage. Range does not grow with level. */
   wayneRevengeDamageAt(level = this.level) {
@@ -253,6 +265,7 @@ export class Structure {
   /** One turret hit plus tier perks: slow, blast splash and chain arcs. */
   _turretHit(target, baseDmg, source = 'turret') {
     if (!target?.alive) return;
+    try { this.game.astraTurretStrike?.(target, baseDmg, this.room); } catch { /* Astra effects must not block turrets */ }
     const P = this.tierPerks();
     const from = { x: this.slot.x, z: this.slot.z };
     if (this.room?.wayneOwned) {
@@ -357,8 +370,9 @@ export class Structure {
     const a = armory === null ? this.armoryLevel() : armory;
     const gear = helperShopBonus(this.game?.save);
     const skill = this.game?.skillMult?.('guardTraining', 0.12) ?? 1;
+    const astraHp = Math.max(1, astraOf(this).structureHpMult || 1);
     const assault = (this.kind === 'assaultHelper' || this.def?.id === 'assaultHelper') ? (this.game?.assaultTeamMult?.() ?? 1) : 1;
-    return Math.round((this.def.hp || 100) * structureItemMult(this) * (1 + 0.3 * a) * gear.hp * skill * assault);
+    return Math.round((this.def.hp || 100) * structureItemMult(this) * (1 + 0.3 * a) * gear.hp * skill * assault * astraHp);
   }
 
   /** Gun for the helper's Armory level, or null below Armory LV 10. */
@@ -1261,7 +1275,7 @@ export class Structure {
   upgrade(quiet = false) {
     if (this.dead || !this.def.upgrade || !this.built) return false;
     this.level++;
-    this.maxHp = this.isHelper ? this.helperMaxHpAt(this.level) : this.def.hp * structureItemMult(this) * (1 + 0.5 * (this.level - 1));
+    this.maxHp = this.isHelper ? this.helperMaxHpAt(this.level) : this.def.hp * structureItemMult(this) * (1 + 0.5 * (this.level - 1)) * Math.max(1, astraOf(this).structureHpMult || 1);
     this.hp = this.maxHp;
     if (!quiet) this.rebuild();
     if (this.room.door) this.game.world.refreshDoor(this.room);

@@ -14,6 +14,7 @@ import { ABILITIES, ROOM_TRAITS, SURVIVORS, aiSurvivorTeam, hunterScale } from '
 import { clamp, damp, dist } from '../core/utils.js';
 import { liveDefense, scoreRoom } from '../core/MonsterBrain.js';
 import { modsForGame } from '../core/Expansion.js';
+import { astraMods } from '../core/Astra.js';
 
 const STATE = {
   PATROL: 'patrol', INVESTIGATE: 'investigate', HUNT: 'hunt',
@@ -254,6 +255,11 @@ export class Monster {
       amount *= (mods.collectionMult || 1);
       if (this.isBoss || this.isMini || this.isSecretBoss) amount *= 1 + (mods.bossDamage || 0);
       if (this.isZombie) amount *= 1 + (mods.zombieDamage || 0);
+      // Astra Wrath of the Abyss / Lord of the Apocalypse boss damage bonus.
+      if (this.isBoss || this.isMini || this.isSecretBoss || this.isStoryBoss) {
+        const a = astraMods(this.game.save);
+        if (a.bossDamageMult > 1) amount = Number.isFinite(amount * a.bossDamageMult) ? amount * a.bossDamageMult : 1e100;
+      }
     }
     // Mutation defenses: armored hides blunt weapon blows; resistant/cursed hide from turrets and traps.
     if (this.mutations?.length && !this.isPlayer) {

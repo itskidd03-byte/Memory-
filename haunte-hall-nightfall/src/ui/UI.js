@@ -28,6 +28,11 @@ import { renderLeaderboard, leaderboardSig } from './LeaderboardUI.js';
 import { multiplierSummaryText, multiplierLabel, MAX_PRODUCTION_DOUBLERS } from '../core/Multipliers.js';
 import { Big, formatBig, formatBigExactWords } from '../core/BigNum.js';
 import { localBoardTop, localBoardOverall } from '../core/LocalLeaderboard.js';
+import {
+  ASTRA_TREES, ASTRA_BY_ID, ASTRA_CURRENCY_PER_POINT, ASTRA_CURRENCY_PER_POINT_TEXT, ASTRA_TIER_COSTS,
+  astraPointsBig as astraPointsOf, astraKillsBig as astraKillsOf, astraStatus as astraStatusOf,
+  astraCostBig, astraPointsForCurrency
+} from '../core/Astra.js';
 
 /** Illustrated SVG icons for the skill-tree branches (graphics only). */
 const SKILL_GLYPH = {
@@ -259,6 +264,18 @@ export class UI {
     });
     document.querySelectorAll('[data-skill-tab]').forEach((el) => {
       el.addEventListener('click', () => { this.game.audio.play('click'); this.setSkillTab(el.dataset.skillTab); });
+    });
+    document.querySelectorAll('[data-astra-tree]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.game.audio.play('click');
+        this._astraTree = el.dataset.astraTree === 'demonic' ? 'demonic' : 'heavenly';
+        this._astraSelected = null;
+        this._astraMsg = '';
+        this.renderAstra();
+      });
+    });
+    document.querySelectorAll('[data-astra-buy]').forEach((el) => {
+      el.addEventListener('click', () => { this.game.audio.play('click'); this._buyAstraPoints(el.dataset.astraBuy); });
     });
     $('btn-profile').addEventListener('click', () => { this.profileAccountNotice = { text: '', bad: false }; this.openProfile(); });
     $('btn-genie')?.addEventListener('click', () => {
@@ -2819,7 +2836,7 @@ export class UI {
   }
 
   setSkillTab(tab) {
-    this._skillTab = ['equipment', 'shop'].includes(tab) ? tab : 'upgrades';
+    this._skillTab = ['equipment', 'shop', 'astra'].includes(tab) ? tab : 'upgrades';
     document.querySelectorAll('[data-skill-tab]').forEach((el) => {
       const active = el.dataset.skillTab === this._skillTab;
       el.classList.toggle('active', active);
@@ -2828,16 +2845,185 @@ export class UI {
     $('skill-tree-view')?.classList.toggle('hidden', this._skillTab !== 'upgrades');
     $('skill-equipment')?.classList.toggle('hidden', this._skillTab !== 'equipment');
     $('skill-shop')?.classList.toggle('hidden', this._skillTab !== 'shop');
+    $('skill-astra')?.classList.toggle('hidden', this._skillTab !== 'astra');
     const title = $('skill-screen-title');
-    if (title) title.textContent = this._skillTab === 'shop' ? 'SHOP' : this._skillTab === 'equipment' ? 'EQUIPMENT' : 'SKILL TREE';
+    if (title) title.textContent = this._skillTab === 'shop' ? 'SHOP' : this._skillTab === 'equipment' ? 'EQUIPMENT' : this._skillTab === 'astra' ? 'ASTRA ASCENSION' : 'SKILL TREE';
     const screen = $('skill-screen');
     if (screen) {
       screen.classList.toggle('shop-view-active', this._skillTab === 'shop');
       screen.classList.toggle('equipment-view-active', this._skillTab === 'equipment');
+      screen.classList.toggle('astra-view-active', this._skillTab === 'astra');
     }
     this.renderSkillTree();
-    const activeView = this._skillTab === 'shop' ? $('skill-shop') : this._skillTab === 'equipment' ? $('skill-equipment') : $('skill-tree-view');
+    if (this._skillTab === 'astra') this.renderAstra();
+    const activeView = this._skillTab === 'shop' ? $('skill-shop') : this._skillTab === 'equipment' ? $('skill-equipment') : this._skillTab === 'astra' ? $('skill-astra') : $('skill-tree-view');
     if (activeView) activeView.scrollTop = 0;
+  }
+
+  /** Celestial / demonic artwork emblem; higher tiers get more rays and a larger aura. */
+  _astraGlyphSvg(def) {
+    const t = def.tier;
+    const rays = 4 + t;
+    let lines = '';
+    for (let i = 0; i < rays; i++) {
+      const ang = (i / rays) * Math.PI * 2;
+      const r1 = 15 + (t % 3) * 2;
+      const r2 = 22 + Math.min(10, t * 0.6);
+      lines += `<line x1="32" y1="32" x2="${(32 + Math.cos(ang) * r2).toFixed(1)}" y2="${(32 + Math.sin(ang) * r2).toFixed(1)}" />`;
+    }
+    const wings = def.tree === 'heavenly'
+      ? `<path d="M14 34c-8-10-10-18-8-24 5 6 10 10 17 12M50 34c8-10 10-18 8-24-5 6-10 10-17 12" />`
+      : `<path d="M18 22c-7-8-8-14-4-18 3 6 7 9 12 10M46 22c7-8 8-14 4-18-3 6-7 9-12 10" />`;
+    const core = def.tree === 'heavenly'
+      ? `<path d="M32 10l5 14 14 5-14 5-5 14-5-14-14-5 14-5z" />`
+      : `<path d="M32 12l12 12-7 19-10 5-10-5-7-19z" />`;
+    return `<svg class="astra-emblem" viewBox="0 0 64 64" aria-hidden="true"><circle class="astra-emblem-aura" cx="32" cy="32" r="${24 + Math.min(6, t * 0.4)}"/><g class="astra-emblem-rays">${lines}</g><g class="astra-emblem-wings">${wings}</g><g class="astra-emblem-core">${core}</g></svg>`;
+  }
+
+  _astraCostText(def) {
+    try { return `${Big.from(def.cost).floor().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')} AP`; } catch { return `${def.cost} AP`; }
+  }
+
+  /** Render the Heavenly / Demonic permanent endgame skill trees. */
+  renderAstra() {
+    const s = this.game.save;
+    const treeEl = $('astra-tree');
+    if (!treeEl || !s) return;
+    const treeId = this._astraTree === 'demonic' ? 'demonic' : 'heavenly';
+    const defs = ASTRA_TREES[treeId];
+    const points = astraPointsOf(s);
+    const kills = astraKillsOf(s);
+    const owned = defs.filter((d) => astraStatusOf(s, d.id) === 'OWNED').length;
+    const researchBig = toBig(s.researchBig ?? s.research ?? 0).floor();
+    const bal = $('astra-balance');
+    if (bal) bal.textContent = formatBig(points);
+    const killEl = $('astra-kills');
+    if (killEl) killEl.textContent = `${formatBig(kills)} kills recorded · ${owned}/15 owned on this path`;
+    const conv = $('astra-convert-info');
+    if (conv) {
+      const affordable = astraPointsForCurrency(researchBig);
+      conv.textContent = `Your research: ${formatBig(researchBig)} · converts to ${formatBig(affordable)} AP · 1 AP costs ${formatBig(ASTRA_CURRENCY_PER_POINT)} research (10 Googol)`;
+    }
+    document.querySelectorAll('[data-astra-tree]').forEach((el) => {
+      const active = el.dataset.astraTree === treeId;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    const sub = $('astra-sub');
+    if (sub) sub.textContent = `${treeId === 'heavenly' ? 'HEAVENLY' : 'DEMONIC'} PATH · 15 permanent one-time abilities · costs rise from 1 million to 999 trillion AP · abilities activate immediately and never expire · they stack with the other path and every existing upgrade.`;
+
+    const selectedDef = (this._astraSelected && ASTRA_BY_ID[this._astraSelected]?.tree === treeId)
+      ? ASTRA_BY_ID[this._astraSelected]
+      : defs[0];
+    this._astraSelected = selectedDef.id;
+
+    treeEl.innerHTML = '';
+    const path = document.createElement('div');
+    path.className = `astra-path ${treeId}`;
+    defs.forEach((def) => {
+      const state = astraStatusOf(s, def.id);
+      const tierClass = def.tier >= 13 ? 'ultimate' : def.tier >= 10 ? 'high' : def.tier >= 6 ? 'mid' : 'low';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.id = def.id;
+      btn.className = `astra-node ${treeId} state-${state.toLowerCase()} ${tierClass} tier-${def.tier}${def.id === selectedDef.id ? ' selected' : ''}`;
+      btn.setAttribute('aria-label', `${def.name}, tier ${def.tier}, ${state}, cost ${this._astraCostText(def)}`);
+      btn.innerHTML = `
+        <span class="astra-node-medal">${this._astraGlyphSvg(def)}<span class="astra-tier-no">${def.tier}</span></span>
+        <span class="astra-node-body">
+          <span class="astra-node-top"><span class="astra-tier-tag">TIER ${def.tier}</span><span class="astra-state state-${state.toLowerCase()}">${state}</span></span>
+          <b class="astra-node-name">${esc(def.name)}</b>
+          <span class="astra-node-cost">${def.icon} ${esc(this._astraCostText(def))}</span>
+        </span>`;
+      btn.addEventListener('click', () => {
+        this.game.audio?.play?.('click');
+        this._astraSelected = def.id;
+        this.renderAstra();
+      });
+      path.appendChild(btn);
+    });
+    treeEl.appendChild(path);
+
+    const detail = $('astra-detail');
+    if (detail) {
+      const def = selectedDef;
+      const state = astraStatusOf(s, def.id);
+      const can = s.canBuyAstraAbility ? s.canBuyAstraAbility(def.id) : false;
+      const cost = astraCostBig(def.id);
+      const need = cost.sub(points);
+      const prev = def.tier > 1 ? defs[def.tier - 2] : null;
+      const label = state === 'OWNED'
+        ? 'OWNED · PERMANENTLY ACTIVE'
+        : state === 'LOCKED'
+          ? `LOCKED · OWN TIER ${def.tier - 1} FIRST`
+          : can
+            ? `BUY PERMANENT · ${this._astraCostText(def)}`
+            : `NEED ${this._astraCostText({ cost: need.sign > 0 ? need.toStorage() : 0 })} MORE`;
+      detail.innerHTML = `
+        <div class="astra-detail-head ${treeId}">
+          <div class="astra-detail-emblem">${this._astraGlyphSvg(def)}</div>
+          <div>
+            <span class="astra-tier-tag">${treeId === 'heavenly' ? 'HEAVENLY' : 'DEMONIC'} · TIER ${def.tier}</span>
+            <h3 class="skill-detail-name"><em>${def.icon}</em> ${esc(def.name)}</h3>
+            <span class="astra-state state-${state.toLowerCase()}">${state}</span>
+          </div>
+        </div>
+        <p class="skill-detail-desc">${esc(def.desc)}</p>
+        <div class="skill-detail-rule" aria-hidden="true"></div>
+        <div class="skill-stat-row"><span>PERMANENT EFFECT</span><b class="gold">${esc(def.effect)}</b></div>
+        <div class="skill-stat-row"><span>COST</span><b class="gold">${esc(this._astraCostText(def))}</b></div>
+        <div class="skill-stat-row"><span>STATUS</span><b class="gold">${state}</b></div>
+        <div class="skill-stat-row"><span>REQUIREMENT</span><b>${prev ? `${esc(prev.name)} (Tier ${def.tier - 1})` : 'None · open to all players'}</b></div>
+        <div class="skill-stat-row"><span>DURATION</span><b>Permanent · never expires</b></div>
+        <button type="button" class="skill-confirm astra-buy${can ? '' : ' cant'}"${can ? '' : ' disabled'}>${label}</button>
+        <p class="skill-detail-note">One-time permanent purchase. Activates the moment you buy it. No equip, toggle, timer or cooldown. Stacks with every upgrade and with the other Astra path.</p>`;
+      detail.querySelector('.astra-buy')?.addEventListener('click', () => this._buyAstraAbility(def.id));
+    }
+    const msg = $('astra-msg');
+    if (msg) msg.textContent = this._astraMsg || '';
+  }
+
+  _buyAstraAbility(id) {
+    const s = this.game.save;
+    const def = ASTRA_BY_ID[id];
+    if (!s || !def) return false;
+    const already = s.astraHas(id);
+    if (already) { this._astraMsg = `${def.name} is already owned permanently.`; this.renderAstra(); return false; }
+    if (s.buyAstraAbility(id)) {
+      this._astraSelected = id;
+      this._astraMsg = `${def.name} purchased. ACTIVE permanently on your character.`;
+      this.game.audio?.play?.('build');
+      s.save?.();
+      this.game.syncAstraCloud?.();
+      this.refreshMenuProfile?.();
+      this.renderAstra();
+      document.querySelector(`.astra-node[data-id="${id}"]`)?.classList.add('just-bought');
+      document.querySelector('.astra-detail')?.classList.add('just-bought');
+      return true;
+    }
+    const state = astraStatusOf(s, id);
+    const cost = astraCostBig(id);
+    const need = cost.sub(astraPointsOf(s));
+    this._astraMsg = state === 'LOCKED'
+      ? `Locked: own Tier ${def.tier - 1} first.`
+      : `Need ${this._astraCostText({ cost: need.sign > 0 ? need.toStorage() : 0 })} more. Convert research to Astra Points.`;
+    this.renderAstra();
+    return false;
+  }
+
+  _buyAstraPoints(mode) {
+    const s = this.game.save;
+    if (!s) return;
+    const gained = mode === 'max' ? s.convertResearchToAstra() : s.buyAstraPoints(Math.max(1, Math.floor(Number(mode) || 1)));
+    if (gained && gained.sign > 0) {
+      this._astraMsg = `Converted research: +${formatBig(gained)} Astra Points.`;
+      this.game.audio?.play?.('buy');
+      s.save?.();
+      this.game.syncAstraCloud?.();
+    } else {
+      this._astraMsg = 'Need 10 Googol research for 1 Astra Point.';
+    }
+    this.renderAstra();
   }
 
   _upgradeSkillBranch(b) {

@@ -29,6 +29,7 @@ import { clamp, damp, dist, lerp, addCosts, bigToPlain, toBig, scaleBig, rateTex
 import { Wallet } from './Wallet.js';
 import { Big, formatBig } from './BigNum.js';
 import { currencyMultiplier, multiplierBreakdown, multiplierLabel, CURRENCY_RESOURCE_KEYS, productionDoublers } from './Multipliers.js';
+import { astraMods, recordAstraKill } from './Astra.js';
 import { recordLocalRun } from './LocalLeaderboard.js';
 import { OnlineClient, buildCoopSnapshot } from '../net/Online.js';
 import { CoopGuest } from '../net/CoopGuest.js';
@@ -544,6 +545,11 @@ export class Game {
     this.mutator = null;
     this.mutations = [];
     this.pendingMutation = false;
+    // Astra endgame: internal effect clocks and summoned demonic allies reset per match.
+    this._astraJudgmentT = 0;
+    this._astraSingularityT = 0;
+    this._astraContactT = 0;
+    this.astraAllies = [];
     // What the monsters have learned about the rooms this match.
     this.monsterIntel = { rooms: {} };
     this._intelToastAt = -99;
@@ -2869,7 +2875,24 @@ export class Game {
     if (key === 'cash') mult *= (1 + (this.save?.skillLevel?.('industry') || 0) * 0.08) * (1 + (this.save?.achievementBuff?.('cash') || 0));
     else if (key === 'scrap') mult *= (1 + (this.save?.skillLevel?.('scavenging') || 0) * 0.08) * (1 + (this.save?.achievementBuff?.('scrap') || 0));
     else if (key === 'research') mult *= (1 + (this.save?.skillLevel?.('research') || 0) * 0.10) * (1 + (this.save?.achievementBuff?.('research') || 0));
-    return mult;
+    // Astra: permanent resource multipliers (Holy Overlord, Demon Overlord, kill scaling, ultimate forms).
+    const a = this._astraMods?.() || null;
+    if (a && a.resourceMult > 1) mult *= a.resourceMult;
+    return Number.isFinite(mult) ? Math.min(mult, 1e100) : 1e100;
+  }
+
+  /** Aggregated permanent Astra modifiers for the active profile. */
+  _astraMods() {
+    try { return astraMods(this.save); } catch { return astraMods(null); }
+  }
+
+  /** Upload the profile after an Astra purchase when online. Fails soft offline. */
+  syncAstraCloud() {
+    try {
+      const p = this.online?.uploadSave?.(this.save.data);
+      if (p && typeof p.catch === 'function') p.catch(() => null);
+      return p || null;
+    } catch { return null; }
   }
 
   /** Lossless storage text for one run resource (HUD and API payloads). */
@@ -2884,11 +2907,223 @@ export class Game {
     try { return Big.from(this.resources?.research ?? 0); } catch { return Big.zero; }
   }
 
-  /** Tiff doubles all damage from the player's side in the shared room. */
+  /** Tiff doubles all damage from the player's side in the shared room, plus permanent Astra damage. */
   playerDamageMult(room = null) {
-    if (!this.hasPlayerSurvivor('tiff')) return 1;
-    if (room && this.playerRoom && room !== this.playerRoom) return 1;
-    return TIFF.damageMult * charMultFor(this, 'tiff');
+    const inPlayerRoom = !room || !this.playerRoom || room === this.playerRoom;
+    let mult = 1;
+    if (inPlayerRoom && this.hasPlayerSurvivor?.('tiff')) mult = TIFF.damageMult * charMultFor(this, 'tiff');
+    const a = typeof this._astraMods === 'function' ? this._astraMods() : null;
+    if (inPlayerRoom && a && a.damageMult > 1) mult *= a.damageMult;
+    return Number.isFinite(mult) ? Math.min(mult, 1e100) : 1e100;
+  }
+
+  /** Base damage for passive Astra strikes, scaled with the player's power. */
+  _astraStrikeDamage() {
+    const a = this._astraMods();
+    const p = this.player;
+    const base = Math.max(1, Number(p?.maxHp) || 100) * 10 * Math.max(1, a.damageMult || 1);
+    return Number.isFinite(base) ? Math.max(1, Math.min(base, 1e100)) : 1e100;
+  }
+
+  /** True for any boss-class enemy. */
+  _isBossMonster(m) {
+    return Boolean(m && (m.isBoss || m.isMini || m.isSecretBoss || m.isStoryBoss));
+  }
+
+  /**
+   * Battlefield-wide Astra strike. Normal enemies are annihilated when a form
+   * ability is active; bosses take amplified damage.
+   */
+  astraFieldStrike(origin, baseDmg, source = 'ability', opts = {}) {
+    const a = this._astraMods();
+    const x = Number(origin?.x ?? this.player?.x ?? 0);
+    const z = Number(origin?.z ?? this.player?.z ?? 0);
+    const color = (a.ownedHeavenly || 0) >= (a.ownedDemonic || 0) ? '#ffe6a0' : '#ff4a26';
+    let hits = 0;
+    for (const m of [...(this.monsters || [])]) {
+      if (!m || !m.alive || m.isStoryWayne || m.isNode || m.isClone) continue;
+      const boss = this._isBossMonster(m);
+      const dmg = Math.max(1, Number.isFinite(baseDmg) ? baseDmg : this._astraStrikeDamage());
+      const annihilate = !boss && (opts.annihilate || a.contactKill || a.battlefieldAnnihilation);
+      const amount = annihilate ? Math.max(m.hp || 0, dmg) + dmg : dmg * (boss ? 100 : 1);
+      m.takeDamage(amount, source, origin || this.player || null);
+      hits++;
+      if (hits <= 8) this.effects?.spawnBurst?.(m.x, 1.2, m.z, color, 10, 2.4);
+    }
+    if (hits) {
+      this.effects?.spawnBurst?.(x, 1.4, z, color, 24, 4.2);
+      this.effects?.spawnBurst?.(x, 0.4, z, '#ffffff', 14, 3.4);
+      this.audio?.play?.('ability', { volume: 0.35 });
+    }
+    return hits;
+  }
+
+  /** Every attack with an area/form ability releases explosions and chains. */
+  applyAstraOnHit(target, dmg, from = null, source = 'player') {
+    const a = this._astraMods();
+    if (!a || !a.totalOwned) return;
+    const x = Number(target?.x ?? from?.x ?? 0);
+    const z = Number(target?.z ?? from?.z ?? 0);
+    if (a.battlefieldAnnihilation) {
+      this.astraFieldStrike(target || from, Math.max(1, Number(dmg) || 1) * 10, source);
+      return;
+    }
+    if (!a.aoeOnHit || !(a.explosionRadius > 0)) return;
+    const radius = a.explosionRadius;
+    const mult = Math.min(a.explosionMult || 1, 1e12);
+    const ed = Math.max(1, Math.min(1e100, (Number(dmg) || 1) * mult));
+    const color = (a.ownedHeavenly || 0) >= (a.ownedDemonic || 0) ? '#ffe6a0' : '#ff5a22';
+    let chain = 0;
+    for (const m of [...(this.monsters || [])]) {
+      if (!m || m === target || !m.alive || m.isStoryWayne || m.isNode || m.isClone) continue;
+      if (dist(x, z, m.x, m.z) > radius) continue;
+      m.takeDamage(ed, source, from || target || this.player || null);
+      chain++;
+      if (chain <= 6) this.effects?.spawnBurst?.(m.x, 1.2, m.z, color, 7, 2.0);
+    }
+    this.effects?.spawnBurst?.(x, 0.8, z, color, 12, radius * 0.35);
+    this.effects?.spawnBurst?.(x, 0.3, z, '#ffffff', 6, radius * 0.25);
+  }
+
+  /** Infernal Dominion: turret hits explode and heal the player through lifesteal. */
+  astraTurretStrike(target, dmg, room = null) {
+    const a = this._astraMods();
+    if (!a || !a.totalOwned) return;
+    const inRoom = !room || !this.playerRoom || room === this.playerRoom;
+    if (!inRoom) return;
+    if (a.turretLifesteal > 0 && this.player?.alive && Number.isFinite(dmg)) {
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.min(this.player.maxHp, dmg * a.turretLifesteal));
+      this.effects?.spawnBurst?.(this.player.x, 1.2, this.player.z, '#ff5a22', 4, 1.4);
+    }
+    if (a.aoeOnHit && a.explosionRadius > 0 && target && a.ownedDemonic > 0) this.applyAstraOnHit(target, dmg, { x: target.x, z: target.z }, 'turret');
+  }
+
+  /** Called for every enemy killed on the player's side. */
+  _astraOnKill(monster) {
+    if (!this.save?.data || this.mode === 'monster' || this.coopGuest) return;
+    try {
+      const res = recordAstraKill(this.save, { boss: this._isBossMonster(monster) });
+      if (res.points && res.points.sign > 0) {
+        this.save.markDirty?.();
+        this.ui?.toast?.(`Soul Harvest: +${formatBig(res.points)} Astra Points.`, 'good');
+        this.floatText?.(`+${formatBig(res.points)} AP`, monster?.x ?? this.player?.x ?? 0, monster?.z ?? this.player?.z ?? 0, 'gold', { y: 2.1, maxLife: 1.2 });
+      }
+      if (res.resourceMult > 1) {
+        const boss = this._isBossMonster(monster);
+        this.addResource('cash', (boss ? 500 : 40) * res.resourceMult);
+        this.addResource('research', (boss ? 200 : 5) * res.resourceMult);
+      }
+    } catch { /* Astra rewards must never break a kill */ }
+  }
+
+  /** Passive permanent Astra effects: regeneration, creation, allies, contact kills, judgment, implosion. */
+  updateAstra(dt) {
+    const p = this.player;
+    if (!p || !p.alive || this.mode === 'monster' || this.coopGuest) return;
+    const a = this._astraMods();
+    if (!a || !a.totalOwned) return;
+    const color = a.ownedHeavenly >= a.ownedDemonic ? '#ffe6a0' : '#ff4a26';
+
+    // Permanent regeneration from immortality / fortress abilities.
+    if (a.regenFrac > 0) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * a.regenFrac * dt);
+
+    // Infinite Creation / ultimate forms: permanent resource generation every second.
+    for (const key of ['cash', 'scrap', 'power', 'gold', 'research']) {
+      const rate = a.passiveResources[key] || 0;
+      if (rate > 0) this.addResource(key, rate * dt);
+    }
+
+    // Lord of the Apocalypse: battlefield-wide demonic destruction on every attack is applied in applyAstraOnHit.
+    // Army of the Damned: permanent demonic allies that fight and are always replenished.
+    if (a.allies > 0) {
+      if (!this.astraAllies) this.astraAllies = [];
+      const count = Math.min(12, Math.max(0, Math.floor(a.allies)));
+      while (this.astraAllies.length < count) {
+        const i = this.astraAllies.length;
+        const ang = (i / count) * Math.PI * 2;
+        this.astraAllies.push({ x: p.x + Math.cos(ang) * 2, z: p.z + Math.sin(ang) * 2, cd: 0 });
+      }
+      if (this.astraAllies.length > count) this.astraAllies.length = count;
+      const strike = this._astraStrikeDamage() * 0.5;
+      this.astraAllies.forEach((ally, i) => {
+        ally.cd = Math.max(0, (ally.cd || 0) - dt);
+        let target = null, bd = Infinity;
+        for (const m of this.monsters || []) {
+          if (!m.alive || m.isNode || m.isStoryWayne || m.isClone) continue;
+          const d = dist(ally.x, ally.z, m.x, m.z);
+          if (d < 18 && d < bd) { bd = d; target = m; }
+        }
+        if (target) {
+          if (bd > 1.6) {
+            const dx = target.x - ally.x, dz = target.z - ally.z;
+            const len = Math.hypot(dx, dz) || 1;
+            const step = Math.min(bd - 1.4, 5 * dt);
+            ally.x += (dx / len) * step; ally.z += (dz / len) * step;
+          } else if (ally.cd <= 0) {
+            ally.cd = 0.45;
+            target.takeDamage(strike, 'ability', { x: ally.x, z: ally.z });
+            this.effects?.tracer?.(ally.x, 1.1, ally.z, target.x, target.hitY ?? 1.2, target.z, color);
+            this.effects?.spawnBurst?.(target.x, 1.2, target.z, color, 5, 1.8);
+          }
+        } else {
+          const ang = (i / count) * Math.PI * 2;
+          const tx = p.x + Math.cos(ang) * 2, tz = p.z + Math.sin(ang) * 2;
+          ally.x += (tx - ally.x) * Math.min(1, dt * 2);
+          ally.z += (tz - ally.z) * Math.min(1, dt * 2);
+        }
+      });
+    }
+
+    // Absolute Divinity / ultimate forms: standard enemies die on contact.
+    if (a.contactKill) {
+      this._astraContactT = Math.max(0, (this._astraContactT || 0) - dt);
+      if (this._astraContactT <= 0) {
+        this._astraContactT = 0.2;
+        const strike = this._astraStrikeDamage();
+        for (const m of [...(this.monsters || [])]) {
+          if (!m.alive || m.isNode || m.isStoryWayne || m.isClone) continue;
+          if (dist(p.x, p.z, m.x, m.z) > 2.4) continue;
+          const boss = this._isBossMonster(m);
+          m.takeDamage(boss ? strike * 10 : Math.max(m.hp || 0, strike) + strike, 'ability', p);
+          this.effects?.spawnBurst?.(m.x, 1.0, m.z, color, 10, 2.4);
+        }
+      }
+    }
+
+    // Judgment of Heaven: periodic passive divine strike on every enemy.
+    if (a.judgment) {
+      this._astraJudgmentT = (this._astraJudgmentT || 0) - dt;
+      if (this._astraJudgmentT <= 0) {
+        this._astraJudgmentT = 4;
+        this.astraFieldStrike({ x: p.x, z: p.z }, this._astraStrikeDamage(), 'ability', { annihilate: true });
+        this.caption?.('Judgment of Heaven strikes the battlefield');
+      }
+    }
+
+    // Unholy Singularity: pull nearby enemies in, annihilate normals and hit bosses hard.
+    if (a.singularity) {
+      this._astraSingularityT = (this._astraSingularityT || 0) - dt;
+      if (this._astraSingularityT <= 0) {
+        this._astraSingularityT = 5;
+        const strike = this._astraStrikeDamage() * 100;
+        for (const m of [...(this.monsters || [])]) {
+          if (!m.alive || m.isNode || m.isStoryWayne || m.isClone) continue;
+          const d = dist(p.x, p.z, m.x, m.z);
+          if (d > 24) continue;
+          if (d > 1.2 && !this._isBossMonster(m)) {
+            const dx = p.x - m.x, dz = p.z - m.z, len = Math.hypot(dx, dz) || 1;
+            const step = Math.min(d - 0.8, Math.max(1.5, d * 0.35));
+            m.x += (dx / len) * step;
+            m.z += (dz / len) * step;
+          }
+          const boss = this._isBossMonster(m);
+          m.takeDamage(boss ? strike : Math.max(m.hp || 0, strike) + strike, 'ability', p);
+          this.effects?.spawnBurst?.(m.x, 1.1, m.z, '#b02cff', 10, 2.4);
+        }
+        this.effects?.spawnBurst?.(p.x, 1.2, p.z, '#6a1020', 22, 4.2);
+        this.audio?.play?.('ability', { volume: 0.35 });
+      }
+    }
   }
 
   /** Save the kept share of this match's unspent research once: 10%, or 100% at Prestige 6+. */
@@ -2904,7 +3139,10 @@ export class Game {
         : Big.from(this.resources?.research ?? 0);
     } catch { runResearch = Big.zero; }
     const fullKeep = runResearchKeep(prestigeLevel(this.save)) >= 1;
-    const gainBig = fullKeep ? runResearch.floor() : runResearch.floor().divNum(10, 0).floor();
+    let gainBig = fullKeep ? runResearch.floor() : runResearch.floor().divNum(10, 0).floor();
+    // Astra resource multipliers (Holy Overlord, Demon Overlord, ultimate forms) boost banked research too.
+    const astraRes = typeof this._astraMods === 'function' ? (this._astraMods().resourceMult || 1) : 1;
+    if (gainBig.sign > 0 && astraRes > 1 && Number.isFinite(astraRes)) gainBig = gainBig.mulNum(astraRes).floor();
     if (this.resources?.set) this.resources.set('research', 0);
     else this.resources.research = 0;
     this._bankedResearch = 0;
@@ -3934,6 +4172,7 @@ export class Game {
         let dmg = ((weapon.damage || 1) * 12) * weaponMult * (p.damageMult || 1) * firearms * boost * (crit ? 2 : 1) * academyDmg;
         if (P.execute && best.hp / best.maxHp <= (P.executeBelow || 0.4)) dmg *= 1 + P.execute;
         best.takeDamage(dmg, isPlayer ? 'player' : 'coop', { x: p.x, z: p.z });
+        if (isPlayer) this.applyAstraOnHit?.(best, dmg, { x: p.x, z: p.z }, 'player');
         let dealt = dmg;
         if (P.bleed) best.applyBurn?.(dmg * P.bleed, 3);
         if (P.splash) {
@@ -3946,7 +4185,8 @@ export class Game {
             dealt += sd;
           }
         }
-        if (P.lifesteal && p.hp != null) p.hp = Math.min(p.maxHp || p.hp, p.hp + dealt * P.lifesteal);
+        const gunSteal = (P.lifesteal || 0) + (isPlayer ? (p.astraLifesteal || 0) : 0);
+        if (gunSteal > 0 && p.hp != null) p.hp = Math.min(p.maxHp || p.hp, p.hp + dealt * gunSteal);
         const pellets = Math.max(1, weapon.pellets || 1);
         for (let i = 0; i < pellets; i++) {
           const off = (i - (pellets - 1) / 2) * 0.09;
@@ -3986,6 +4226,7 @@ export class Game {
       if (crit) this.effects.spawnBurst(m.x, 1.3, m.z, '#ffe07a', 8, 1.4);
       this.shake?.(0.08);
     }
+    if (struck.length && isPlayer) this.applyAstraOnHit?.(struck[0].m, struck[0].dmg, { x: p.x, z: p.z }, 'player');
     // Melee can also strike Wayne's raiders and any hostile NPC.
     for (const b of [...(this.aiSurvivors || [])]) {
       if (!this._playerTargetableNpc(b)) continue;
@@ -4018,7 +4259,8 @@ export class Game {
         }
       }
     }
-    if (P.lifesteal && dealt > 0 && p.hp != null) p.hp = Math.min(p.maxHp || p.hp, p.hp + dealt * P.lifesteal);
+    const meleeSteal = (P.lifesteal || 0) + (isPlayer ? (p.astraLifesteal || 0) : 0);
+    if (meleeSteal > 0 && dealt > 0 && p.hp != null) p.hp = Math.min(p.maxHp || p.hp, p.hp + dealt * meleeSteal);
     if (!hit) this.effects.spawnBurst(p.x + Math.sin(p.facing) * 1.2, 1.1, p.z + Math.cos(p.facing) * 1.2, '#9a948a', 3, 0.9);
   }
 
@@ -4180,6 +4422,8 @@ export class Game {
       this.caption('A fake clone fades away');
       return;
     }
+    // Astra permanent kill tracking, Soul Harvest and Devourer of Worlds scaling.
+    this._astraOnKill?.(monster);
     if (monster?.isGladiator && this.gladiator) {
       const g = this.gladiator;
       g.kills = (g.kills || 0) + 1;
@@ -4366,6 +4610,7 @@ export class Game {
     }
     if (this.story) this._updateStory(dt);
     this._updateExpansion(dt);
+    this.updateAstra(dt);
 
     // ---- AI survivors ----
     const actor = this.actor();

@@ -205,7 +205,7 @@
       </div>
       <div id="hud-meta" class="hud-meta" aria-label="Version and volume">
         <span id="hud-mult" class="hud-mult hidden"></span>
-        <span id="hud-version">v1.9.0</span>
+        <span id="hud-version">v1.9.1</span>
         <span id="hud-vol">VOL 55% · SFX 80%</span>
       </div>
     </div>
@@ -305,7 +305,7 @@
           <div class="home-badges-row"><span class="home-badges-label">BADGES</span><div id="home-badges" class="badge-strip" aria-label="Player badges"></div></div>
           <p class="goal" id="menu-goal"></p>
           <p class="offline" id="offline-status" aria-live="polite"></p>
-          <p class="menu-version" id="menu-version">HAUNTE HALL v1.9.0</p>
+          <p class="menu-version" id="menu-version">HAUNTE HALL v1.9.1</p>
         </footer>
       </div>
     </div>
@@ -610,6 +610,7 @@
           <button id="skill-tab-upgrades" class="skill-tab active" role="tab" aria-selected="true" data-skill-tab="upgrades">SKILL TREE</button>
           <button id="skill-tab-equipment" class="skill-tab" role="tab" aria-selected="false" data-skill-tab="equipment">EQUIPMENT</button>
           <button id="skill-tab-shop" class="skill-tab" role="tab" aria-selected="false" data-skill-tab="shop">SHOP</button>
+          <button id="skill-tab-astra" class="skill-tab astra-tab-btn" role="tab" aria-selected="false" data-skill-tab="astra">ASTRA</button>
         </div>
         <div id="skill-tree-view" class="skill-view">
           <div class="skill-sub-row">
@@ -621,6 +622,42 @@
             <div id="skill-tree" class="skill-tree"></div>
             <aside id="skill-detail" class="skill-detail" aria-live="polite"></aside>
           </div>
+        </div>
+        <div id="skill-astra" class="skill-view astra-view hidden" aria-label="Astra endgame skill trees">
+          <div class="astra-hero">
+            <div>
+              <h3 class="astra-hero-title">ASTRA ASCENSION</h3>
+              <p class="astra-hero-sub">Permanent one-time endgame powers. Buy once, own forever. Heavenly and Demonic abilities activate at once, never expire, and stack with everything.</p>
+            </div>
+            <div class="astra-balance-card">
+              <span class="astra-balance-label">ASTRA POINTS</span>
+              <b id="astra-balance">0</b>
+              <small id="astra-kills" class="muted"></small>
+            </div>
+          </div>
+          <div class="astra-convert" aria-label="Buy Astra Points with research">
+            <div class="astra-convert-text">
+              <b>CONVERT RESEARCH → ASTRA POINTS</b>
+              <small>10 Googol research = 1 Astra Point (1 Googol = 0.1 AP). Exact Big numbers, no overflow.</small>
+              <small id="astra-convert-info" class="muted"></small>
+            </div>
+            <div class="astra-convert-btns">
+              <button type="button" data-astra-buy="1">BUY 1 AP</button>
+              <button type="button" data-astra-buy="10">BUY 10 AP</button>
+              <button type="button" data-astra-buy="1000">BUY 1,000 AP</button>
+              <button type="button" data-astra-buy="max" class="astra-convert-max">CONVERT MAX</button>
+            </div>
+          </div>
+          <div class="astra-tree-tabs" role="tablist" aria-label="Astra paths">
+            <button type="button" class="astra-tree-tab heavenly active" role="tab" aria-selected="true" data-astra-tree="heavenly">✦ HEAVENLY PATH</button>
+            <button type="button" class="astra-tree-tab demonic" role="tab" aria-selected="false" data-astra-tree="demonic">☠ DEMONIC PATH</button>
+          </div>
+          <p id="astra-sub" class="muted small astra-sub"></p>
+          <div class="astra-layout">
+            <div id="astra-tree" class="astra-tree" aria-live="polite"></div>
+            <aside id="astra-detail" class="skill-detail astra-detail" aria-live="polite"></aside>
+          </div>
+          <p id="astra-msg" class="muted small astra-msg" aria-live="polite"></p>
         </div>
         <div id="skill-equipment" class="skill-equipment skill-view hidden">
           <h4>MELEE WEAPONS, GUNS AND ARMOR</h4>

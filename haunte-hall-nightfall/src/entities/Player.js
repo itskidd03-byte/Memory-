@@ -13,6 +13,7 @@ import { academyBonuses, FIRE_RATE_MIN_FACTOR, FIRE_RATE_MIN_SECONDS } from '../
 import { prestigeCharMult, prestigeShopMult, prestigeMoneyMult, prestigeDamageMult } from '../core/Prestige.js';
 import { characterCurrencyMult, doublerMult } from '../core/Multipliers.js';
 import { modsForGame, masteryPerkCount, characterBuildDef, selectedCharacterCosmetic, applyCharacterCosmetic, getExp, expansionEvent } from '../core/Expansion.js';
+import { astraMods } from '../core/Astra.js';
 
 /** Imported CC0 weapon models (Mint and Quaternius). Missing keys use the code-built model. */
 export const IMPORTED_WEAPON_KEYS = {
@@ -904,6 +905,23 @@ export class Player {
     this.speed = 0;
     this.maxHp = this._isWayne ? Math.max(WAYNE.hp, Math.round(WAYNE.hp * storyMult)) : Math.max(1, Math.round((100 + skill('vitality') * 10 + Math.floor(buff('hp')) + this.academy.maxHpBonus) * this.charMult));
     this.hp = this.maxHp;
+    // Astra permanent endgame abilities apply at once to the real character stats.
+    const astra = astraMods(save);
+    this.astraFireRateMult = Math.max(1, Math.min(1000, astra.fireRateMult || 1));
+    this.astraLifesteal = astra.lifesteal || 0;
+    this.astraImmuneNormal = Boolean(astra.immuneNormal);
+    this.astraImmuneAllNormal = Boolean(astra.immuneAllNormal);
+    this.astraAutoRevive = Boolean(astra.autoRevive);
+    this.astraDamageTakenMult = Number.isFinite(astra.damageTakenMult) ? astra.damageTakenMult : 1;
+    this.astraStatusImmune = Boolean(astra.statusImmune);
+    this.astraRegenFrac = astra.regenFrac || 0;
+    this.moveSpeed = Math.min(1e6, this.moveSpeed * Math.max(1, astra.speedMult || 1));
+    this.sprintSpeed = Math.min(1e6, this.sprintSpeed * Math.max(1, astra.speedMult || 1));
+    this.damageMult = Math.min(1e100, this.damageMult * Math.max(1, astra.damageMult || 1));
+    this.maxHp = Math.max(1, Math.round(Math.min(1e300, this.maxHp * Math.max(1, astra.hpMult || 1))));
+    this.hp = this.maxHp;
+    this.armor = Math.min(MAX_ARMOR_REDUCTION, this.armor + Math.max(0, astra.armorAdd || 0));
+    this.resourceMult = Math.min(1e100, this.resourceMult * Math.max(1, astra.resourceMult || 1));
     this.maxStamina = Math.max(1, Math.round((100 + skill('endurance') * 10 + Math.floor(buff('stamina'))) * this.charMult));
     this.stamina = this.maxStamina;
     const chosenWeapon = save?.data?.selected?.weapon;
@@ -1163,8 +1181,9 @@ export class Player {
     const rawSwing = w.swing || 0.42;
     const rawCd = w.cooldown || 0.55;
     // Academy fire rate speeds attacks up to a weapon-specific floor.
-    const swing = Math.max(rawSwing * FIRE_RATE_MIN_FACTOR, rawSwing / (tierSpeed * academyRate));
-    const cooldown = Math.max(Math.max(FIRE_RATE_MIN_SECONDS, rawCd * FIRE_RATE_MIN_FACTOR), rawCd / (tierSpeed * academyRate));
+    const astraRate = Math.max(1, Math.min(1000, this.astraFireRateMult || 1));
+    const swing = Math.max(0.015, Math.max(rawSwing * FIRE_RATE_MIN_FACTOR, rawSwing / (tierSpeed * academyRate)) / astraRate);
+    const cooldown = Math.max(0.04, Math.max(Math.max(FIRE_RATE_MIN_SECONDS, rawCd * FIRE_RATE_MIN_FACTOR), rawCd / (tierSpeed * academyRate)) / astraRate);
     this.attacking = swing;
     this.attackHitAt = swing * 0.52;
     this.attackCd = cooldown * (this.attackCdMult || 1);
@@ -1187,10 +1206,17 @@ export class Player {
       return;
     }
     if (this.game && (this.game.time || 0) < (this.invincibleUntil || 0)) return;
+    // Astra: permanent immunity to ordinary enemies (bosses can still hurt divine forms).
+    if (this.astraImmuneAllNormal || this.astraImmuneNormal) {
+      const bossAtt = Boolean(from && (from.isBoss || from.isMini || from.isSecretBoss || from.isStoryBoss));
+      const ordinary = !source || source === 'monster' || source === 'trap' || source === 'zombie' || source === 'explosion' || source === 'status';
+      if (ordinary && !bossAtt) return;
+    }
     const mult = (this.def.role === 'Medic' ? 0.92 : 1) / (this.charMult || 1);
     const armor = Math.min(MAX_ARMOR_REDUCTION, this.armor || 0);
     const resist = clamp(modsForGame(this.game).playerResist || 0, 0, 0.75);
-    const dmg = amount * mult * (1 - armor) * (1 - resist);
+    const astraTaken = Number.isFinite(this.astraDamageTakenMult) ? this.astraDamageTakenMult : 1;
+    const dmg = amount * mult * (1 - armor) * (1 - resist) * astraTaken;
     this.hp -= dmg;
     this.damageTakenThisNight += dmg;
     this.invuln = 0.45;
@@ -1201,7 +1227,7 @@ export class Player {
     const dir = fx != null && fz != null ? Math.atan2(fx - this.x, fz - this.z) - this.facing : (Math.random() * 2 - 1) * Math.PI;
     const part = from?.part || (dmg >= 22 ? 'torso' : ['torso', 'arm', 'leg', 'shoulder'][Math.floor(Math.random() * 4)]);
     this.char.hurt(dir, part);
-    if (part === 'leg') this.limpT = 3.5;
+    if (part === 'leg' && !this.astraStatusImmune) this.limpT = 3.5;
     this.game.audio.play('hurt', { volume: 0.9 });
     this.game.effects.spawnBurst(this.x, 1.1, this.z, '#c8382f', 7, 1.8);
     this.game.effects.blood?.(this.x, 1.0, this.z, 10, null);
@@ -1211,6 +1237,16 @@ export class Player {
     this.game.camFx && (this.game.camFx.kick = Math.max(this.game.camFx.kick || 0, 0.9));
     this.game.floatText?.(`-${Math.max(1, Math.round(dmg))}`, this.x, this.z, 'danger', { y: 2.1, maxLife: 0.95, rise: 1.15 });
     if (this.hp <= 0) {
+      // Divine Resurrection: permanent automatic revival at full health, battles continue.
+      if (this.astraAutoRevive) {
+        this.hp = this.maxHp;
+        this.invuln = 2.5;
+        this.limpT = 0;
+        this.game.ui?.toast?.('Divine Resurrection: you rise again at full health!', 'good');
+        this.game.effects?.spawnBurst?.(this.x, 1.2, this.z, '#ffe6a0', 26, 3.4);
+        this.game.audio?.play?.('ability', { volume: 0.4 });
+        return;
+      }
       if (this.secondWindUses > 0) {
         this.secondWindUses--;
         this.hp = Math.max(1, Math.round(this.maxHp * 0.25));

@@ -18,6 +18,11 @@ import { SURVIVOR_ABILITY_IDS } from '../core/SkillTree.js';
 import { Big } from '../core/BigNum.js';
 import { productionDoublers, doublerCost as doublerCostFor, MAX_PRODUCTION_DOUBLERS } from '../core/Multipliers.js';
 import {
+  defaultAstraSave, sanitizeAstra, mergeAstra, astraPointsBig as astraPointsOf, astraKillsBig as astraKillsOf,
+  astraOwned as astraOwnedList, astraStatus as astraStatusOf, canBuyAstra, astraCostBig, astraCurrencyCost,
+  astraPointsForCurrency, grantAstraPoints, ASTRA_BY_ID
+} from '../core/Astra.js';
+import {
   PRESTIGE_COST, PRESTIGE_ABILITY_MAX, sanitizePrestige, prestigeShopMult, prestigeCharMult,
   prestigeMoneyMult, prestigeDamageMult, prestigeDurationMult, prestigeCooldownMult,
   abilityUpgradeLevel, prestigeUpgradeCost
@@ -150,6 +155,7 @@ function defaults() {
     gladiator: sanitizeGladiator({}),
     story: defaultStorySave(),
     expansion: defaultExpansionSave(),
+    astra: defaultAstraSave(),
     shop: { owned: [], counts: {} },
     prestige: sanitizePrestige({}),
     academyBase: sanitizeAcademyBase({}),
@@ -239,6 +245,7 @@ function sanitize(raw) {
   out.prestige = sanitizePrestige(raw.prestige);
   out.story = sanitizeStory(raw.story);
   out.expansion = sanitizeExpansion(raw.expansion);
+  out.astra = sanitizeAstra(raw.astra);
   // Pending Gladiator research survives an app close: bank it on load.
   if (out.gladiator.pendingResearch > 0) {
     out.currency.research = bigAdd(out.currency.research, runResearchBanked(out.gladiator.pendingResearch, out.prestige.level));
@@ -769,6 +776,8 @@ export class SaveManager {
       career: { ...(old.career || {}), highestPrestige: Math.max(Number(old.career?.highestPrestige) || 0, nextLevel) },
       story: JSON.parse(JSON.stringify(old.story || defaultStorySave())),
       expansion: JSON.parse(JSON.stringify(old.expansion || defaultExpansionSave())),
+      // Astra purchases and points are permanent: prestige never resets them.
+      astra: JSON.parse(JSON.stringify(old.astra || defaultAstraSave())),
       academyBase: JSON.parse(JSON.stringify(old.academyBase || {}))
     });
     this.refreshUnlocks();
@@ -832,6 +841,70 @@ export class SaveManager {
     this.data.currency.echoes = this.echoes + Math.max(0, Math.floor(Number(gain) || 0));
     this.markDirty();
     return Math.max(0, Math.floor(Number(gain) || 0));
+  }
+
+  /* ------------------------ Astra endgame progression ------------------------ */
+
+  get astraPointsBig() { return astraPointsOf(this); }
+  get astraKillsBig() { return astraKillsOf(this); }
+
+  astraOwned(tree) { return astraOwnedList(this, tree); }
+
+  astraHas(id) {
+    const def = ASTRA_BY_ID[id];
+    return Boolean(def && this.astraOwned(def.tree).includes(id));
+  }
+
+  astraStatus(id) { return astraStatusOf(this, id); }
+
+  canBuyAstraAbility(id) { return canBuyAstra(this, id); }
+
+  /** Permanently buy one Astra ability. Cannot buy twice, and never goes negative. */
+  buyAstraAbility(id) {
+    if (!this.canBuyAstraAbility(id)) return false;
+    const def = ASTRA_BY_ID[id];
+    const cost = astraCostBig(id);
+    const next = this.astraPointsBig.sub(cost);
+    if (next.sign < 0) return false;
+    if (!this.data.astra) this.data.astra = defaultAstraSave();
+    this.data.astra.points = next.toStorage();
+    if (!this.data.astra.owned[def.tree].includes(id)) this.data.astra.owned[def.tree].push(id);
+    this.addStat('skillsBought', 1);
+    this.markDirty();
+    this.save();
+    return true;
+  }
+
+  /** Buy a whole number of Astra Points with research: 10 Googol research = 1 AP. */
+  buyAstraPoints(points) {
+    const gain = astraPointsForCurrency(astraCurrencyCost(points));
+    if (gain.sign <= 0) return Big.zero;
+    const cost = astraCurrencyCost(gain);
+    if (this.researchBig.cmp(cost) < 0) return Big.zero;
+    this.data.currency.research = this.researchBig.sub(cost).toStorage();
+    grantAstraPoints(this, gain);
+    this.addStat('skillsBought', 1);
+    this.markDirty();
+    return gain;
+  }
+
+  /** Convert as much research as possible into Astra Points. Leftover below 10 Googol stays. */
+  convertResearchToAstra() {
+    const gain = astraPointsForCurrency(this.researchBig);
+    if (gain.sign <= 0) return Big.zero;
+    const cost = astraCurrencyCost(gain);
+    if (this.researchBig.cmp(cost) < 0) return Big.zero;
+    this.data.currency.research = this.researchBig.sub(cost).toStorage();
+    grantAstraPoints(this, gain);
+    this.addStat('skillsBought', 1);
+    this.markDirty();
+    return gain;
+  }
+
+  addAstraPoints(amount) {
+    const gain = grantAstraPoints(this, amount);
+    if (gain.sign > 0) this.markDirty();
+    return gain;
   }
 
   /** Spend echoes on one shop item or one more helper hire. */
@@ -1012,7 +1085,10 @@ export class SaveManager {
   importJSON(text) {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid save file');
+    const prevAstra = sanitizeAstra(this.data?.astra);
     this.data = sanitize(parsed);
+    // Purchased Astra abilities can never be lost during a save import or sync.
+    this.data.astra = mergeAstra(prevAstra, this.data.astra);
     this.save();
     this.refreshUnlocks();
     return this.data;
