@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.3**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.8.4**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.8.3 in-app update parts.
+holds the 1.8.4 in-app update parts.
 
 ## 1. What is already set up
 
@@ -303,6 +303,32 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 > - Quality settings: Low, Medium, High and Ultra.
 >
 > No ads. No accounts. Progress saves on your device.
+
+## 9. Release notes — 1.8.4
+
+- Version 1.8.4 (`versionCode 72`). Signed files:
+  `builds/android/HaunteHall-1.8.4-release.aab` (SHA-256
+  `a98dbb3a8aefac4e6c38b65ef75959d851ed221a624a817275b089a520c99be2`,
+  151,291,696 bytes) and `builds/android/HaunteHall-1.8.4-release.apk`
+  (SHA-256 `2a11df9f123c74b40628e288d31861f64874d9b7157b7d3629743383ce65fc93`,
+  157,191,004 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets `assets/index-BBfMYykP.js` and `assets/index-Bj4G3ggH.css`.
+- **Exact lifetime research:** every research point banked or granted now adds
+  exact Big digits to the lifetime research total at once. The points stay
+  counted after research is spent or reset by prestige. Run end no longer adds
+  the same banked research a second time. Badge stats stay in safe-number
+  range, so they cannot round the leaderboard total. An old save lifts its
+  lifetime total to the exact current research balance on load. The old capped
+  9Qa value cannot recover digits the old game never stored; new research adds
+  exact digits above it.
+- **Prestige movement speed:** prestige no longer changes walk or sprint
+  speed. The prestige panel now says movement speed is not changed.
+- Checks: 249 tests pass; the web build and dist check pass; the signed APK
+  and AAB use the same release key; the joined update parts match the SHA-256
+  in `update.json`. The Android build was not tested on the emulator or a real
+  phone.
 
 ## 9. Release notes — 1.8.3
 
@@ -1037,7 +1063,12 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   `builds/android/HaunteHall-1.8.3-release.apk` (`versionCode 71`); it removes
   the prestige foot-speed cap so each prestige keeps raising movement speed.
   It has tests but was not tested on the emulator or a real phone. The live
-  site serves the 1.8.3 build, split APK parts and `update.json`.
+  site serves the 1.8.3 build, split APK parts and `update.json`. The 1.8.4
+  build is `builds/android/HaunteHall-1.8.4-release.aab` and
+  `builds/android/HaunteHall-1.8.4-release.apk` (`versionCode 72`); it tracks
+  lifetime research exactly and makes prestige leave movement speed unchanged.
+  It has tests but was not tested on the emulator or a real phone. The live
+  site serves the 1.8.4 build, split APK parts and `update.json`.
 - No real-phone test has been done yet. Check touch size, safe areas, frame
   rate, heat, background/resume, the back button, saves after a restart and
   audio start on a low-RAM phone.

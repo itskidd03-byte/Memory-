@@ -283,6 +283,13 @@ function sanitize(raw) {
       highestPrestige: Math.max(0, Math.floor(Number(out.prestige?.level) || 0))
     };
     out.career = sanitizeCareer(raw.career, seed);
+    // The exact research balance is never more than lifetime research earned.
+    // Use it as a floor so old saves capped at 9Qa lift to their real balance.
+    try {
+      if (Big.compare(out.currency.research ?? 0, out.career.research) > 0) {
+        out.career.research = bigStorage(null, out.currency.research);
+      }
+    } catch { /* keep the stored lifetime total */ }
   }
   out.continueRun = raw.continueRun && typeof raw.continueRun === 'object' && !Array.isArray(raw.continueRun)
     && raw.continueRun.v === 1 && raw.continueRun.opts && typeof raw.continueRun.opts.mapId === 'string'
@@ -498,7 +505,14 @@ export class SaveManager {
 
   setResearchBig(value) {
     const b = Big.from(value);
-    this.data.currency.research = (b.sign < 0 ? Big.zero : b).toStorage();
+    const next = b.sign < 0 ? Big.zero : b;
+    this.data.currency.research = next.toStorage();
+    // The research balance is never more than lifetime research. Lift the exact lifetime floor.
+    const career = this.career;
+    if (Big.compare(next, Big.from(career.research || 0)) > 0) {
+      career.research = next.toStorage();
+      this.data.career = career;
+    }
     this.markDirty();
   }
 
@@ -507,8 +521,13 @@ export class SaveManager {
     try { gain = Big.from(amount).round(); } catch { gain = Big.zero; }
     if (gain.sign <= 0 || gain.isZero()) return 0;
     this.data.currency.research = this.researchBig.add(gain).toStorage();
+    // Exact lifetime research: count every point ever banked or granted, even after it is spent or reset by prestige.
+    const career = this.career;
+    career.research = Big.from(career.research || 0).add(gain).toStorage();
+    this.data.career = career;
     const asNum = gain.toNumber();
-    const stat = Number.isFinite(asNum) ? asNum : Number.MAX_SAFE_INTEGER;
+    // Badge stats stay in safe-number range. The exact lifetime total lives in career.research.
+    const stat = Number.isSafeInteger(asNum) && asNum > 0 ? asNum : Number.MAX_SAFE_INTEGER;
     this.addStat('researchEarned', stat);
     this.markDirty();
     return stat;

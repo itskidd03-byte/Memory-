@@ -146,7 +146,7 @@ test('research is stored losslessly above 2^53 and old saves migrate without los
     assert.equal(save.echoes, 7);
     assert.equal(save.doublers, 0);
     assert.equal(save.career.cash, '3500', 'career cash seeded from badge + current stats');
-    assert.equal(save.career.research, '500', 'career research seeded from badge + current stats');
+    assert.equal(save.career.research, '123456', 'career research seed uses the higher exact balance as a floor');
     assert.equal(save.career.kills, 13);
     assert.equal(save.career.highestNight, 5);
     assert.equal(save.career.highestPrestige, 2);
@@ -226,6 +226,39 @@ test('account progress lifts research past the old 9Qa cap from the exact balanc
     const progress = Game.prototype.accountProgress.call({ save });
     assert.equal(progress.research, huge);
     assert.equal(formatBig(progress.research), '9 Googol Googol');
+  });
+});
+
+test('lifetime research stays exact after banking, spending and double-count safety', () => {
+  withStorage(() => {
+    const save = new SaveManager();
+    save.data.career = sanitizeCareerForTest('1000', '9000000000000000');
+    const huge = '9' + '0'.repeat(200);
+    save.addResearch(huge);
+    const expected = Big.from('9000000000000000').add(Big.from(huge)).toStorage();
+    assert.equal(save.career.research, expected, 'banked research adds exact digits to lifetime total');
+    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(expected)), 0);
+    // Spending research or a prestige reset never lowers the lifetime total.
+    save.data.currency.research = '0';
+    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save }).research), Big.from(expected)), 0);
+    // Run end does not add the same banked research a second time.
+    const fake = {
+      mode: 'solo', coopGuest: false, time: 10, save,
+      survivorDef: { id: 'mara' }, mapDef: { id: 'blackwood' },
+      matchStats: { nights: 1, kills: 1, bossKills: 0, earned: { cash: 0, scrap: 0, power: 0, gold: 0, research: 0 }, earnedBig: { cash: '0', scrap: '0', power: '0', gold: '0', research: huge } },
+      online: null, progressSessionPromise: null
+    };
+    const summary = Game.prototype._recordRunForLeaderboards.call(fake, true, 0, huge);
+    assert.equal(summary.research, huge);
+    assert.equal(save.career.research, expected, 'lifetime research is counted once');
+    // Reload lifts an old capped lifetime total to the exact balance floor.
+    const huge2 = '8' + '0'.repeat(200);
+    save.data.currency.research = huge2;
+    save.data.career = sanitizeCareerForTest('1000', '9000000000000000');
+    save.save();
+    const reload = new SaveManager();
+    assert.equal(Big.compare(Big.from(reload.career.research), Big.from(huge2)), 0, 'reload lifts the lifetime research floor to the exact balance');
+    assert.equal(Big.compare(Big.from(Game.prototype.accountProgress.call({ save: reload }).research), Big.from(huge2)), 0);
   });
 });
 

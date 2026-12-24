@@ -3463,7 +3463,7 @@ export class UI {
         <div class="row"><span>Prestige level</span><b>${level}</b></div>
         <div class="row"><span>Research</span><b>${research.toLocaleString()} / ${PRESTIGE_COST.toLocaleString()}</b></div>
         <div class="row"><span>Store item base stats</span><b>+10% per prestige (now +${shopPct}%)</b></div>
-        <div class="row"><span>Character stats and perks</span><b>+10% per prestige (now +${level * 10}%)</b></div>
+        <div class="row"><span>Character stats and perks (not movement speed)</span><b>+10% per prestige (now +${level * 10}%)</b></div>
         <div class="row"><span>Base damage · Prestige 6+</span><b>+10% per prestige (now +${moneyPct}%)</b></div>
         <div class="row"><span>Cash, gold, electric and scrap gain · Prestige 6+</span><b>+10% per prestige (now +${moneyPct}%)</b></div>
         <div class="row"><span>Run research kept · Prestige ${RESEARCH_FULL_KEEP_PRESTIGE}+</span><b>${researchKeepPct}% at run end</b></div>
@@ -3471,7 +3471,7 @@ export class UI {
         <div class="row"><span>Skill tree · Prestige ${SKILL_KEEP_PRESTIGE}+</span><b>${skillTreeTotal} / ${SKILL_TOTAL_SLOTS} ranks this cycle · permanent base +${skillBaseTotal} ranks</b></div>
       </div>
       <h4>NEXT PRESTIGE REWARD</h4>
-      <p>${esc(nextReward)}. This unlocks automatically. Each prestige adds +10% to store item base stats, character stats and perks, and ability mastery. From Prestige 6, each prestige also adds +10% base damage and +10% cash, gold, electric and scrap gain, and 100% of unspent run research is kept at run end; no new mythic set unlocks. Wayne loses 10% stats and damage instead, but gets the money bonus.</p>
+      <p>${esc(nextReward)}. This unlocks automatically. Each prestige adds +10% to store item base stats, character stats and perks, and ability mastery. Prestige does not change movement speed. From Prestige 6, each prestige also adds +10% base damage and +10% cash, gold, electric and scrap gain, and 100% of unspent run research is kept at run end; no new mythic set unlocks. Wayne loses 10% stats and damage instead, but gets the money bonus.</p>
       ${this._prestigeDoublerHtml(s)}
       <h4>WHAT RESETS</h4>
       <p>Research, echoes, current skill tree ranks, shop items, unlocks, level and XP, normal stats, daily and weekly scores, raid layout, and saved run reset to the start. At Prestige ${SKILL_KEEP_PRESTIGE} and above, your skill tree ranks become permanent base stats before the tree resets, so each new cycle can buy all ranks again on top of that base. Prestige level, permanent skill base, ability mastery upgrades, mythic rewards, achievements and badges stay. Story progress, Story difficulty rewards (including the Hell completion buff) and collected lore stay too.</p>

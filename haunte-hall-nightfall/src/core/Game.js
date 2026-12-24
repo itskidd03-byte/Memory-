@@ -1211,7 +1211,8 @@ export class Game {
       prestige: typeof this.save?.prestigeLevel === 'number' ? this.save.prestigeLevel : 0,
       win: Boolean(win)
     };
-    try { this.save?.addCareer?.(summary); } catch { /* keep the run playable */ }
+    // Banked research already adds to lifetime career.research in addResearch. Do not count it twice here.
+    try { this.save?.addCareer?.({ ...summary, research: 0 }); } catch { /* keep the run playable */ }
     try { recordLocalRun(summary); } catch { /* storage may be full or blocked */ }
     this.lastRunSummary = summary;
     const pending = this.progressSessionPromise;

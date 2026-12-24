@@ -1637,18 +1637,18 @@ test('profile tab shows account and base stats, with login or create account whe
   assert.ok(openBody.includes('this._bindProfileAccount();'));
 });
 
-test('version 1.8.3 is shown at the bottom and matches Android and web builds', () => {
+test('version 1.8.4 is shown at the bottom and matches Android and web builds', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.8.3');
+  assert.equal(pkg.version, '1.8.4');
   const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(gradle, /versionCode\s+71/);
-  assert.match(gradle, /versionName\s+"1\.8\.3"/);
+  assert.match(gradle, /versionCode\s+72/);
+  assert.match(gradle, /versionName\s+"1\.8\.4"/);
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('id="hud-version"'));
   assert.ok(html.includes('id="hud-vol"'));
   assert.ok(html.includes('id="menu-version"'));
-  assert.ok(html.includes('v1.8.3'));
-  assert.ok(html.includes('HAUNTE HALL v1.8.3'));
+  assert.ok(html.includes('v1.8.4'));
+  assert.ok(html.includes('HAUNTE HALL v1.8.4'));
   const ui = readFileSync(new URL('../src/ui/UI.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('refreshVersionFooter'));
   assert.ok(ui.includes('button[data-orientation]'));
@@ -3958,18 +3958,17 @@ test('prestige buffs characters, Wayne gets weaker, and store structures get str
     const tiff = new Player(makeGame(), def('tiff'), { x: 0, z: 0 });
     assert.equal(mara.maxHp, 110);
     assert.ok(Math.abs(mara.maxStamina - 110) < 1e-9);
-    assert.ok(Math.abs(mara.moveSpeed - 3.4 * 1.1) < 1e-9);
-    // Prestige foot speed has no cap: every level keeps raising speed.
-    save.data.prestige.level = 15;
-    const fastMara = new Player(makeGame(), def('mara'), { x: 0, z: 0 });
-    assert.ok(Math.abs(fastMara.moveSpeed - 3.4 * 2.5) < 1e-9, 'prestige 15 walk speed is 2.5x base');
-    assert.ok(fastMara.moveSpeed > mara.moveSpeed * 2, 'more prestige means faster movement');
-    save.data.prestige.level = 30;
-    const fasterMara = new Player(makeGame(), def('mara'), { x: 0, z: 0 });
-    assert.ok(Math.abs(fasterMara.moveSpeed - 3.4 * 4) < 1e-9, 'prestige 30 walk speed is 4x base');
+    assert.ok(Math.abs(mara.moveSpeed - 3.4) < 1e-9, 'prestige does not raise walk speed');
+    // Prestige never changes movement speed at any level.
+    for (const level of [2, 15, 30]) {
+      save.data.prestige.level = level;
+      const sameSpeed = new Player(makeGame(), def('mara'), { x: 0, z: 0 });
+      assert.ok(Math.abs(sameSpeed.moveSpeed - 3.4) < 1e-9, `prestige ${level} keeps base walk speed`);
+      assert.ok(Math.abs(sameSpeed.sprintSpeed - 5.6) < 1e-9, `prestige ${level} keeps base sprint speed`);
+    }
     save.data.prestige.level = 1;
     assert.equal(wayne.maxHp, 1);
-    assert.ok(Math.abs(wayne.moveSpeed - 3.4 * 2 * 0.9) < 1e-9);
+    assert.ok(Math.abs(wayne.moveSpeed - 3.4 * 2) < 1e-9, 'prestige does not slow Wayne on foot');
     assert.ok(Math.abs(wayne.maxStamina - 90) < 1e-9);
     assert.ok(Math.abs(tiff.damageMult - 2.2) < 1e-9);
     assert.ok(Math.abs(mara.armor - 0) < 1e-9);
@@ -4168,12 +4167,12 @@ test('Prestige 6+ keeps store bonuses and gives base stats, base damage and mone
     const wayne = new Player(makeGame(), def('wayne'), { x: 0, z: 0 });
     assert.equal(mara.maxHp, 160);
     assert.ok(Math.abs(mara.maxStamina - 160) < 1e-9);
-    assert.ok(Math.abs(mara.moveSpeed - 3.4 * 1.6) < 1e-9);
+    assert.ok(Math.abs(mara.moveSpeed - 3.4) < 1e-9, 'prestige 6 does not change walk speed');
     assert.ok(Math.abs(mara.damageMult - 1.6 * 1.1) < 1e-9);
     assert.ok(Math.abs(mara.resourceMult - 1.6 * 1.1) < 1e-9);
     assert.ok(Math.abs(tiff.damageMult - 2 * 1.6 * 1.1) < 1e-9);
     assert.equal(wayne.maxHp, 1);
-    assert.ok(Math.abs(wayne.moveSpeed - 3.4 * 2 * 0.4) < 1e-9);
+    assert.ok(Math.abs(wayne.moveSpeed - 3.4 * 2) < 1e-9, 'prestige 6 does not change Wayne foot speed');
     assert.ok(Math.abs(wayne.maxStamina - 40) < 1e-9);
     assert.ok(Math.abs(wayne.damageMult - 0.4) < 1e-9);
     assert.ok(Math.abs(wayne.resourceMult - 0.4 * 1.1) < 1e-9, 'Wayne still gets the money bonus');

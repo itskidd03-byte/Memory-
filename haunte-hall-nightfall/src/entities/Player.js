@@ -874,8 +874,9 @@ export class Player {
     // Story difficulty rewards: +20% (Novice) or +1000% (Hell, or Bram's Computer) to all stats.
     const storyMult = Math.max(1, Number(save?.storyStatMult?.() ?? 1) || 1);
     this.storyMult = storyMult;
-    // Prestige and mastery raise all stats. Story stat rewards raise health, damage and gains, but not foot speed.
-    this.baseCharMult = prestigeCharMult(save, def.id) * (save ? 1 + 0.05 * masteryPerkCount(save, def.id) : 1);
+    // Prestige and mastery raise stats. Movement speed ignores prestige; mastery perks still apply.
+    const masteryMult = save ? 1 + 0.05 * masteryPerkCount(save, def.id) : 1;
+    this.baseCharMult = prestigeCharMult(save, def.id) * masteryMult;
     this.charMult = this.baseCharMult * storyMult;
     this.shopStatMult = prestigeShopMult(save) * storyMult;
     const expMods = modsForGame(game);
@@ -895,8 +896,9 @@ export class Player {
     this.berserkUntil = 0;
     const wayneSpeed = this._isWayne ? WAYNE.speedMult : 1;
     const agility = (1 + skill('agility') * 0.03) * (1 + buff('speed'));
-    // Foot speed uses prestige and mastery only. Collision splits long moves into short steps, so speed has no cap.
-    const footMult = Math.max(0.4, this.baseCharMult);
+    // Foot speed never uses prestige. Mastery perks still apply, capped at 2.4x.
+    const footMult = Math.max(0.4, Math.min(2.4, masteryMult));
+    this.footBaseMult = footMult;
     this.moveSpeed = 3.4 * wayneSpeed * agility * footMult;
     this.sprintSpeed = 5.6 * wayneSpeed * agility * footMult;
     this.speed = 0;
@@ -1085,7 +1087,7 @@ export class Player {
     const sprinting = input.sprint && moving && this.stamina > 2 && !dragging;
     const boost = this.game?.time < (this.adrenalineUntil || 0) ? 1.4 : 1;
     const targetSpeed = (sprinting ? this.sprintSpeed : this.moveSpeed) * boost;
-    const slow = this.def.role === 'Runner' ? 1 + 0.15 * Math.min(2.4, this.baseCharMult || 1) : 1;
+    const slow = this.def.role === 'Runner' ? 1 + 0.15 * (this.footBaseMult || 1) : 1;
     const desired = moving ? targetSpeed * slow * (this.dragSlow || 1) : 0;
     this.speed += (desired - this.speed) * damp(12, dt);
     if (this.speed < 0.02) this.speed = 0;
