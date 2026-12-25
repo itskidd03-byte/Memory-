@@ -511,16 +511,25 @@ export class UI {
     const el = $('goal-marker');
     if (!el) return;
     el.classList.remove('hidden');
-    el.classList.toggle('offscreen', Boolean(offscreen));
-    el.style.left = `${Math.round(x)}px`;
-    el.style.top = `${Math.round(y)}px`;
+    const rx = Math.round(x), ry = Math.round(y), ra = Math.round(angle);
+    const off = Boolean(offscreen), text = label || '';
+    const key = `${rx}|${ry}|${ra}|${off ? 1 : 0}|${text}`;
+    // Skip DOM writes when nothing moved: keeps the marker cheap every frame.
+    if (key === this._goalKey) return;
+    this._goalKey = key;
+    el.classList.toggle('offscreen', off);
+    el.style.left = `${rx}px`;
+    el.style.top = `${ry}px`;
     const arrow = $('goal-arrow');
-    if (arrow) arrow.style.transform = `rotate(${Math.round(angle)}deg)`;
+    if (arrow) arrow.style.transform = `rotate(${ra}deg)`;
     const lab = $('goal-label');
-    if (lab) lab.textContent = label || '';
+    if (lab) lab.textContent = text;
   }
 
-  hideGoalMarker() { $('goal-marker')?.classList.add('hidden'); }
+  hideGoalMarker() {
+    this._goalKey = '';
+    $('goal-marker')?.classList.add('hidden');
+  }
 
   /* ----------------------------- captions ----------------------------- */
   /** Make one floating world label; Game positions and removes it. */

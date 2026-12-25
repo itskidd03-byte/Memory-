@@ -632,6 +632,49 @@ test('Shawn doubles all resource gains and Tiff doubles all player damage', () =
   assert.equal(otherHits[0], 14);
 });
 
+test('lightning adds its wash to the current room light and leaves the night base alone', () => {
+  const g = {
+    time: 0, darkUntil: 0, scene: { fog: { density: 1 } }, quality: { fog: 0.01 }, mutator: null, phase: 'prep', expedition: null,
+    world: { hemi: { intensity: 0 }, ambientLight: { intensity: 0 }, lightningFlash: 0 }
+  };
+  Game.prototype.updateDarkness.call(g);
+  assert.equal(g.world.hemi.intensity, 1.35);
+  assert.equal(g.world.ambientLight.intensity, 0.55);
+  // At night the dark base is 0.4 / 0.15; a flash of 0.5 adds wash on top of it.
+  g.time = 10; g.darkUntil = 20; g.world.lightningFlash = 0.5;
+  Game.prototype.updateDarkness.call(g);
+  assert.ok(Math.abs(g.world.hemi.intensity - (0.4 + 0.5 * 1.6)) < 1e-9);
+  assert.ok(Math.abs(g.world.ambientLight.intensity - (0.15 + 0.5 * 0.6)) < 1e-9);
+  // When the flash ends the room returns to the dark base, not the bright default.
+  g.world.lightningFlash = 0;
+  Game.prototype.updateDarkness.call(g);
+  assert.equal(g.world.hemi.intensity, 0.4);
+  assert.equal(g.world.ambientLight.intensity, 0.15);
+});
+
+test('the first guide claim step runs after playerRoom is set, so the toast gives the next step', () => {
+  const toasts = [];
+  let roomAtEvent = null;
+  const game = {
+    mode: 'solo', survivorDef: { id: 'mara' }, player: null, coopPlayers: [], playerRoom: null,
+    world: { refreshDoor() {}, rooms: [] }, save: null,
+    tutorial: { event(id) { if (id === 'claim') roomAtEvent = game.playerRoom; } },
+    audio: { play() {} }, effects: { spawnBurst() {} },
+    ui: { toast(text) { toasts.push(text); }, openBuild() {} },
+    hasPlayerSurvivor() { return false; },
+    claimRoom: Game.prototype.claimRoom
+  };
+  const room = {
+    name: 'Room 1', owner: null, center: { x: 0, z: 0 }, slots: [], structures: [],
+    door: { hp: 0, maxHp: 240, level: 1, broken: false, hits: 0 }
+  };
+  assert.equal(game.claimRoom(room, 'player', false), true);
+  assert.equal(room.owner, 'player');
+  assert.equal(roomAtEvent, room);
+  assert.equal(game.playerRoom, room);
+  assert.equal(toasts.length, 1);
+});
+
 test('Jess gets a door shield that must break before the door takes damage', () => {
   const refreshed = [];
   const world = { refreshDoor(room) { refreshed.push(room); } };

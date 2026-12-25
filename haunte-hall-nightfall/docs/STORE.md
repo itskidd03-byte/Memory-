@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.6**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.7**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.6 in-app update parts.
+holds the 1.9.7 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,39 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.7
+
+- Version 1.9.7 (`versionCode 85`). Signed files:
+  `builds/android/HaunteHall-1.9.7-release.aab` (SHA-256
+  `4737d77e63c4bb486cc1a3f94d190ac31d76e20d6bc636bde5823e675763ee3f`,
+  149,306,120 bytes) and `builds/android/HaunteHall-1.9.7-release.apk`
+  (SHA-256 `ad6a3bd4271b4b37fe3723b1b55d63e145387a0457124f8745cbd73da9d758cd`,
+  155,373,341 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). The
+  live web build at https://itskidd03-byte.github.io/Memory-/ serves 1.9.7
+  (server build; asset file names differ from the local `dist` build).
+- **Night lightning fix:** the flash now adds to the room light inside
+  `Game.updateDarkness()` instead of being overwritten every frame. At night
+  the hemisphere/ambient light stay at the dark base (0.4 / 0.15), rise with
+  the flash and return to the dark base when it ends. Puddles still get the
+  short reflection boost.
+- **Guide flow fix:** the first guide `claim` step now fires after the room is
+  set as the player's room and after the claim toast. The next toast gives the
+  real next step ("Open BUILD (B) and choose a Bed") instead of "Claim a
+  bedroom first".
+- **Less frame work:** the screen-space goal marker writes to the DOM only
+  when its target, angle, offset or text changes; hiding it resets the cache.
+- **Co-op netcode plan:** `docs/COOP_NETCODE_PLAN.md` describes a
+  host-authoritative shared-world design where players are not teamed (each
+  keeps their own wallet, claimed rooms, doors, structures and rewards). It is
+  a design only; no shared-world code is live yet.
+- **Checks:** 265 tests pass, the production build and `npm run verify` pass,
+  and a browser sweep (menu, High-contrast and Low/High quality toggles, solo
+  Dark Ritual run, claim and guide 1/5, dark lightning flash returning to
+  0.4 / 0.15, night with a monster, build panel, pause) had 0 page or console
+  errors. Not tested on an emulator or a real phone (none available).
+
 ## 9. Release notes — 1.9.6
 
 - Version 1.9.6 (`versionCode 84`). Signed files:
@@ -314,7 +347,7 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   155,373,253 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
   `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
-  assets served live: `assets/index-D5Y9tI-M.js` and `assets/index-Bpm9IEPD.css`.
+  assets served live: `assets/index-Bi3Dl_RM.js` and `assets/index-CwApYXKK.css`.
 - **Tiered textures for weak phones:** Low quality loads 512 px copies of all
   29 PBR sets (2.9 MB total, anisotropy 4) and no prop lights; Medium and
   above keep the 1024 px maps and anisotropy 8. A tier change clears the room

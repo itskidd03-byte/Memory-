@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.9.6) at
+Play the live web build (version 1.9.7) at
 https://itskidd03-byte.github.io/Memory-/ (privacy policy:
 https://itskidd03-byte.github.io/Memory-/privacy.html).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.9.6 release files are
-`builds/android/HaunteHall-1.9.6-release.aab` and
-`builds/android/HaunteHall-1.9.6-release.apk` (`versionCode 84`).
+copies `dist/` into the Android app. The current 1.9.7 release files are
+`builds/android/HaunteHall-1.9.7-release.aab` and
+`builds/android/HaunteHall-1.9.7-release.apk` (`versionCode 85`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -624,6 +624,12 @@ allows.
   with step toasts, a High-contrast cues setting, and monster hit flinches.
   Shared-world co-op, server-verified runs, Play Games sign-in and Billing are
   still open (see below). It has tests, browser checks and a live web check and
+  was not tested on the emulator or a real phone. The 1.9.7 patch fixes the
+  night lightning wash (it adds to the current room light instead of resetting
+  it), fixes the guide toast that said "Claim a bedroom first" right after a
+  room was claimed, and skips unchanged per-frame guide marker DOM writes. It
+  also includes the shared-world co-op netcode plan in
+  `docs/COOP_NETCODE_PLAN.md`. The 1.9.7 patch has tests and browser checks and
   was not tested on the emulator or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.

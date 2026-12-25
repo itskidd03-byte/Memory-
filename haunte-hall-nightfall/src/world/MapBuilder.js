@@ -394,6 +394,7 @@ export class World {
     this.atmoLightning = null;
     this.propLights = [];
     this.lightning = 0;
+    this.lightningFlash = 0;
     this.lightningTimer = 6 + Math.random() * 10;
     this._lightningEvent = false;
     this._doorShakes = [];
@@ -1883,16 +1884,15 @@ export class World {
         const flick = 0.7 + 0.3 * Math.sin(t * 95);
         const flash = this.lightning * flick;
         this.atmoLightning.intensity = flash * 7;
-        // The flash washes the whole room and brightens puddle reflections briefly.
-        if (this.hemi) this.hemi.intensity = 1.35 + flash * 1.6;
-        if (this.ambientLight) this.ambientLight.intensity = 0.55 + flash * 0.6;
+        // Game.updateDarkness reads this and adds the wash to the current room light,
+        // so night, blackout and story lighting all keep their own base level.
+        this.lightningFlash = flash;
         for (const p of this.atmoPuddles) {
           if (p.mesh.material.isMeshStandardMaterial) p.mesh.material.envMapIntensity = 3.0 + flash * 4.5;
         }
       } else {
         this.atmoLightning.intensity = 0;
-        if (this.hemi) this.hemi.intensity = 1.35;
-        if (this.ambientLight) this.ambientLight.intensity = 0.55;
+        this.lightningFlash = 0;
         for (const p of this.atmoPuddles) {
           if (p.mesh.material.isMeshStandardMaterial) p.mesh.material.envMapIntensity = 3.0;
         }

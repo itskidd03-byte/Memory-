@@ -3679,7 +3679,6 @@ export class Game {
     room.ownerIsPlayer = isPlayer;
     room.ownerDead = false;
     room.ai = isPlayer ? null : actor;
-    if (isPlayer) this.tutorial?.event('claim');
     if (isPlayer && this.survivorDef?.id === 'ellis') room.door.bonus = 1 + 0.10 * charMultFor(this, 'ellis');
     const fort = this.save?.skillLevel?.('fortification') || 0;
     if (isPlayer && fort > 0) room.door.bonus = (room.door.bonus || 1) * (1 + fort * 0.08);
@@ -3732,6 +3731,8 @@ export class Game {
         : linked.length
           ? `${room.name} is yours. A door now connects it to ${linked.map((r) => r.name).join(' and ')}.`
           : `${room.name} is yours. Build a bed, then sleep for cash.`, 'good');
+      // Fire the guide step after playerRoom is set, so the next-step toast is right.
+      this.tutorial?.event('claim');
       if (openPanel) this.ui.openBuild(room, null);
       // Expansion: claiming a marked room uncovers its hidden room and rewards.
       if (this.save) {
@@ -4784,8 +4785,10 @@ export class Game {
     if (this.scene.fog) this.scene.fog.density = base * (dark ? 2.7 : (mut === 'fog' || expFog) ? 2.4 : 1);
     const hemiBase = mut === 'blackout' ? 0.18 : 1.35;
     const ambientBase = mut === 'blackout' ? 0.1 : 0.55;
-    if (this.world?.hemi) this.world.hemi.intensity = dark ? 0.4 : hemiBase;
-    if (this.world?.ambientLight) this.world.ambientLight.intensity = dark ? 0.15 : ambientBase;
+    // Lightning adds a short wash on top of the current room light (whiteout, night or blackout).
+    const flash = Math.max(0, Number(this.world?.lightningFlash) || 0);
+    if (this.world?.hemi) this.world.hemi.intensity = (dark ? 0.4 : hemiBase) + flash * 1.6;
+    if (this.world?.ambientLight) this.world.ambientLight.intensity = (dark ? 0.15 : ambientBase) + flash * 0.6;
   }
 
   /* ---- floating feedback text, post effects and camera life ---- */
