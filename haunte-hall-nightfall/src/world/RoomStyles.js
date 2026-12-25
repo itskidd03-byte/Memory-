@@ -97,11 +97,14 @@ export function themeRoomStyle(theme, room, seed = 0) {
   };
 }
 
-/** Shared hall wall or floor material for a map theme's corridor, cafeteria and utility room. */
+/** Shared hall wall or floor material for a map theme's corridor, cafeteria and utility room.
+ *  Classic maps (no theme) use clean tileable PBR surfaces too, so the huge
+ *  imported mosaic floor never shows with world-scale UVs. */
 export function themeHallMaterial(theme, kind) {
-  if (!theme) return null;
-  const style = kind === 'wall' ? ALL_WALLPAPERS[theme.hallWall] : ALL_FLOORS[theme.hallFloor];
-  return style ? styleMaterial(kind, style) : null;
+  const id = theme ? (kind === 'wall' ? theme.hallWall : theme.hallFloor) : null;
+  const style = id ? (kind === 'wall' ? ALL_WALLPAPERS[id] : ALL_FLOORS[id]) : null;
+  const fallback = kind === 'wall' ? ALL_WALLPAPERS['crimson-damask'] : ALL_FLOORS['oak-plank'];
+  return styleMaterial(kind, style || fallback);
 }
 
 export function roomWallMaterial(room) {

@@ -1,9 +1,12 @@
 /**
- * PostFX.js — optional film look: bloom on bright lights, a soft vignette,
- * fine grain, damage flash, low-health drain, monster-vision tint and
- * chromatic edges. Low quality and the Screen effects setting skip it and
- * draw straight to the screen. The composer runs at half-rate bloom and can
- * step its effects down when the frame rate drops.
+ * PostFX.js — clean cinematic look: mild bloom on bright lights, a soft
+ * vignette, a light clarity (unsharp) pass and a gentle natural colour grade.
+ * Film grain and chromatic fringing are off so the image stays clean, sharp
+ * and true to its colours. Special effects (damage flash, low-health drain,
+ * monster-vision tint) stay. Low quality and the Screen effects setting skip
+ * the composer and draw straight to the screen. The composer runs with 4x
+ * MSAA so edges stay crisp, and it can step its effects down when the frame
+ * rate drops.
  */
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -16,9 +19,12 @@ export const AtmosphereShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uVignette: { value: 0.55 },
-    uGrain: { value: 0.08 },
+    uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uVignette: { value: 0.24 },
+    uGrain: { value: 0 },
     uChromatic: { value: 0 },
+    uSaturation: { value: 0.94 },
+    uSharpen: { value: 0.34 },
     uDamage: { value: 0 },
     uLowHealth: { value: 0 },
     uMonster: { value: 0 }
@@ -36,9 +42,12 @@ export const AtmosphereShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uChromatic;
+    uniform float uSaturation;
+    uniform float uSharpen;
     uniform float uDamage;
     uniform float uLowHealth;
     uniform float uMonster;
+    uniform vec2 uTexel;
     varying vec2 vUv;
     float hash(vec2 p) {
       return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -47,14 +56,35 @@ export const AtmosphereShader = {
       vec2 c = vUv - 0.5;
       float dist = length(c);
       vec2 dir = dist > 0.0001 ? c / dist : vec2(0.0);
-      float chroma = uChromatic * (0.35 + dist * 2.2) + uDamage * 0.0035;
-      vec2 off = dir * chroma;
+      float chroma = uChromatic * (0.35 + dist * 2.2) + uDamage * 0.0018;
       vec3 col;
-      col.r = texture2D(tDiffuse, vUv + off).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv - off).b;
+      if (uChromatic > 0.00001 || uDamage > 0.001) {
+        vec2 off = dir * chroma;
+        col.r = texture2D(tDiffuse, vUv + off).r;
+        col.g = texture2D(tDiffuse, vUv).g;
+        col.b = texture2D(tDiffuse, vUv - off).b;
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
 
-      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      // Light clarity pass: brings back micro-detail without ringing.
+      if (uSharpen > 0.001) {
+        vec3 n = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
+        vec3 s = texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
+        vec3 w = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
+        vec3 blur = (n + s + e + w) * 0.25;
+        float mask = 0.35 + 0.65 * smoothstep(0.0, 0.35, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+        col += (col - blur) * uSharpen * mask;
+      }
+      col = max(col, vec3(0.0));
+
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      // Natural colour: trim oversaturation a little, keep hues true.
+      col = mix(vec3(lum), col, uSaturation);
+      // Soft floor lift so deep shadows keep their shape instead of crushing.
+      col += vec3(0.010) * (1.0 - smoothstep(0.0, 0.22, lum));
+
       // Low health: drain color and darken the edges.
       col = mix(col, vec3(lum) * vec3(1.05, 0.82, 0.8), uLowHealth * (0.35 + dist * 0.55));
 
@@ -64,14 +94,16 @@ export const AtmosphereShader = {
                      vec3(lum) * vec3(1.35, 0.42, 0.42), 0.25 + pulse * 0.14);
       col = mix(col, mon, uMonster);
 
-      // Vignette focuses the view on the room.
-      float v = smoothstep(0.95, 0.24, dist);
+      // Wide, gentle vignette; the room stays readable from edge to edge.
+      float v = smoothstep(1.15, 0.32, dist);
       float vig = mix(1.0, v, clamp(uVignette * (0.8 + uLowHealth * 0.55 + uMonster * 0.25), 0.0, 1.0));
       col *= vig;
 
-      // Fine animated film grain hides flat surfaces.
-      float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 137.0) - 0.5;
-      col += g * uGrain * (0.5 + (1.0 - v) * 0.8);
+      // Optional fine grain (off by default so the image stays clean).
+      if (uGrain > 0.0001) {
+        float g = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 137.0) - 0.5;
+        col += g * uGrain * (0.5 + (1.0 - v) * 0.8);
+      }
 
       // Damage flash: red edge bloom on hits.
       col = mix(col, vec3(0.82, 0.07, 0.05), clamp(uDamage, 0.0, 1.0) * (0.32 + dist * 0.9));
@@ -97,9 +129,20 @@ export class PostFX {
     this._h = 2;
     this._time = 0;
     try {
-      this.composer = new EffectComposer(renderer);
+      // Multisampled HDR target: the composer would otherwise bypass the
+      // canvas MSAA and leave jagged edges, so ask for 4x samples here.
+      const maxSamples = renderer.capabilities?.maxSamples || 0;
+      const samples = Math.max(1, Math.min(4, maxSamples || 4));
+      const target = new THREE.WebGLRenderTarget(2, 2, {
+        type: THREE.HalfFloatType,
+        format: THREE.RGBAFormat,
+        samples,
+        depthBuffer: true,
+        stencilBuffer: false
+      });
+      this.composer = new EffectComposer(renderer, target);
       this.composer.addPass(new RenderPass(scene, camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0.45, 0.55, 0.78);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0.2, 0.4, 0.86);
       this.composer.addPass(this.bloom);
       this.grade = new ShaderPass(AtmosphereShader);
       this.composer.addPass(this.grade);
@@ -126,22 +169,26 @@ export class PostFX {
     const d = this.degradeLevel;
     const bloomOn = this.enabled && (q.bloom || 0) > 0 && d < 2;
     if (this.bloom) {
-      this.bloom.strength = (q.bloom || 0) * (d >= 1 ? 0.75 : 1);
-      this.bloom.radius = q.bloomRadius ?? 0.55;
-      this.bloom.threshold = q.bloomThreshold ?? 0.78;
+      this.bloom.strength = (q.bloom || 0) * (d >= 1 ? 0.6 : 1);
+      this.bloom.radius = q.bloomRadius ?? 0.4;
+      this.bloom.threshold = q.bloomThreshold ?? 0.86;
       this.bloom.enabled = bloomOn;
     }
     if (this.grade) {
       const u = this.grade.uniforms;
-      u.uVignette.value = q.vignette ?? 0.55;
-      u.uGrain.value = d >= 1 ? 0 : (q.grain || 0) * (this.enabled ? 1 : 0);
-      u.uChromatic.value = d >= 1 ? 0 : (q.chromatic || 0);
+      u.uVignette.value = d >= 2 ? (q.vignette ?? 0.24) * 0.5 : (q.vignette ?? 0.24);
+      // Grain and chromatic fringing stay off for a clean, crisp image.
+      u.uGrain.value = 0;
+      u.uChromatic.value = 0;
+      u.uSaturation.value = d >= 1 ? 0.98 : 0.94;
+      u.uSharpen.value = d >= 2 ? 0 : (q.sharpen ?? 0.34);
     }
   }
 
   resize(w, h, pixelRatio) {
     this._w = Math.max(2, Math.floor(w));
     this._h = Math.max(2, Math.floor(h));
+    if (this.grade) this.grade.uniforms.uTexel.value.set(1 / this._w, 1 / this._h);
     if (!this.composer) return;
     this.composer.setPixelRatio(pixelRatio || 1);
     this.composer.setSize(this._w, this._h);

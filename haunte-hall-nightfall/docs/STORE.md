@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.3**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.4**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.3 in-app update parts.
+holds the 1.9.4 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,35 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.4
+
+- Version 1.9.4 (`versionCode 82`). Signed files:
+  `builds/android/HaunteHall-1.9.4-release.aab` (SHA-256
+  `6dd2573b3a2937df0d946d266cb2b28d0bb8c459730726a0cc9cee52b67091ef`,
+  151,324,657 bytes) and `builds/android/HaunteHall-1.9.4-release.apk`
+  (SHA-256 `f58c78fdddf5d1d48bc7b534dc7cfcc8843490e681e4b0d67d07c0368fa995bd`,
+  157,224,057 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+- **Clean, crisp graphics overhaul:**
+  - Grain and chromatic fringing are off. The image is clean and sharp.
+  - Neutral tone mapping replaces ACES so colours stay true and highlights do
+    not blow out. Exposure now starts at 100% and spans 80% to 130%.
+  - Bloom is softer and rarer; the vignette is wide and gentle. A light clarity
+    pass sharpens detail, and saturation is trimmed to 94%.
+  - The post pipeline uses 4x MSAA, so edges stay smooth and crisp.
+  - Shadows are soft (PCF) on Medium, High and Ultra, with 1024 or 2048 maps,
+    better bias and a normal bias to stop shadow acne.
+  - Lighting is balanced: a warmer key light, less flat fill and clearer dark
+    rooms. Classic maps use clean tileable PBR hall floors instead of the
+    imported cathedral mosaic slab with world-scale UVs.
+  - Texture anisotropy is 8 for sharper floors and walls at camera angles.
+- Checks: 263 tests pass; the web build and dist check pass; browser checks on
+  the dev build cover High, Medium, Low, Film effects off and a themed map with
+  no console errors; the signed APK and AAB use the same release key; the
+  joined update parts match the SHA-256 in `update.json`; the live site serves
+  1.9.4. The Android build was not tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.9.3
 
 - Version 1.9.3 (`versionCode 81`). Signed files:
@@ -313,7 +342,8 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   (SHA-256 `8530616f0b1afbd1548ad9fb28b2a91417f10e79eae98c2a55a481658ec6ceab`,
   157,223,341 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
-  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-BMezX60D.js` and `assets/index-Bxbd9yuo.css`.
 - **Skill tree header fix:**
   - Long huge-number balances no longer expand into thousands of words in the
     skill tree header.

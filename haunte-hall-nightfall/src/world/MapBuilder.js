@@ -1336,7 +1336,7 @@ export class World {
         const tex = glowTexture();
         if (tex) {
           const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-            map: tex, color: palette.light, transparent: true, opacity: 0.42 * glowCfg,
+            map: tex, color: palette.light, transparent: true, opacity: 0.3 * glowCfg,
             blending: THREE.AdditiveBlending, depthWrite: false
           }));
           halo.position.set(f.x, 2.3, f.z);
@@ -1344,7 +1344,7 @@ export class World {
           this.group.add(halo);
           f.halo = halo;
           const pool = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), new THREE.MeshBasicMaterial({
-            map: tex, color: palette.light, transparent: true, opacity: 0.2 * glowCfg,
+            map: tex, color: palette.light, transparent: true, opacity: 0.14 * glowCfg,
             blending: THREE.AdditiveBlending, depthWrite: false
           }));
           pool.rotation.x = -Math.PI / 2;
@@ -1358,11 +1358,11 @@ export class World {
     // Cool fill plus a low ambient so interiors read without light baking.
     // The theme accent warms the sky fill and the ground bounce follows the fog.
     const theme = this.theme || {};
-    const hemi = new THREE.HemisphereLight(theme.accent || '#8a8ea8', '#241d1a', 1.5);
+    const hemi = new THREE.HemisphereLight(theme.accent || '#9aa4c2', '#2a221d', 1.35);
     hemi.position.set(0, 20, 0);
     this.group.add(hemi);
     this.hemi = hemi;
-    const ambient = new THREE.AmbientLight(theme.fog ? new THREE.Color(theme.fog).offsetHSL(0, 0.05, 0.22) : '#6a6478', 0.75);
+    const ambient = new THREE.AmbientLight(theme.fog ? new THREE.Color(theme.fog).offsetHSL(0, 0.05, 0.24) : '#7a7488', 0.55);
     this.group.add(ambient);
     this.ambientLight = ambient;
   }
@@ -1389,14 +1389,14 @@ export class World {
       for (let i = 0; i < this.fixtures.length && picks.length < 5; i += step) picks.push(this.fixtures[i]);
       for (const f of picks) {
         const mat = new THREE.MeshBasicMaterial({
-          map: tex, color: accent, transparent: true, opacity: 0.05,
+          map: tex, color: accent, transparent: true, opacity: 0.032,
           blending: THREE.AdditiveBlending, depthWrite: false
         });
         const ray = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 7.5), mat);
         ray.position.set(f.x, 0.062, f.z);
         ray.rotation.set(-Math.PI / 2, 0, rng() * Math.PI);
         atmo.add(ray);
-        this.atmoRays.push({ mesh: ray, base: 0.05, phase: rng() * 6 });
+        this.atmoRays.push({ mesh: ray, base: 0.032, phase: rng() * 6 });
       }
     }
 
@@ -1792,8 +1792,8 @@ export class World {
         const on = wave > -0.85 ? 1 : 0.15;
         l.light.intensity = l.base * on * (this.lightScale ?? 1);
         if (f.panel) f.panel.material.emissiveIntensity = on * 1.6;
-        if (f.halo) f.halo.material.opacity = 0.42 * (this.quality?.glow || 0) * on;
-        if (f.pool) f.pool.material.opacity = 0.2 * (this.quality?.glow || 0) * on;
+        if (f.halo) f.halo.material.opacity = 0.3 * (this.quality?.glow || 0) * on;
+        if (f.pool) f.pool.material.opacity = 0.14 * (this.quality?.glow || 0) * on;
       }
     }
 

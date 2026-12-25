@@ -170,8 +170,10 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#060608');
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    // Neutral tone mapping keeps colours true and highlights clean (ACES pushed saturation).
+    this.renderer.toneMapping = THREE.NeutralToneMapping ?? THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 260);
     this.clock = new THREE.Clock();
@@ -182,8 +184,8 @@ export class Game {
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
     this.menuScene = new MenuScene();
 
-    this.sun = new THREE.DirectionalLight('#ffe9c8', 0.85);
-    this.sun.position.set(12, 25, 10);
+    this.sun = new THREE.DirectionalLight('#fff1de', 1.35);
+    this.sun.position.set(14, 24, 10);
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
@@ -275,26 +277,34 @@ export class Game {
     this.audio.setMusicMuted(Boolean(this.save.settings.musicMuted));
     this.input.keys = this.save.settings.keys;
     this.input.allowGamepad = this.save.settings.controller !== false;
-    const exposure = clamp(Number(this.save.settings.exposure) || 1.1, 0.8, 1.5);
+    const exposure = clamp(Number(this.save.settings.exposure) || 1.0, 0.8, 1.3);
     this.renderer.toneMappingExposure = exposure;
+    this.sun.intensity = 1.35;
     this.postfx?.setQuality(q, this.save.settings);
     if (this.effects) this.effects.quality = q;
     this.menuScene?.setReducedMotion(Boolean(this.save.settings.reduceMotion));
     this.sun.castShadow = q.shadows;
     if (q.shadows) {
-      this.sun.shadow.mapSize.set(1024, 1024);
-      this.sun.shadow.camera.left = -26;
-      this.sun.shadow.camera.right = 26;
-      this.sun.shadow.camera.top = 26;
-      this.sun.shadow.camera.bottom = -26;
-      this.sun.shadow.camera.far = 80;
-      this.sun.shadow.bias = -0.0015;
+      const size = q.shadowSize || 1024;
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.camera.left = -34;
+      this.sun.shadow.camera.right = 34;
+      this.sun.shadow.camera.top = 34;
+      this.sun.shadow.camera.bottom = -34;
+      this.sun.shadow.camera.near = 0.5;
+      this.sun.shadow.camera.far = 90;
+      this.sun.shadow.camera.updateProjectionMatrix();
+      this.sun.shadow.bias = -0.0008;
+      this.sun.shadow.normalBias = 0.03;
+      this.sun.shadow.radius = 2;
+      this.sun.shadow.map?.dispose?.();
+      this.sun.shadow.map = null;
     }
     if (this.world) {
       const fogHex = this.world.theme?.fog || this.world.def.palette.fog;
       this.scene.fog = new THREE.FogExp2(fogHex, q.fog);
-      if (this.world.hemi) this.world.hemi.intensity = 1.5;
-      if (this.world.ambientLight) this.world.ambientLight.intensity = 0.75;
+      if (this.world.hemi) this.world.hemi.intensity = 1.35;
+      if (this.world.ambientLight) this.world.ambientLight.intensity = 0.55;
     }
     document.body.classList.toggle('left-handed', Boolean(this.save.settings.leftHanded));
     document.body.classList.toggle('big-hud', Boolean(this.save.settings.bigHud));
@@ -4736,8 +4746,8 @@ export class Game {
     const expFog = this.phase === 'night' && this.expedition?.hazard === 'fog';
     const base = this.quality.fog;
     if (this.scene.fog) this.scene.fog.density = base * (dark ? 2.7 : (mut === 'fog' || expFog) ? 2.4 : 1);
-    const hemiBase = mut === 'blackout' ? 0.18 : 1.5;
-    const ambientBase = mut === 'blackout' ? 0.1 : 0.75;
+    const hemiBase = mut === 'blackout' ? 0.18 : 1.35;
+    const ambientBase = mut === 'blackout' ? 0.1 : 0.55;
     if (this.world?.hemi) this.world.hemi.intensity = dark ? 0.4 : hemiBase;
     if (this.world?.ambientLight) this.world.ambientLight.intensity = dark ? 0.15 : ambientBase;
   }
@@ -5643,7 +5653,7 @@ export class Game {
     if (def.id === 'blackout' && this.world) {
       this.world.lightScale = 0.25;
       if (this.world.hemi) this.world.hemi.intensity = 0.18;
-      if (this.world.ambient) this.world.ambient.intensity = 0.1;
+      if (this.world.ambientLight) this.world.ambientLight.intensity = 0.1;
     }
     if (def.id === 'fog' && this.scene.fog) this.scene.fog.density = this.quality.fog * 2.4;
     this.ui.toast(`Night modifier: ${def.name}. ${def.desc}`, 'bad');
@@ -5656,8 +5666,8 @@ export class Game {
     this.mutator = null;
     if (this.world) {
       this.world.lightScale = 1;
-      if (this.world.hemi) this.world.hemi.intensity = 1.5;
-      if (this.world.ambient) this.world.ambient.intensity = 0.75;
+      if (this.world.hemi) this.world.hemi.intensity = 1.35;
+      if (this.world.ambientLight) this.world.ambientLight.intensity = 0.55;
     }
     if (this.scene?.fog) this.scene.fog.density = this.quality.fog;
   }

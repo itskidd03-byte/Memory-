@@ -4132,9 +4132,9 @@ export class UI {
       <h4>GRAPHICS</h4>
       <div class="panel-actions" style="margin-top:6px;justify-content:flex-start">${quality}</div>
       <p class="small">Pixel ratio and shadows change at once. Light density, particles and ambience change on the next match. Low keeps the gothic look with fewer effects; Ultra adds more lights, more particles and full shadows.</p>
-      <label class="muted">Exposure <b class="vol-val" id="set-exposure-val">${Math.round((s.exposure ?? 1.1) * 100)}%</b> <input type="range" id="set-exposure" min="0.8" max="1.5" step="0.05" value="${s.exposure ?? 1.1}"></label>
-      <label class="muted"><input type="checkbox" id="set-postfx" ${s.postFx !== false ? 'checked' : ''}> Film effects (bloom, grain, vignette, damage flash)</label>
-      <p class="small">Film effects need Medium quality or higher. Low keeps the fastest plain look. The game lowers film effects by itself when the frame rate drops.</p>
+      <label class="muted">Exposure <b class="vol-val" id="set-exposure-val">${Math.round((s.exposure ?? 1.0) * 100)}%</b> <input type="range" id="set-exposure" min="0.8" max="1.3" step="0.05" value="${Math.max(0.8, Math.min(1.3, s.exposure ?? 1.0))}"></label>
+      <label class="muted"><input type="checkbox" id="set-postfx" ${s.postFx !== false ? 'checked' : ''}> Film effects (soft bloom, vignette, damage flash)</label>
+      <p class="small">100% exposure keeps natural colour and clean highlights. Film effects need Medium quality or higher and add soft bloom, a gentle vignette and clarity. They have no grain. Low keeps the fastest plain look. The game lowers film effects by itself when the frame rate drops.</p>
       <h4>AUDIO</h4>
       <label class="muted">Music <b class="vol-val" id="set-music-val">${Math.round(s.music * 100)}%</b> <input type="range" id="set-music" min="0" max="1" step="0.05" value="${s.music}"></label>
       <label class="muted">Effects <b class="vol-val" id="set-sfx-val">${Math.round(s.sfx * 100)}%</b> <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
@@ -4190,7 +4190,7 @@ export class UI {
       });
     });
     $('set-exposure')?.addEventListener('input', (e) => {
-      const v = clamp(Number(e.target.value) || 1.1, 0.8, 1.5);
+      const v = clamp(Number(e.target.value) || 1.0, 0.8, 1.3);
       this.game.save.setSetting('exposure', v);
       this.game.applySettings();
       const val = $('set-exposure-val');

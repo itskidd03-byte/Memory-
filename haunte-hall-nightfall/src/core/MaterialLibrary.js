@@ -76,7 +76,8 @@ class MaterialLibraryClass {
           map.colorSpace = THREE.SRGBColorSpace;
           for (const t of [map, normalMap, roughnessMap]) {
             t.wrapS = t.wrapT = THREE.RepeatWrapping;
-            t.anisotropy = 4;
+            // High anisotropy keeps floor and wall texture detail crisp at the camera angles.
+            t.anisotropy = 8;
           }
           this.sets.set(name, { map, normalMap, roughnessMap, id });
         } catch (err) {
