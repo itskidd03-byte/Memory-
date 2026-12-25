@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.4**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.5**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.4 in-app update parts.
+holds the 1.9.5 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,54 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.5
+
+- Version 1.9.5 (`versionCode 83`). Signed files:
+  `builds/android/HaunteHall-1.9.5-release.aab` (SHA-256
+  `5fcfd8524e6a788d7d3e5670829f99cfbdab0a5d9f4879110e43c851e7ba287c`,
+  165,706,067 bytes) and `builds/android/HaunteHall-1.9.5-release.apk`
+  (SHA-256 `c91b6f3974f5c40333920f1144b41e55024374b5c4c7146c1436e0d28265b7a9`,
+  171,767,137 bytes, 8 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+- **Graphics and lighting follow-ups:**
+  - Image-based reflections: one shared gothic-hall environment map (PMREM)
+    lights every PBR material, so marble, brass, metal, polished wood and wet
+    floors show soft reflections. Imported model metal/roughness caps rise from
+    0.35/0.5 to 0.85/0.22 and their textures use anisotropy 8.
+  - Higher-resolution surfaces: all 29 PBR material sets moved from 512 px to
+    1024 px (94 JPEGs, 16.7 MB) from the original CC0 sources (ambientCG and
+    Poly Haven), including BloodStone and RitualSlate re-baked at 1024.
+  - Shadows: the sun shadow box follows the camera zoom (about +/-28.5 instead
+    of fixed +/-34), so shadows stay crisp. Soft dark contact pools sit under
+    the player, monsters and built structures for local grounding.
+  - Lamp shadows: on High one room lamp casts real soft shadows, on Ultra two
+    do (512 maps). Walls, doors and props block lamp light. If the frame rate
+    stays at the floor, lamp shadows turn off first, then post effects step
+    down after the adaptive resolution reaches its floor.
+  - Theme grade: a subtle per-skin split tone drifts shadows and highlights by
+    a few percent; classic stays neutral.
+  - Reflective puddles: wet-floor puddles on High and Ultra are glossy PBR
+    water sheets that reflect the environment map instead of additive glow
+    cards.
+  - Menu scene: follows the quality tier with one soft spot-lamp shadow,
+    shares the environment map, and the `repeatX` console warning is fixed.
+- **Toggle Switch speed rule:**
+  - While a built Toggle Switch is ON, every owned room door and connecting
+    door is an unbreakable Diamond Door and movement speed returns to the
+    original base speed: walk 3.4 and sprint 5.6 (Wayne keeps his 2x trait).
+    Skill, mastery, Astra, adrenaline and Wayne blood speed bonuses pause.
+  - Turning the switch OFF turns Diamond Doors off and restores normal
+    movement speed. The structure panel, description and toast text say so.
+- Checks: 263 tests pass; the web build and dist check pass; browser checks
+  cover Medium, High (classic and Dark Ritual) and Low with no console or page
+  errors; screenshots show clean floors, reflective puddles and working
+  shadows with no overexposure; a scripted player check gives walk speed 3.4
+  with the switch ON and 8.5 with it OFF; the signed APK and AAB use the same
+  release key; the joined update parts match the SHA-256 in `update.json`; the
+  live site serves 1.9.5. The Android build was not tested on the emulator or
+  a real phone.
+
 ## 9. Release notes — 1.9.4
 
 - Version 1.9.4 (`versionCode 82`). Signed files:
@@ -313,7 +361,8 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   (SHA-256 `f58c78fdddf5d1d48bc7b534dc7cfcc8843490e681e4b0d67d07c0368fa995bd`,
   157,224,057 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
-  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-Bb3AUQ1j.js` and `assets/index-Bxbd9yuo.css`.
 - **Clean, crisp graphics overhaul:**
   - Grain and chromatic fringing are off. The image is clean and sharp.
   - Neutral tone mapping replaces ACES so colours stay true and highlights do

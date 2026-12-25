@@ -1741,10 +1741,11 @@ export class UI {
       rows.push(['Power', s.powered ? 'POWERED' : 'NEEDS ELECTRIC (0.25/s)']);
       if (up) rows.push(['Next level', `passive research +${this._scaledRateText(nextRate, 2, eff)}/s`]);
     } else if (s.kind === 'diamondSwitch') {
-      rows.push(['Switch', s.on ? 'ON · Diamond Doors active' : 'OFF · Diamond Doors inactive']);
+      rows.push(['Switch', s.on ? 'ON · Diamond Doors active · base speed' : 'OFF · Diamond Doors inactive · normal speed']);
       rows.push(['Effect', 'Every owned room door and connecting door becomes an unbreakable Diamond Door']);
+      rows.push(['Speed', s.on ? 'Movement speed returns to the original base speed (speed bonuses pause)' : 'Normal movement speed with all your speed bonuses']);
       rows.push(['Works', 'Any character · any mode · online co-op']);
-      rows.push(['Control', 'Use the button below to turn Diamond Doors on or off']);
+      rows.push(['Control', 'Use the button below to turn Diamond Doors and base speed on or off']);
     } else if (s.kind === 'generator') {
       const eff = Number(s.room?.efficiency) || 1;
       if (this.game.gladiator) {

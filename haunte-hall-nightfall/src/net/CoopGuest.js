@@ -107,7 +107,13 @@ export class CoopGuest {
     game.scene.add(this.world.group);
     game.tempObjects.push(this.world.group);
     game.scene.fog = new THREE.FogExp2(this.world.theme?.fog || mapDef.palette.fog, game.quality.fog);
-    this.world.group.traverse((o) => { if (o.isMesh) o.receiveShadow = game.quality.shadows; });
+    this.world.group.traverse((o) => {
+      if (o.isMesh) {
+        o.receiveShadow = game.quality.shadows;
+        o.castShadow = Boolean(game.quality.shadows && game.quality.lampShadows);
+      }
+    });
+    game.postfx?.setThemeGrade(this.world.theme?.id || 'classic');
     game.resources = { cash: 0, scrap: 0, power: 0, research: 0, gold: 0 };
     game.monsters = [];
     game.structures = [];

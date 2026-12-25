@@ -229,11 +229,13 @@ function sanitizeMaterial(m) {
   if (!m || m.userData._ml) return;
   m.userData._ml = true;
   if (m.isMeshStandardMaterial) {
-    // No environment map in the game, so very metallic surfaces would go black.
-    if (m.metalness > 0.35) m.metalness = 0.35;
-    if (m.roughness < 0.5) m.roughness = 0.5;
+    // The scene now has an environment map, so metal and polished surfaces
+    // can reflect softly. Keep caps so imported models never go fully chrome.
+    if (m.metalness > 0.85) m.metalness = 0.85;
+    if (m.roughness < 0.22) m.roughness = 0.22;
+    m.envMapIntensity = 0.8;
   }
-  if (m.map) m.map.anisotropy = 2;
+  if (m.map) m.map.anisotropy = 8;
 }
 
 class ModelLibraryClass {

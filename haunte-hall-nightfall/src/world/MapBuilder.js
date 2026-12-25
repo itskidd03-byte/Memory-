@@ -1324,11 +1324,15 @@ export class World {
     chosen.push(this.fixtures[this.fixtures.length - 1]);
     while (chosen.length < count) chosen.push(pick(this.fixtures));
 
+    // On High and Ultra a couple of room lamps cast real shadows so furniture and
+    // characters block the warm light. Other tiers keep plain point lights.
+    const lampShadowCount = clamp(Number(this.quality?.lampShadows) || 0, 0, 2);
     for (const f of chosen) {
       const light = new THREE.PointLight(palette.light, 1.9, 19, 2);
       light.position.set(f.x, 2.45, f.z);
       this.group.add(light);
       this.lights.push({ light, fixture: f, base: 1.25 + this.rng() * 0.45, flicker: this.rng() < 0.4 });
+      if (this.lights.length <= lampShadowCount) this._enableLampShadow(light);
       f.linked = light;
       // Soft halo around the lamp and a pool of light on the floor beneath it.
       const glowCfg = this.quality?.glow || 0;
@@ -1365,6 +1369,26 @@ export class World {
     const ambient = new THREE.AmbientLight(theme.fog ? new THREE.Color(theme.fog).offsetHSL(0, 0.05, 0.24) : '#7a7488', 0.55);
     this.group.add(ambient);
     this.ambientLight = ambient;
+  }
+
+  _enableLampShadow(light) {
+    light.castShadow = true;
+    light.shadow.mapSize.set(512, 512);
+    light.shadow.camera.near = 0.5;
+    light.shadow.camera.far = 19;
+    light.shadow.bias = -0.003;
+    light.shadow.normalBias = 0.05;
+    light.shadow.radius = 2;
+  }
+
+  /** Performance fallback: turn lamp shadows off when frames stay low. */
+  downgradeLampShadows() {
+    for (const l of this.lights || []) {
+      if (!l.light?.castShadow) continue;
+      l.light.castShadow = false;
+      l.light.shadow.map?.dispose?.();
+      l.light.shadow.map = null;
+    }
   }
 
   /** God rays, drifting mist, wet-floor puddles, perimeter rain and lightning. */
@@ -1420,21 +1444,24 @@ export class World {
       }
     }
 
-    // Wet-floor puddles that pick up nearby light with a faint shimmer (High and up).
+    // Wet-floor puddles (High and up): smooth, glossy water sheets that reflect
+    // the environment map instead of flat additive glow cards.
     const puddleCount = Math.min(16, cfg.puddles || 0);
     if (puddleCount > 0 && tex) {
       for (let i = 0; i < puddleCount; i++) {
-        const mat = new THREE.MeshBasicMaterial({
-          map: tex, color: new THREE.Color(accent).lerp(new THREE.Color('#a9c2e8'), 0.6),
-          transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending, depthWrite: false
+        const mat = new THREE.MeshStandardMaterial({
+          map: tex, color: '#26313f', transparent: true, opacity: 0.5,
+          roughness: 0.06, metalness: 0.05, envMapIntensity: 3.0,
+          depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
         });
         const m = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.3), mat);
         m.rotation.x = -Math.PI / 2;
         m.rotation.z = rng() * Math.PI;
         m.scale.setScalar(0.8 + rng() * 0.9);
         m.position.set(4 + rng() * Math.max(4, sx - 8), 0.036, 4 + rng() * Math.max(4, sz - 8));
+        m.renderOrder = 1;
         atmo.add(m);
-        this.atmoPuddles.push({ mesh: m, base: 0.17, phase: rng() * 9 });
+        this.atmoPuddles.push({ mesh: m, base: 0.5, phase: rng() * 9 });
       }
     }
 

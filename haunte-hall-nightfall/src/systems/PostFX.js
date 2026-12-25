@@ -25,6 +25,8 @@ export const AtmosphereShader = {
     uChromatic: { value: 0 },
     uSaturation: { value: 0.94 },
     uSharpen: { value: 0.34 },
+    uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
+    uHighlightTint: { value: new THREE.Vector3(1, 1, 1) },
     uDamage: { value: 0 },
     uLowHealth: { value: 0 },
     uMonster: { value: 0 }
@@ -44,6 +46,8 @@ export const AtmosphereShader = {
     uniform float uChromatic;
     uniform float uSaturation;
     uniform float uSharpen;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
     uniform float uDamage;
     uniform float uLowHealth;
     uniform float uMonster;
@@ -85,6 +89,10 @@ export const AtmosphereShader = {
       // Soft floor lift so deep shadows keep their shape instead of crushing.
       col += vec3(0.010) * (1.0 - smoothstep(0.0, 0.22, lum));
 
+      // Gentle per-theme split tone: shadows and highlights drift by a few percent.
+      vec3 skin = mix(uShadowTint, uHighlightTint, smoothstep(0.03, 0.5, lum));
+      col *= skin;
+
       // Low health: drain color and darken the edges.
       col = mix(col, vec3(lum) * vec3(1.05, 0.82, 0.8), uLowHealth * (0.35 + dist * 0.55));
 
@@ -111,6 +119,21 @@ export const AtmosphereShader = {
       gl_FragColor = vec4(col, 1.0);
     }
   `
+};
+
+/** Subtle per-theme split tone. Values sit near 1.0 so colours stay true. */
+export const THEME_GRADES = {
+  classic:           { shadow: [0.98, 0.99, 1.03], highlight: [1.03, 1.00, 0.96] },
+  'black-gothic':    { shadow: [0.99, 0.98, 1.03], highlight: [1.04, 1.00, 0.94] },
+  'blood-victorian': { shadow: [1.00, 0.97, 0.98], highlight: [1.05, 0.99, 0.95] },
+  'demonic-hellstone': { shadow: [1.04, 0.95, 0.92], highlight: [1.07, 0.98, 0.92] },
+  'haunted-decay':   { shadow: [0.97, 1.00, 0.97], highlight: [1.01, 1.03, 0.95] },
+  'abandoned-asylum': { shadow: [0.96, 1.00, 1.02], highlight: [0.99, 1.03, 1.02] },
+  'possessed-mansion': { shadow: [1.00, 0.98, 0.98], highlight: [1.04, 1.01, 0.95] },
+  'cursed-cathedral': { shadow: [0.96, 0.98, 1.05], highlight: [1.04, 1.01, 0.94] },
+  'dark-ritual':     { shadow: [1.01, 0.95, 1.00], highlight: [1.06, 0.98, 0.98] },
+  'corrupted-heaven': { shadow: [1.01, 1.00, 0.97], highlight: [1.06, 1.03, 0.94] },
+  'nightmare-realm': { shadow: [0.99, 0.96, 1.05], highlight: [1.04, 0.99, 1.04] }
 };
 
 export class PostFX {
@@ -205,6 +228,14 @@ export class PostFX {
   }
 
   canDegrade() { return this.enabled && this.degradeLevel < 2; }
+
+  /** Set the gentle per-theme colour grade. Unknown ids fall back to classic. */
+  setThemeGrade(themeId) {
+    if (!this.grade) return;
+    const g = THEME_GRADES[themeId] || THEME_GRADES.classic;
+    this.grade.uniforms.uShadowTint.value.fromArray(g.shadow);
+    this.grade.uniforms.uHighlightTint.value.fromArray(g.highlight);
+  }
 
   setAtmosphere({ damage = 0, lowHealth = 0, monster = 0 } = {}) {
     if (!this.grade) return;

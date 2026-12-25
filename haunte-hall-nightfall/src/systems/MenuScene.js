@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { MaterialLibrary } from '../core/MaterialLibrary.js';
+import { createEnvTexture } from './Environment.js';
 
 function canvasTexture(size, draw) {
   if (typeof document === 'undefined') return null;
@@ -71,9 +72,11 @@ export class MenuScene {
   }
 
   _mat(set, fallback, opts = {}) {
-    const m = MaterialLibrary.has(set) ? MaterialLibrary.material(set, opts) : null;
+    const { repeatX, repeatY, ...rest } = opts;
+    const m = MaterialLibrary.has(set) ? MaterialLibrary.material(set, { repeatX, repeatY, ...rest }) : null;
     if (m) return m;
-    return new THREE.MeshStandardMaterial({ color: fallback, roughness: 0.86, metalness: 0.04, ...opts });
+    // Only pass valid material options to the fallback (repeatX/repeatY are texture options).
+    return new THREE.MeshStandardMaterial({ color: fallback, roughness: 0.86, metalness: 0.04, ...rest });
   }
 
   _build() {
@@ -90,9 +93,16 @@ export class MenuScene {
     this.renderer.toneMapping = THREE.NeutralToneMapping ?? THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.shadows = false;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#07060c', 0.052);
+    this.envTexture = createEnvTexture(this.renderer);
+    if (this.envTexture) {
+      this.scene.environment = this.envTexture;
+      this.scene.environmentIntensity = 0.45;
+    }
     this.camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 90);
     this.camera.position.set(0.3, 2.45, 13.5);
     this.camera.lookAt(0, 2.1, -8);
@@ -104,6 +114,7 @@ export class MenuScene {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 54), this._mat('wood_floor', '#2b211a', { repeatX: 3, repeatY: 18, roughness: 0.62, metalness: 0.08 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(0, 0, -12);
+    floor.receiveShadow = true;
     root.add(floor);
 
     const wallMat = this._mat('wallpaper', '#231a20', { repeatX: 12, repeatY: 2, roughness: 0.95 });
@@ -111,29 +122,39 @@ export class MenuScene {
       const wall = new THREE.Mesh(new THREE.PlaneGeometry(54, 5.4), wallMat);
       wall.rotation.y = side * Math.PI / 2;
       wall.position.set(side * 4.2, 2.7, -12);
+      wall.receiveShadow = true;
       root.add(wall);
       // Wainscot rail and skirting.
       const railMat = new THREE.MeshStandardMaterial({ color: '#2c1c13', roughness: 0.8 });
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 54), railMat);
       rail.position.set(side * 4.12, 1.15, -12);
+      rail.castShadow = true;
+      rail.receiveShadow = true;
       root.add(rail);
       const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 54), railMat);
       skirt.position.set(side * 4.1, 0.17, -12);
+      skirt.castShadow = true;
+      skirt.receiveShadow = true;
       root.add(skirt);
       // Door frames and pilasters along the hall.
       for (let i = 0; i < 6; i++) {
         const z = 8 - i * 7.5;
         const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.26, 4.9, 0.5), railMat);
         pilaster.position.set(side * 4.08, 2.45, z);
+        pilaster.castShadow = true;
+        pilaster.receiveShadow = true;
         root.add(pilaster);
         const door = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.5, 1.35), this._mat('wood_panel', '#3a2316', { roughness: 0.75 }));
         door.position.set(side * 4.12, 1.27, z - 2.2);
+        door.castShadow = true;
+        door.receiveShadow = true;
         root.add(door);
       }
     }
     // End wall with a tall gothic window.
     const endWall = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 5.4), wallMat);
     endWall.position.set(0, 2.7, -30);
+    endWall.receiveShadow = true;
     root.add(endWall);
     const winTex = windowTexture();
     const winMat = new THREE.MeshBasicMaterial({ map: winTex, transparent: true, opacity: 0.9, color: '#9fb8ff' });
@@ -164,17 +185,29 @@ export class MenuScene {
     const lampPositions = [[0, -2.5], [0, -14], [0, -25]];
     for (let i = 0; i < lampPositions.length; i++) {
       const [x, z] = lampPositions[i];
-      const light = new THREE.PointLight('#ffb86a', 2.2, 17, 2);
+      // The middle lamp is a wide downward spot so it can cast one soft shadow
+      // map (a point-light shadow needs six and is too heavy for the menu).
+      const key = i === 1;
+      const light = key
+        ? new THREE.SpotLight('#ffb86a', 2.2, 17, Math.PI * 0.42, 0.75, 2)
+        : new THREE.PointLight('#ffb86a', 2.2, 17, 2);
       light.position.set(x, 3.3, z);
       root.add(light);
+      if (key) {
+        light.target.position.set(x, 0, z);
+        root.add(light.target);
+        this.keyLight = light;
+      }
       this.lights.push({ light, base: 2.0 + i * 0.15, flicker: i !== 1, phase: i * 2.3 });
 
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.5, 0.42, 8, 1, true), new THREE.MeshStandardMaterial({ color: '#3a2a1c', roughness: 0.7, emissive: '#ffb86a', emissiveIntensity: 1.5, side: THREE.DoubleSide }));
       lamp.position.set(x, 3.62, z);
+      lamp.castShadow = true;
       root.add(lamp);
       const cage = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 6, 12), new THREE.MeshStandardMaterial({ color: '#17120e', roughness: 0.6, metalness: 0.6 }));
       cage.rotation.x = Math.PI / 2;
       cage.position.set(x, 3.4, z);
+      cage.castShadow = true;
       root.add(cage);
 
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: '#ffb86a', transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -228,10 +261,12 @@ export class MenuScene {
     for (const side of [-1, 1]) {
       const table = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.08, 1.7), this._mat('wood_panel', '#2e1d13', { roughness: 0.75 }));
       table.position.set(side * 3.35, 0.82, -9 - (side > 0 ? 4 : 0));
+      table.castShadow = true;
       root.add(table);
       for (const dx of [-0.24, 0.24]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.8, 0.08), new THREE.MeshStandardMaterial({ color: '#24160e', roughness: 0.8 }));
         leg.position.set(side * 3.35 + dx, 0.4, -9 - (side > 0 ? 4 : 0));
+        leg.castShadow = true;
         root.add(leg);
       }
     }
@@ -249,6 +284,30 @@ export class MenuScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Match gameplay quality: soft lamp shadows on Medium and up, off on Low. */
+  setQuality(q = {}) {
+    if (!this.renderer) return;
+    const on = Boolean(q.shadows) && !this.failed;
+    this.shadows = on;
+    this.renderer.shadowMap.enabled = on;
+    const key = this.keyLight;
+    if (key) {
+      if (on) {
+        key.castShadow = true;
+        key.shadow.mapSize.set(512, 512);
+        key.shadow.camera.near = 0.4;
+        key.shadow.camera.far = 17;
+        key.shadow.bias = -0.002;
+        key.shadow.normalBias = 0.04;
+      } else {
+        key.castShadow = false;
+        key.shadow.map?.dispose?.();
+        key.shadow.map = null;
+      }
+    }
+    this.scene?.traverse((o) => { if (o.isMesh && o.material) o.material.needsUpdate = true; });
   }
 
   setReducedMotion(value) {

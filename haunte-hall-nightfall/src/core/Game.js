@@ -9,6 +9,8 @@ import { Audio } from '../systems/Audio.js';
 import { Effects } from '../systems/Effects.js';
 import { PostFX } from '../systems/PostFX.js';
 import { MenuScene } from '../systems/MenuScene.js';
+import { createEnvTexture } from '../systems/Environment.js';
+import { ContactShadows } from '../systems/ContactShadows.js';
 import { Input } from '../core/Input.js';
 import { UI } from '../ui/UI.js';
 import { World } from '../world/MapBuilder.js';
@@ -175,6 +177,15 @@ export class Game {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
+    // Shared image-based lighting: marble, metal, polished wood and wet floors
+    // pick up soft reflections instead of going flat.
+    this.envTexture = createEnvTexture(this.renderer);
+    if (this.envTexture) {
+      this.scene.environment = this.envTexture;
+      this.scene.environmentIntensity = 0.4;
+    }
+    // Soft dark pools under actors, monsters and structures (cheap contact AO).
+    this.contactShadows = new ContactShadows(this.scene, 48);
     this.camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.5, 260);
     this.clock = new THREE.Clock();
     this.raycaster = new THREE.Raycaster();
@@ -283,14 +294,17 @@ export class Game {
     this.postfx?.setQuality(q, this.save.settings);
     if (this.effects) this.effects.quality = q;
     this.menuScene?.setReducedMotion(Boolean(this.save.settings.reduceMotion));
+    this.menuScene?.setQuality(q);
+    this._lowFxStepped = false;
     this.sun.castShadow = q.shadows;
     if (q.shadows) {
       const size = q.shadowSize || 1024;
+      const r = clamp(this.cam.dist * 0.95, 16, 34);
       this.sun.shadow.mapSize.set(size, size);
-      this.sun.shadow.camera.left = -34;
-      this.sun.shadow.camera.right = 34;
-      this.sun.shadow.camera.top = 34;
-      this.sun.shadow.camera.bottom = -34;
+      this.sun.shadow.camera.left = -r;
+      this.sun.shadow.camera.right = r;
+      this.sun.shadow.camera.top = r;
+      this.sun.shadow.camera.bottom = -r;
       this.sun.shadow.camera.near = 0.5;
       this.sun.shadow.camera.far = 90;
       this.sun.shadow.camera.updateProjectionMatrix();
@@ -647,8 +661,13 @@ export class Game {
     this.tempObjects.push(this.world.group);
     this.scene.fog = new THREE.FogExp2(this.world.theme?.fog || this.mapDef.palette.fog, this.quality.fog);
     this.world.group.traverse((o) => {
-      if (o.isMesh) o.receiveShadow = this.quality.shadows;
+      if (o.isMesh) {
+        o.receiveShadow = this.quality.shadows;
+        // Walls, doors and props block lamp light when shadowed lamps are on.
+        o.castShadow = Boolean(this.quality.shadows && this.quality.lampShadows);
+      }
     });
+    this.postfx?.setThemeGrade(this.world.theme?.id || 'classic');
 
     // Academy run levels reset every run. At Prestige 3+ the saved permanent base still applies.
     this.academyLevels = sanitizeAcademy({});
@@ -2050,6 +2069,8 @@ export class Game {
     this.camFx.prevX = null;
     this.camFx.prevZ = null;
     this.postfx?.setAtmosphere({ damage: 0, lowHealth: 0, monster: 0 });
+    this.postfx?.setThemeGrade('classic');
+    this.contactShadows?.clear();
     if (this.guestView) { this.guestView.stop(); this.guestView = null; }
     this.coopGuest = false;
     this.coop = false;
@@ -4528,8 +4549,13 @@ export class Game {
         this.renderer.setPixelRatio(Math.max(floor, cur - (this.endless ? 0.2 : 0.15)));
         this.postfx?.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
       } else if (lowFps) {
-        // Resolution is already at the floor: step post effects down instead.
-        this.postfx?.degrade();
+        // Resolution is already at the floor: drop lamp shadows first, then post effects.
+        if (!this._lowFxStepped) {
+          this._lowFxStepped = true;
+          this.world?.downgradeLampShadows?.();
+        } else {
+          this.postfx?.degrade();
+        }
       } else if (this.fps > 55 && cur < cap - 0.01) {
         this.renderer.setPixelRatio(Math.min(cap, cur + 0.1));
         this.postfx?.resize(window.innerWidth, window.innerHeight, this.renderer.getPixelRatio());
@@ -4551,6 +4577,7 @@ export class Game {
       this.world?.update(dt, this.cam.target);
     }
     this.updateCamera(dt);
+    this._updateContactShadows();
     this._updatePostFX(dtRaw);
     this.postfx.render(dt);
     this.save.tick(dt);
@@ -4799,6 +4826,30 @@ export class Game {
       f.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${grow.toFixed(2)})`;
       f.el.style.opacity = fade.toFixed(2);
     }
+  }
+
+  /** Soft dark pools under the player, monsters and built structures. */
+  _updateContactShadows() {
+    const cs = this.contactShadows;
+    if (!cs) return;
+    cs.begin();
+    const p = this.player;
+    if (p && p.alive !== false && !p.sleeping) cs.add(p.x, p.z, 0.52, 0.95);
+    const mp = this.monsterPlayer;
+    if (mp && mp.alive) cs.add(mp.x, mp.z, Math.max(0.5, mp.radius || 0.45), 0.9);
+    for (const m of this.monsters || []) {
+      if (!m || !m.alive || m.isClone || m.mesh?.visible === false) continue;
+      cs.add(m.x, m.z, Math.max(0.38, m.radius || 0.48), 0.85);
+    }
+    for (const s of this.structures || []) {
+      if (!s || s.dead || !s.group || s.group.visible === false) continue;
+      const g = s.group;
+      if (s.isHelper) { cs.add(g.position.x, g.position.z, 0.42, 0.8); continue; }
+      // Built structures sit at 0.5 scale while they are under construction.
+      const built = s.built !== false;
+      cs.add(g.position.x, g.position.z, built ? 0.62 : 0.4, built ? 0.75 : 0.45);
+    }
+    cs.end();
   }
 
   /** Push damage, low-health and monster-vision state into the post grade. */
@@ -5063,8 +5114,8 @@ export class Game {
     this.refreshDiamondDoors();
     this.audio?.play?.('click');
     this.ui?.toast?.(want
-      ? 'Toggle Switch ON: Diamond Doors active on every owned room.'
-      : 'Toggle Switch OFF: Diamond Doors turned off.', want ? 'good' : '');
+      ? 'Toggle Switch ON: Diamond Doors active and movement speed set to base speed.'
+      : 'Toggle Switch OFF: Diamond Doors turned off and normal speed restored.', want ? 'good' : '');
     this.ui?.refreshStructure?.();
     return want;
   }
@@ -6133,6 +6184,18 @@ export class Game {
     this.sun.position.set(this.cam.target.x + 14, 24, this.cam.target.z + 10);
     this.sun.target.position.set(this.cam.target.x, 0, this.cam.target.z);
     this.sun.target.updateMatrixWorld();
+    // Keep the shadow box tight around the view so shadows stay crisp.
+    if (this.sun.castShadow) {
+      const r = clamp(this.cam.dist * 0.95, 16, 34);
+      const sc = this.sun.shadow.camera;
+      if (Math.abs(sc.right - r) > 0.05) {
+        sc.left = -r;
+        sc.right = r;
+        sc.top = r;
+        sc.bottom = -r;
+        sc.updateProjectionMatrix();
+      }
+    }
   }
 
   /* ============================== phases ============================== */

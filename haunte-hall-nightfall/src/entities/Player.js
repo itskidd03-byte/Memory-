@@ -902,6 +902,10 @@ export class Player {
     this.footBaseMult = footMult;
     this.moveSpeed = 3.4 * wayneSpeed * agility * footMult;
     this.sprintSpeed = 5.6 * wayneSpeed * agility * footMult;
+    // Original base speeds: no skills, mastery, Astra or buff bonuses. The
+    // Toggle Switch uses these while it is ON (Diamond Doors + base speed).
+    this.baseMoveSpeed = 3.4 * wayneSpeed;
+    this.baseSprintSpeed = 5.6 * wayneSpeed;
     this.speed = 0;
     this.maxHp = this._isWayne ? Math.max(WAYNE.hp, Math.round(WAYNE.hp * storyMult)) : Math.max(1, Math.round((100 + skill('vitality') * 10 + Math.floor(buff('hp')) + this.academy.maxHpBonus) * this.charMult));
     this.hp = this.maxHp;
@@ -1104,8 +1108,13 @@ export class Player {
     const dragging = (this.dragSlow || 1) < 1;
     const sprinting = input.sprint && moving && this.stamina > 2 && !dragging;
     const boost = this.game?.time < (this.adrenalineUntil || 0) ? 1.4 : 1;
-    const targetSpeed = (sprinting ? this.sprintSpeed : this.moveSpeed) * boost;
-    const slow = this.def.role === 'Runner' ? 1 + 0.15 * (this.footBaseMult || 1) : 1;
+    // Toggle Switch ON: Diamond Doors stay active and movement goes back to
+    // the original base speed (walk 3.4, sprint 5.6; Wayne keeps his 2x trait).
+    const baseSpeedOnly = Boolean(this.game?.hasActiveDiamondSwitch?.());
+    const targetSpeed = baseSpeedOnly
+      ? (sprinting ? (this.baseSprintSpeed ?? 5.6) : (this.baseMoveSpeed ?? 3.4))
+      : (sprinting ? this.sprintSpeed : this.moveSpeed) * boost;
+    const slow = !baseSpeedOnly && this.def.role === 'Runner' ? 1 + 0.15 * (this.footBaseMult || 1) : 1;
     const desired = moving ? targetSpeed * slow * (this.dragSlow || 1) : 0;
     this.speed += (desired - this.speed) * damp(12, dt);
     if (this.speed < 0.02) this.speed = 0;

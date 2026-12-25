@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.9.4) at
+Play the live web build (version 1.9.5) at
 https://itskidd03-byte.github.io/Memory-/ (privacy policy:
 https://itskidd03-byte.github.io/Memory-/privacy.html).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.9.4 release files are
-`builds/android/HaunteHall-1.9.4-release.aab` and
-`builds/android/HaunteHall-1.9.4-release.apk` (`versionCode 82`).
+copies `dist/` into the Android app. The current 1.9.5 release files are
+`builds/android/HaunteHall-1.9.5-release.aab` and
+`builds/android/HaunteHall-1.9.5-release.apk` (`versionCode 83`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -608,7 +608,16 @@ allows.
   vignette are softer, 4x MSAA and a light clarity pass keep edges sharp,
   soft shadows are on from Medium, and classic hall floors use clean PBR
   surfaces. It has tests, browser checks and a live web check and was not
-  tested on the emulator or a real phone.
+  tested on the emulator or a real phone. The 1.9.5 build adds the graphics and
+  lighting follow-ups: a shared environment map for reflections, 1024 px
+  textures for all 29 material sets, a camera-tight sun shadow box, soft
+  contact shadows under actors, monsters and structures, real lamp shadows on
+  High and Ultra, a subtle per-theme colour grade, reflective puddles, and a
+  menu scene with soft shadows. The Toggle Switch now also returns movement to
+  the original base speed while it is ON (walk 3.4, sprint 5.6; speed bonuses
+  pause) and restores normal speed when turned OFF. It has tests, browser
+  checks and a live web check and was not tested on the emulator or a real
+  phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They
