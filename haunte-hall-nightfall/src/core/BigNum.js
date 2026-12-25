@@ -451,13 +451,23 @@ function exactIntegerWords(a) {
   return `${partText}${googols}${r.sign > 0 ? ` and ${exactIntegerWords(r)}` : ''}`;
 }
 
+/** Long exact-word strings are replaced by a short scientific value for the UI. */
+const MAX_EXACT_WORDS_LENGTH = 180;
+function compactBigText(a) {
+  const d = (a.n < 0n ? -a.n : a.n).toString();
+  const mant = d.length > 1 ? `${d[0]}.${d.slice(1, 4).replace(/0+$/, '')}`.replace(/\.$/, '') : d[0];
+  return `${a.sign < 0 ? '-' : ''}${mant}e${a.order()}`;
+}
+
 export function formatBigExactWords(value) {
   let b;
   try { b = Big.from(value); } catch { return '0'; }
   if (b.sign <= 0) return '0';
   const a = b.abs().floor();
   if (a.isZero()) return '0';
-  return exactIntegerWords(a);
+  const words = exactIntegerWords(a);
+  if (words.length <= MAX_EXACT_WORDS_LENGTH) return words;
+  return compactBigText(a);
 }
 
 /** Format with a fixed maximum of significant decimals for exact small numbers. */

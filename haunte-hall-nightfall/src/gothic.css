@@ -174,6 +174,8 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
+  max-width: 100%;
+  min-width: 0;
   padding: 6px 12px;
   border: 1px solid rgba(201, 164, 92, .3);
   background: rgba(0, 0, 0, .38);
@@ -181,11 +183,17 @@
 }
 .balance-label { font-size: 8px; letter-spacing: .24em; color: #a28252; text-transform: uppercase; }
 #skill-screen .skill-balance {
+  max-width: 100%;
   color: #e9ca83;
   font-family: var(--g-serif);
   font-size: 11.5px;
   letter-spacing: .05em;
   text-shadow: 0 0 10px rgba(201, 164, 92, .3);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 #skill-screen .skill-tabs {
   position: relative;
@@ -245,7 +253,7 @@
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-#skill-screen #skill-sub { margin: 0; color: #baa98f; font-size: 11.5px; line-height: 1.45; }
+#skill-screen #skill-sub { min-width: 0; max-width: 100%; margin: 0; color: #baa98f; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
 #skill-screen #btn-skill-reset-view {
   min-height: 34px;
   padding: 7px 12px;

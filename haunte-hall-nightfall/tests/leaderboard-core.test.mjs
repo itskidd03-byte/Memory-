@@ -118,6 +118,8 @@ test('huge balances stay compact and never build giant digit strings', () => {
   assert.equal(withGain.toStorage(), '1e100000');
   assert.ok(formatBig(withGain).length < 80, 'HUD text stays short');
   assert.ok(formatBigExactWords(huge).length < 80, 'skill tree text stays short');
+  assert.ok(formatBigExactWords('9'.repeat(500)).length < 80, 'long plain integer stays short in the skill tree');
+  assert.ok(formatBigExactWords('1.2345678901234567890123456789e100000').length < 80, 'long mantissa stays short in the skill tree');
   const legacy = Big.from('1' + '0'.repeat(99990) + '123');
   assert.ok(legacy.toStorage().length < 80, 'old giant save strings load compact');
   assert.equal(Big.from('1.25e1000').div(100, 2).toStorage(), '1.25e998');

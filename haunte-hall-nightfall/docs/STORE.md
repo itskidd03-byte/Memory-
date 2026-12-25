@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.2**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.3**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.2 in-app update parts.
+holds the 1.9.3 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,29 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.3
+
+- Version 1.9.3 (`versionCode 81`). Signed files:
+  `builds/android/HaunteHall-1.9.3-release.aab` (SHA-256
+  `abebce1289207e1eeb099ec7c3d2adfa189f573f773a7aa32e4ae75878c9b093`,
+  151,323,932 bytes) and `builds/android/HaunteHall-1.9.3-release.apk`
+  (SHA-256 `8530616f0b1afbd1548ad9fb28b2a91417f10e79eae98c2a55a481658ec6ceab`,
+  157,223,341 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+- **Skill tree header fix:**
+  - Long huge-number balances no longer expand into thousands of words in the
+    skill tree header.
+  - Very long exact-word text now falls back to a short scientific value.
+  - The balance and subtitle wrap inside their boxes, so the tree stays on
+    screen and touch scrolling works.
+- Checks: 263 tests pass; the web build and dist check pass; browser checks on
+  a phone-sized screen with a 500-digit research balance show an 80 px header,
+  a visible tree, and touch scrolling on the tree and page; the signed APK and
+  AAB use the same release key; the joined update parts match the SHA-256 in
+  `update.json`; the live site serves 1.9.3. The Android build was not tested
+  on the emulator or a real phone.
+
 ## 9. Release notes — 1.9.2
 
 - Version 1.9.2 (`versionCode 80`). Signed files:
@@ -313,7 +336,8 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   (SHA-256 `b387bed0976429819a3fb995a16ff42c6082546668901a8517a51017e3e5f7ac`,
   157,223,237 bytes, 7 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
-  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-DaJTapHG.js` and `assets/index-C50I6R9g.css`.
 - **Money freeze fix:**
   - Large balances keep at most 512 significant digits, so small income no
     longer builds giant digit strings in the HUD or skill tree.
