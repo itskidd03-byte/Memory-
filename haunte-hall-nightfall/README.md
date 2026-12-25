@@ -8,7 +8,7 @@ Built with Three.js and Vite. Solo play works fully offline. **PLAY ONLINE**
 uses a separate, stand-alone Supabase API (`hauntehall-api`) for co-op room
 links, cloud save and leaderboards. See [docs/ONLINE.md](docs/ONLINE.md).
 
-Play the live web build (version 1.9.5) at
+Play the live web build (version 1.9.6) at
 https://itskidd03-byte.github.io/Memory-/ (privacy policy:
 https://itskidd03-byte.github.io/Memory-/privacy.html).
 
@@ -494,9 +494,9 @@ npm run cap:build:aab     # signed, minified release AAB -> android/app/build/ou
 ```
 
 Run `npm run build` first so `dist/` holds the current web files; `cap sync`
-copies `dist/` into the Android app. The current 1.9.5 release files are
-`builds/android/HaunteHall-1.9.5-release.aab` and
-`builds/android/HaunteHall-1.9.5-release.apk` (`versionCode 83`).
+copies `dist/` into the Android app. The current 1.9.6 release files are
+`builds/android/HaunteHall-1.9.6-release.aab` and
+`builds/android/HaunteHall-1.9.6-release.apk` (`versionCode 84`).
 
 The Android app has an UPDATE TO LATEST VERSION button in SETTINGS. It reads
 `update.json` from the live site, downloads the new APK in parts, checks
@@ -617,7 +617,14 @@ allows.
   the original base speed while it is ON (walk 3.4, sprint 5.6; speed bonuses
   pause) and restores normal speed when turned OFF. It has tests, browser
   checks and a live web check and was not tested on the emulator or a real
-  phone.
+  phone. The 1.9.6 build adds 512 px Low-quality texture sets, Meshopt
+  compression for all 497 GLB models (APK 155.4 MB, 16.4 MB smaller), flickering
+  fire-prop lights in themed maps, lightning that brightens room lights and
+  puddles with a "Thunder rolls" caption, menu rain, a first-night goal marker
+  with step toasts, a High-contrast cues setting, and monster hit flinches.
+  Shared-world co-op, server-verified runs, Play Games sign-in and Billing are
+  still open (see below). It has tests, browser checks and a live web check and
+  was not tested on the emulator or a real phone.
   Real-phone and Play Console closed-test checks remain: touch size,
   frame rate, heat, audio start and the back button on a phone.
 - Google Play Games sign-in and Google Play Billing are not implemented. They

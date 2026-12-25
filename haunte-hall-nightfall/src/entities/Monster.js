@@ -249,6 +249,8 @@ export class Monster {
       }
     }
     if (this.rig?.onHit) this.rig.onHit();
+    // Short body flinch so every hit reads clearly, even on rigs with a stiff hit pose.
+    if (!this.isPlayer && !this.isClone) { this._flinchT = 0.24; this._flinchSide = -(this._flinchSide || -1); }
     // Expansion: research, legendary equipment and collection bonuses vs bosses and zombies.
     if (this.game && source !== 'unknown' && !this.isPlayer) {
       const mods = modsForGame(this.game);
@@ -487,6 +489,15 @@ export class Monster {
       g.speed = this.speed;
       g.setAnim(this.speed > 2.6 ? 'run' : this.speed > 0.15 ? 'walk' : 'idle');
       g.update(dt);
+    }
+    if (this._flinchT > 0) {
+      this._flinchT = Math.max(0, this._flinchT - dt);
+      const f = Math.sin((this._flinchT / 0.24) * Math.PI);
+      this.mesh.rotation.x = f * 0.14;
+      this.mesh.rotation.z = f * 0.06 * (this._flinchSide || 1);
+    } else if (this.mesh.rotation.x || this.mesh.rotation.z) {
+      this.mesh.rotation.x = 0;
+      this.mesh.rotation.z = 0;
     }
   }
 
@@ -1476,6 +1487,8 @@ export class Monster {
     }
     this.alive = false;
     this.state = STATE.DEAD;
+    this._flinchT = 0;
+    if (this.mesh?.rotation) { this.mesh.rotation.x = 0; this.mesh.rotation.z = 0; }
     this.rig.setAnim('dead');
     if (silent) {
       this.mesh.visible = false;
@@ -1484,6 +1497,8 @@ export class Monster {
       this.game.audio.play(this.isZombie ? 'zombieDeath' : 'death');
       this.game.effects.spawnBurst(this.x, 1.2, this.z, this.def.colors.glow, 22, 3.4);
       this.game.effects.blood?.(this.x, 1.0, this.z, 20, null);
+      // Ground dust where the body lands, tied into the rig's fall animation.
+      this.game.effects.spawnBurst?.(this.x, 0.14, this.z, '#6b6258', 10, 1.7);
       this.game.onMonsterKilled(this);
     }
     const remove = () => {

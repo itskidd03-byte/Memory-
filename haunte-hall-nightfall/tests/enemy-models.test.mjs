@@ -2,7 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ZOMBIE_TYPES, ZOMBIE_BOSSES, ALL_ZOMBIE_DEFS } from '../src/data/horde.js';
+
+// Enemy GLBs use Meshopt compression and quantized positions; decode them to check real size.
+const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+async function boneBounds(url) {
+  await MeshoptDecoder.ready;
+  const buf = readFileSync(url);
+  const gltf = await gltfLoader.parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+  gltf.scene.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  gltf.scene.traverse((o) => { if (o.isBone) { o.getWorldPosition(v); box.expandByPoint(v); } });
+  return box;
+}
 
 const MODELS = new URL('../public/assets/models/creatures/', import.meta.url);
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -29,7 +46,7 @@ test('enemy models: every zombie type and boss has its own skinned GLB', () => {
     assert.ok(existsSync(file), `zombie_${kind}.glb exists`);
     const size = statSync(file).size;
     total += size;
-    assert.ok(size > 80 * 1024 && size < 600 * 1024, `${kind} stays a small mobile asset (${size} bytes)`);
+    assert.ok(size > 40 * 1024 && size < 600 * 1024, `${kind} stays a small mobile asset (${size} bytes)`);
     const gltf = readGlb(file);
     // One skin, one mesh node, 2-3 primitives (vertex-coloured body + emissive parts).
     assert.equal(gltf.skins?.length, 1, `${kind} has one skin`);
@@ -71,19 +88,22 @@ test('enemy models: every zombie type and boss has its own skinned GLB', () => {
   assert.ok(total < 6 * 1024 * 1024, `all enemy models together stay light (${Math.round(total / 1024)} KB)`);
 });
 
-test('enemy models: every kind has its own geometry (no shared or duplicate model)', () => {
+test('enemy models: every kind has its own geometry (no shared or duplicate model)', async () => {
   const seen = new Map();
   for (const def of ALL_ZOMBIE_DEFS) {
     const kind = def.zombieKind || def.bossKind;
-    const gltf = readGlb(new URL(`zombie_${kind}.glb`, MODELS));
+    const url = new URL(`zombie_${kind}.glb`, MODELS);
+    const gltf = readGlb(url);
     const pos = gltf.meshes[0].primitives[0].attributes.POSITION;
     const acc = gltf.accessors[pos];
     const key = `${acc.count}:${acc.min.map((v) => v.toFixed(2)).join(',')}:${acc.max.map((v) => v.toFixed(2)).join(',')}`;
     assert.notEqual(key.length, 0);
     assert.ok(!seen.has(key), `${kind} reuses no other kind's bounds (${seen.get(key) || ''})`);
     seen.set(key, kind);
-    assert.ok(acc.min[1] < 0.2, `${kind} feet rest near the floor`);
-    assert.ok(acc.max[1] > 1.4 && acc.max[1] < 2.6, `${kind} height is human scale`);
+    // Decoded (dequantized + skinning setup) bounds must stay human scale.
+    const box = await boneBounds(url);
+    assert.ok(box.min.y < 0.4, `${kind} feet rest near the floor`);
+    assert.ok(box.max.y > 1.2 && box.max.y < 2.8, `${kind} height is human scale (${box.max.y.toFixed(2)})`);
   }
   assert.equal(seen.size, 14);
 });

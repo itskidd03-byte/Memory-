@@ -32,6 +32,22 @@ function glowTexture() {
   });
 }
 
+function rainTexture() {
+  return canvasTexture(64, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    ctx.strokeStyle = 'rgba(205,225,255,0.6)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 11; i++) {
+      const x = 4 + i * 5.8 + (i % 3) * 1.6;
+      const y = (i * 17) % s;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - 2.2, y + 13);
+      ctx.stroke();
+    }
+  });
+}
+
 function windowTexture() {
   return canvasTexture(128, (ctx, s) => {
     const g = ctx.createLinearGradient(0, 0, 0, s);
@@ -161,6 +177,18 @@ export class MenuScene {
     const win = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3.4), winMat);
     win.position.set(0, 2.9, -29.9);
     root.add(win);
+    // Rain streaks running down the tall end window.
+    this.rainTex = rainTexture();
+    if (this.rainTex) {
+      this.rainTex.wrapS = this.rainTex.wrapT = THREE.RepeatWrapping;
+      this.rainTex.repeat.set(1.6, 2.2);
+      const rain = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.4, 3.4),
+        new THREE.MeshBasicMaterial({ map: this.rainTex, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      rain.position.set(0, 2.9, -29.84);
+      root.add(rain);
+    }
     const moon = new THREE.PointLight('#8ea8ff', 1.4, 26, 2);
     moon.position.set(0, 3.4, -26);
     this.scene.add(moon);
@@ -367,6 +395,7 @@ export class MenuScene {
       }
     }
     if (this.ray) this.ray.mesh.material.opacity = this.ray.base * (0.8 + 0.2 * Math.sin(t * 0.6));
+    if (this.rainTex) this.rainTex.offset.y = reduce ? 0 : -(t * 0.55) % 1;
     if (this.dust) {
       const attr = this.dust.geometry.attributes.position;
       const arr = attr.array;

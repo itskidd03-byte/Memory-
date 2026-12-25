@@ -8,9 +8,9 @@ has been done yet.
 
 The live web build at https://itskidd03-byte.github.io/Memory-/ and the privacy
 policy at https://itskidd03-byte.github.io/Memory-/privacy.html (same text as
-`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.5**. The signed files
+`public/privacy.html` and `docs/PRIVACY.md`) serve **1.9.6**. The signed files
 are in `builds/android/`, and `public/updates/` with `public/update.json`
-holds the 1.9.5 in-app update parts.
+holds the 1.9.6 in-app update parts.
 
 ## 1. What is already set up
 
@@ -304,6 +304,56 @@ Build, sleep and survive the night in a haunted low-poly dorm.
 >
 > No ads. No accounts. Progress saves on your device.
 
+## 9. Release notes — 1.9.6
+
+- Version 1.9.6 (`versionCode 84`). Signed files:
+  `builds/android/HaunteHall-1.9.6-release.aab` (SHA-256
+  `23b6779ba93dd477ca6f82dfcadd0cf816e843d56a22aa48dc3f0e0a326b6aa7`,
+  149,306,025 bytes) and `builds/android/HaunteHall-1.9.6-release.apk`
+  (SHA-256 `743ab15237643484d2d43d9ca058b03e1b11341c67a34b0cd8e364355d0255f7`,
+  155,373,253 bytes, 7 update parts). Both use the same release key as earlier
+  releases (signer certificate SHA-256
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-D5Y9tI-M.js` and `assets/index-Bpm9IEPD.css`.
+- **Tiered textures for weak phones:** Low quality loads 512 px copies of all
+  29 PBR sets (2.9 MB total, anisotropy 4) and no prop lights; Medium and
+  above keep the 1024 px maps and anisotropy 8. A tier change clears the room
+  material cache, so the next run uses the new maps. The settings note says so.
+- **Smaller download:** all 497 GLB models were re-encoded with Meshopt mesh
+  compression and quantized attributes (136.4 MB to 69.4 MB). `GLTFLoader` now
+  uses `MeshoptDecoder`. The Android files drop by 16.4 MB each: APK 171.8 to
+  155.4 MB, AAB 165.7 to 149.3 MB. The test suite and dist check now decode the
+  compressed models instead of reading raw accessor bounds.
+- **Light and weather polish:** warm flickering point lights sit on indoor fire
+  props in themed maps (candles, braziers, torches, sconces, cauldrons, ritual
+  circles), with a quality cap (Low 0, Medium 1, High 2, Ultra 3). A lightning
+  flash brightens the hemisphere and ambient light and boosts puddle
+  reflections, and the game shows the caption "Thunder rolls". The menu end
+  window has animated rain streaks; Reduce motion keeps them still.
+- **First-run and accessibility:** the guide panel title shows progress, each
+  completed step shows a short toast, and a screen-space goal marker sits over
+  the current guide target (edge arrow when the target is off screen). The new
+  High-contrast cues setting adds hatched health, door and stamina bars plus
+  stronger outlines.
+- **Monster feel:** monsters flinch on every hit, and a dust puff marks where
+  a body lands (the rig death fall stays).
+- **Still open in this build:** a real-phone or emulator test (no device or
+  emulator image here), shared-world online co-op (needs a host-authoritative
+  netcode rewrite), server-verified leaderboard runs (needs a Supabase deploy
+  token for `hauntehall-api`), and Play Games sign-in with Billing (needs the
+  owner Play Console account, app signing and product IDs).
+- Checks: 263 tests pass; web build and dist check pass; browser checks on a
+  headless SwiftShader Chromium cover the menu, Low and High runs and a Dark
+  Ritual High run with no page or console errors: Low loads 512 px maps with no
+  prop lights, High loads 1024 px sets and shows 2 flickering prop lights,
+  Meshopt models load (`char:mara` and `zombie:rotter`), the menu rain texture
+  animates, the guide title and "CLAIM A ROOM" marker show, the step toast
+  fires, High-contrast turns on the hatched bars, a lightning flash raises the
+  hemisphere light from 1.35 to 2.25 and puddle env intensity from 3.0 to 5.53,
+  and the thunder caption appears. The joined update parts match the APK
+  SHA-256 in `update.json`; the signed APK and AAB use the same release key.
+  The Android build was not tested on the emulator or a real phone.
+
 ## 9. Release notes — 1.9.5
 
 - Version 1.9.5 (`versionCode 83`). Signed files:
@@ -313,7 +363,8 @@ Build, sleep and survive the night in a haunted low-poly dorm.
   (SHA-256 `c91b6f3974f5c40333920f1144b41e55024374b5c4c7146c1436e0d28265b7a9`,
   171,767,137 bytes, 8 update parts). Both use the same release key as earlier
   releases (signer certificate SHA-256
-  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`).
+  `f59f98c9024d73043db9ee214138c5d4f198ef28fb9e6187ca56f4988f716aed`). Web
+  assets served live: `assets/index-yJbVg_IQ.js` and `assets/index-Bxbd9yuo.css`.
 - **Graphics and lighting follow-ups:**
   - Image-based reflections: one shared gothic-hall environment map (PMREM)
     lights every PBR material, so marble, brass, metal, polished wood and wet

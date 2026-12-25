@@ -21,7 +21,13 @@ need('privacy.html', 500);
 need('assets/models/military/missile_turret.glb', 100000);
 need('assets/models/creatures/flayed_butcher.glb', 100000);
 for (const kind of ['rotter', 'orderly', 'guard', 'crawler', 'heavy', 'feral', 'burned', 'toxic', 'ancient', 'cursed', 'brute', 'stalker', 'abomination', 'commander']) {
-  need(`assets/models/creatures/zombie_${kind}.glb`, 80000);
+  // Meshopt compression brings these from about 100-250 KB down to 55-75 KB.
+  need(`assets/models/creatures/zombie_${kind}.glb`, 40000);
+}
+for (const setName of ['Bricks105', 'DungeonBrick']) {
+  // 1024 px tier for Medium and up, 512 px tier for Low.
+  need(`assets/models/materials/${setName}/color.jpg`, 100000);
+  need(`assets/models/materials/low/${setName}/color.jpg`, 20000);
 }
 need('audio/night.mp3', 10000);
 

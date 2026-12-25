@@ -506,6 +506,22 @@ export class UI {
 
   hideTutorial() { $('tutorial')?.classList.add('hidden'); }
 
+  /** Place the guide marker at screen x/y. Off-screen markers sit on the edge and point inward. */
+  updateGoalMarker({ x = 0, y = 0, label = '', angle = 90, offscreen = false } = {}) {
+    const el = $('goal-marker');
+    if (!el) return;
+    el.classList.remove('hidden');
+    el.classList.toggle('offscreen', Boolean(offscreen));
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+    const arrow = $('goal-arrow');
+    if (arrow) arrow.style.transform = `rotate(${Math.round(angle)}deg)`;
+    const lab = $('goal-label');
+    if (lab) lab.textContent = label || '';
+  }
+
+  hideGoalMarker() { $('goal-marker')?.classList.add('hidden'); }
+
   /* ----------------------------- captions ----------------------------- */
   /** Make one floating world label; Game positions and removes it. */
   floatText(text, kind = 'info') {
@@ -4135,7 +4151,7 @@ export class UI {
       <p class="small">Pixel ratio and shadows change at once. Light density, particles and ambience change on the next match. Low keeps the gothic look with fewer effects; Ultra adds more lights, more particles and full shadows.</p>
       <label class="muted">Exposure <b class="vol-val" id="set-exposure-val">${Math.round((s.exposure ?? 1.0) * 100)}%</b> <input type="range" id="set-exposure" min="0.8" max="1.3" step="0.05" value="${Math.max(0.8, Math.min(1.3, s.exposure ?? 1.0))}"></label>
       <label class="muted"><input type="checkbox" id="set-postfx" ${s.postFx !== false ? 'checked' : ''}> Film effects (soft bloom, vignette, damage flash)</label>
-      <p class="small">100% exposure keeps natural colour and clean highlights. Film effects need Medium quality or higher and add soft bloom, a gentle vignette and clarity. They have no grain. Low keeps the fastest plain look. The game lowers film effects by itself when the frame rate drops.</p>
+      <p class="small">100% exposure keeps natural colour and clean highlights. Film effects need Medium quality or higher and add soft bloom, a gentle vignette and clarity. They have no grain. Low uses lighter 512 px textures and no prop lights; Medium and above use 1024 px textures. Each run picks up the new texture tier when it starts. The game lowers film effects by itself when the frame rate drops.</p>
       <h4>AUDIO</h4>
       <label class="muted">Music <b class="vol-val" id="set-music-val">${Math.round(s.music * 100)}%</b> <input type="range" id="set-music" min="0" max="1" step="0.05" value="${s.music}"></label>
       <label class="muted">Effects <b class="vol-val" id="set-sfx-val">${Math.round(s.sfx * 100)}%</b> <input type="range" id="set-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
@@ -4176,6 +4192,7 @@ export class UI {
       <label class="muted"><input type="checkbox" id="set-left" ${s.leftHanded ? 'checked' : ''}> Left-handed controls</label>
       <label class="muted"><input type="checkbox" id="set-big" ${s.bigHud ? 'checked' : ''}> Larger buttons</label>
       <label class="muted"><input type="checkbox" id="set-motion" ${s.reduceMotion ? 'checked' : ''}> Reduce motion and camera shake</label>
+      <label class="muted"><input type="checkbox" id="set-contrast" ${s.highContrast ? 'checked' : ''}> High-contrast cues (hatched health and door bars)</label>
       <h4>PRIVACY</h4>
       <label class="muted"><input type="checkbox" id="set-usage" ${s.usageStats ? 'checked' : ''}> Share anonymous usage data (app opens, runs, wins, losses, nights and app version)</label>
       <p class="small">Off by default. No name, email or location. Only sent when you turn this on.</p>
@@ -4232,7 +4249,7 @@ export class UI {
     });
     $('set-fps')?.addEventListener('change', (e) => this.game.save.setSetting('showFps', e.target.checked));
     $('set-haptics')?.addEventListener('change', (e) => this.game.save.setSetting('haptics', e.target.checked));
-    for (const [id, key] of [['set-captions', 'captions'], ['set-left', 'leftHanded'], ['set-big', 'bigHud'], ['set-controller', 'controller'], ['set-motion', 'reduceMotion'], ['set-minimap', 'showMinimap']]) {
+    for (const [id, key] of [['set-captions', 'captions'], ['set-left', 'leftHanded'], ['set-big', 'bigHud'], ['set-controller', 'controller'], ['set-motion', 'reduceMotion'], ['set-minimap', 'showMinimap'], ['set-contrast', 'highContrast']]) {
       $(id)?.addEventListener('change', (e) => {
         this.game.save.setSetting(key, e.target.checked);
         this.game.applySettings();

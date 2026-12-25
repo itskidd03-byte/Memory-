@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ModelLibrary } from '../src/core/ModelLibrary.js';
 import { buildSurvivor } from '../src/core/Assets.js';
 import { Player } from '../src/entities/Player.js';
@@ -11,6 +12,7 @@ import { CoopGuest } from '../src/net/CoopGuest.js';
 import { SURVIVORS, MELEE_WEAPONS, GUNS } from '../src/data/content.js';
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 const NEW_MODELS = { shawn: 24, tiff: 25, jess: 24, wayne: 26 };
 const PRIMARY = {
   shawn: { key: 'char:broker', file: 'survivor_broker.glb', size: [0.98, 1.03, 0.98] },

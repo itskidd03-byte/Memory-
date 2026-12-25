@@ -11,12 +11,15 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 import { appUrl } from './paths.js';
 import { GOTHIC_ASSETS } from '../data/gothicAssets.js';
 
 const BASE = appUrl('assets/models/');
 const gltfLoader = new GLTFLoader();
+// Compressed models use the Meshopt format (KHR_meshopt_compression).
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
 // [key, path, options] — core models load at boot (about 15 MB).
 const CORE = [

@@ -131,6 +131,7 @@ function defaultSettings() {
     haptics: true,
     leftHanded: false,
     bigHud: false,
+    highContrast: false,
     captions: true,
     controller: true,
     showFps: false,
@@ -326,6 +327,7 @@ function sanitize(raw) {
   out.settings.usageStats = Boolean(raw.settings?.usageStats);
   out.settings.musicMuted = Boolean(raw.settings?.musicMuted);
   out.settings.showMinimap = out.settings.showMinimap !== false;
+  out.settings.highContrast = Boolean(raw.settings?.highContrast);
   out.settings.helperMode = out.settings.helperMode === 'defend' ? 'defend' : 'hunt';
   out.settings.controlLayout = sanitizeControlLayout(raw.settings?.controlLayout);
   if (!DIFFICULTIES[out.settings.difficulty]) out.settings.difficulty = 'standard';

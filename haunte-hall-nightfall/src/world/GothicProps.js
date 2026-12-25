@@ -77,6 +77,9 @@ function buildProps(world) {
   const walls = props.filter((id) => WALL_PROPS.has(id));
   const floors = props.filter((id) => !WALL_PROPS.has(id));
   let wi = 0, fi = 0, gi = 0, placed = 0;
+  // Warm flickering lights on a few indoor fire props (candles, braziers, torches).
+  const fireLights = [];
+  const fireCap = Math.max(0, Number(world.quality?.propLights) || 0);
   // Scale targets keep the imported props around human size on the tile grid.
   const GRAVE_H = { 'vc-dead-tree': 4.2, 'hw-hinged-moon-gate': 1.9, 'hw-open-mausoleum-portal': 2.2, 'hw-raven-crested-headstone': 1.15, 'hw-round-arch-headstone': 1.05, 'vc-headstone-broken': 0.7, 'vc-iron-gate': 1.8, 'vc-angel-statue': 1.8, 'hw-round-cobweb-frame': 1.3 };
   for (const sp of spots) {
@@ -96,12 +99,21 @@ function buildProps(world) {
       h = /ritual-circle|cobbl|carpet/.test(id) ? 0.08 : 1.15;
       y = 0.02;
     }
-    if (placeModel(world, id, sp.x, y, sp.z, sp.ry, h, group)) placed++;
+    if (placeModel(world, id, sp.x, y, sp.z, sp.ry, h, group)) {
+      placed++;
+      if (fireCap > fireLights.length && sp.zone !== 'grave' && /brazier|candle|torch|sconce|fire|cauldron|ritual-circle|grimoire/i.test(id)) {
+        const light = new THREE.PointLight('#ff8f45', 1.05, 7.5, 2);
+        light.position.set(sp.x, y + (sp.zone === 'wall' ? 0.1 : 0.95), sp.z);
+        group.add(light);
+        fireLights.push({ light, base: 0.9 + (fireLights.length % 3) * 0.16, phase: fireLights.length * 1.7 });
+      }
+    }
   }
   if (placed) {
     world.group.add(group);
     world.gothicProps = placed;
   }
+  if (fireLights.length) world.propLights = (world.propLights || []).concat(fireLights);
 }
 
 /** Kick off the lazy load and placement of the theme props for a match. */

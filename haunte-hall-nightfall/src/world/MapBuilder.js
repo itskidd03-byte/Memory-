@@ -392,6 +392,7 @@ export class World {
     this.atmoPuddles = [];
     this.atmoRain = null;
     this.atmoLightning = null;
+    this.propLights = [];
     this.lightning = 0;
     this.lightningTimer = 6 + Math.random() * 10;
     this._lightningEvent = false;
@@ -1824,6 +1825,12 @@ export class World {
       }
     }
 
+    // Prop lights: warm candle / brazier flicker from GothicProps.js.
+    for (const p of this.propLights || []) {
+      const f = 0.8 + 0.2 * Math.sin(t * 11 + p.phase) * Math.sin(t * 3.1 + p.phase * 0.7);
+      p.light.intensity = p.base * f;
+    }
+
     // Door impact shakes: wobble the leaf around its closed pose, then restore it.
     for (let i = (this._doorShakes?.length || 0) - 1; i >= 0; i--) {
       const s = this._doorShakes[i];
@@ -1874,9 +1881,21 @@ export class World {
       if (this.lightning > 0) {
         this.lightning = Math.max(0, this.lightning - dt * 3.8);
         const flick = 0.7 + 0.3 * Math.sin(t * 95);
-        this.atmoLightning.intensity = this.lightning * 7 * flick;
+        const flash = this.lightning * flick;
+        this.atmoLightning.intensity = flash * 7;
+        // The flash washes the whole room and brightens puddle reflections briefly.
+        if (this.hemi) this.hemi.intensity = 1.35 + flash * 1.6;
+        if (this.ambientLight) this.ambientLight.intensity = 0.55 + flash * 0.6;
+        for (const p of this.atmoPuddles) {
+          if (p.mesh.material.isMeshStandardMaterial) p.mesh.material.envMapIntensity = 3.0 + flash * 4.5;
+        }
       } else {
         this.atmoLightning.intensity = 0;
+        if (this.hemi) this.hemi.intensity = 1.35;
+        if (this.ambientLight) this.ambientLight.intensity = 0.55;
+        for (const p of this.atmoPuddles) {
+          if (p.mesh.material.isMeshStandardMaterial) p.mesh.material.envMapIntensity = 3.0;
+        }
       }
     }
 

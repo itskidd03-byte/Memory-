@@ -593,3 +593,20 @@ body.layout-editing .hud-meta { display: none !important; }
   .shop-preview.has-render img, .skill-root, .skill-node.owned { animation: none; }
   .shop-item, .skill-branch, .shop-preview.has-render img { transition: none; }
 }
+
+/* ---------------- guide marker + high-contrast cues ---------------- */
+.goal-marker { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); z-index: 8; display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
+.goal-marker.hidden { display: none !important; }
+.goal-marker #goal-arrow { display: block; font-size: 20px; line-height: 1; color: var(--amber); text-shadow: 0 1px 3px #000, 0 0 6px rgba(0,0,0,.9); }
+.goal-marker #goal-label { font-size: 10px; letter-spacing: .12em; padding: 2px 7px; border-radius: 2px; background: rgba(8,8,11,.84); border: 1px solid var(--line); color: #f2ede3; white-space: nowrap; text-shadow: 0 1px 2px #000; }
+.goal-marker.offscreen #goal-arrow { font-size: 25px; color: #ffd24a; }
+body.high-contrast { --amber: #ffd24a; --muted: #d6d1c6; }
+body.high-contrast .bar { border-color: rgba(255,255,255,.6); background: #000; }
+body.high-contrast .bar i { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.42) 0 5px, rgba(255,255,255,0) 5px 10px), linear-gradient(90deg, #a12f27, #e06152); }
+body.high-contrast .bar.door i { background-image: repeating-linear-gradient(-45deg, rgba(255,255,255,.5) 0 4px, rgba(255,255,255,0) 4px 8px), linear-gradient(90deg, #8a6b23, #ffc94a); }
+body.high-contrast .bar.stamina i { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.35) 0 4px, rgba(255,255,255,0) 4px 8px), linear-gradient(90deg, #3f7d6a, #54c9ad); }
+body.high-contrast .bar em { color: #fff; text-shadow: 0 1px 2px #000; }
+body.high-contrast .act, body.high-contrast #tutorial, body.high-contrast .toast { border-width: 2px; border-color: rgba(255,255,255,.55); }
+body.high-contrast .goal-marker #goal-label { background: #000; border: 2px solid #ffd24a; color: #fff; }
+body.high-contrast .tutorial li.done::before { content: '✔'; }
+body.high-contrast .tutorial li.next { outline: 2px solid var(--amber); outline-offset: 2px; }

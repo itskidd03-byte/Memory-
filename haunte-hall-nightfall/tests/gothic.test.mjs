@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GOTHIC_ASSETS, GOTHIC_ASSET_BY_ID, GOTHIC_PACKS } from '../src/data/gothicAssets.js';
 import { GOTHIC_LOOKS, lookFor, survivorLookIds, monsterLookIds, GOTHIC_LOOK_CREDIT } from '../src/data/gothicLooks.js';
 import { MAP_THEMES, mapThemeFor, validThemeId, themeProps } from '../src/world/MapThemes.js';
@@ -17,6 +18,7 @@ import { IMPORTED_MAPS, importedPlacements, sceneryClear } from '../src/world/Im
 const ROOT = new URL('../', import.meta.url);
 const file = (p) => new URL(p, ROOT);
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 
 async function loadStripped(glbPath) {
   // Node has no image decoder: strip textures from the JSON chunk, keep rig + clips.
@@ -70,7 +72,8 @@ test('gothic expansion: all 302 imported models, thumbnails and the manifest exi
     assert.equal(entry.core, false);
     assert.equal(entry.scene, null, 'gothic models must not preload');
   }
-  assert.ok(bytes > 50 * 1024 * 1024, 'models should be real GLB payloads');
+  // Meshopt compression shrinks the pack from 67 MB to about 29 MB; it still must be real geometry.
+  assert.ok(bytes > 25 * 1024 * 1024, 'models should be real GLB payloads');
   assert.ok(animated >= 40, 'animated models expected');
   const cats = new Set(GOTHIC_ASSETS.map((a) => a.category));
   for (const c of ['Props', 'Architecture', 'Characters', 'Scenes', 'Creatures', 'Nature']) assert.ok(cats.has(c), `missing category ${c}`);

@@ -107,6 +107,11 @@ export function themeHallMaterial(theme, kind) {
   return styleMaterial(kind, style || fallback);
 }
 
+/** Drop the cache so a texture-tier change builds fresh materials for new rooms. */
+export function resetRoomMaterials() {
+  cache.clear();
+}
+
 export function roomWallMaterial(room) {
   const style = room?.style?.wall;
   return styleMaterial('wall', style);

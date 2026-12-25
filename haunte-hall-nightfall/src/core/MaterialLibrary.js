@@ -53,6 +53,16 @@ class MaterialLibraryClass {
     this.loaded = 0;
     this.total = 0;
     this.failed = 0;
+    // Weak phones (Low quality) draw the 512 px versions to save memory and fill time.
+    this.lowRes = false;
+  }
+
+  /** Pick the texture tier. Returns true when the tier changed. */
+  setQuality(q = {}) {
+    const want = Boolean(q.lowRes);
+    const changed = want !== this.lowRes;
+    this.lowRes = want;
+    return changed;
   }
 
   async preload(onProgress) {
@@ -63,23 +73,31 @@ class MaterialLibraryClass {
     this.loaded = 0;
     this.failed = 0;
     let idx = 0;
+    const loadMaps = async (dir, aniso) => {
+      const [map, normalMap, roughnessMap] = await Promise.all([
+        loader.loadAsync(`${dir}color.jpg`),
+        loader.loadAsync(`${dir}normal.jpg`),
+        loader.loadAsync(`${dir}roughness.jpg`)
+      ]);
+      map.colorSpace = THREE.SRGBColorSpace;
+      for (const t of [map, normalMap, roughnessMap]) {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        // High anisotropy keeps floor and wall texture detail crisp at the camera angles.
+        t.anisotropy = aniso;
+      }
+      return { map, normalMap, roughnessMap };
+    };
     const worker = async () => {
       while (idx < names.length) {
         const name = names[idx++];
         const id = MATERIAL_SETS[name];
         try {
-          const [map, normalMap, roughnessMap] = await Promise.all([
-            loader.loadAsync(`${BASE}${id}/color.jpg`),
-            loader.loadAsync(`${BASE}${id}/normal.jpg`),
-            loader.loadAsync(`${BASE}${id}/roughness.jpg`)
+          const [hi, low] = await Promise.all([
+            loadMaps(`${BASE}${id}/`, 8),
+            // The 512 px set is optional; a missing one simply falls back to the 1024 set.
+            loadMaps(`${BASE}low/${id}/`, 4).catch(() => null)
           ]);
-          map.colorSpace = THREE.SRGBColorSpace;
-          for (const t of [map, normalMap, roughnessMap]) {
-            t.wrapS = t.wrapT = THREE.RepeatWrapping;
-            // High anisotropy keeps floor and wall texture detail crisp at the camera angles.
-            t.anisotropy = 8;
-          }
-          this.sets.set(name, { map, normalMap, roughnessMap, id });
+          this.sets.set(name, { ...hi, low, id });
         } catch (err) {
           this.failed++;
           console.warn('[materials] could not load', name, err?.message || err);
@@ -105,17 +123,21 @@ class MaterialLibraryClass {
       roughness = 0.92, metalness = 0.02, normalScale = 1, side = THREE.FrontSide,
       emissive = '#000000', emissiveIntensity = 0
     } = opts;
+    const useLow = this.lowRes && set.low;
+    const maps = useLow ? set.low : set;
+    const aniso = useLow ? 4 : 8;
     const tx = (t) => {
       const c = t.clone();
       c.needsUpdate = true;
       c.wrapS = c.wrapT = THREE.RepeatWrapping;
       c.repeat.set(repeatX, repeatY);
+      c.anisotropy = aniso;
       return c;
     };
     const mat = new THREE.MeshStandardMaterial({
-      map: tx(set.map),
-      normalMap: tx(set.normalMap),
-      roughnessMap: tx(set.roughnessMap),
+      map: tx(maps.map),
+      normalMap: tx(maps.normalMap),
+      roughnessMap: tx(maps.roughnessMap),
       color: new THREE.Color(color),
       roughness,
       metalness,

@@ -35,8 +35,18 @@ export class Tutorial {
     this.steps = kind === 'monster' ? MONSTER_STEPS : SURVIVOR_STEPS;
     this.active = true;
     this.done.clear();
-    this.game.ui.showTutorial(this.view(), TITLES[kind]);
+    this.game.ui.showTutorial(this.view(), this.title());
     this.game.audio.play('click');
+  }
+
+  /** Title text for the guide panel (UI adds the step count). */
+  title() {
+    return TITLES[this.kind];
+  }
+
+  /** Id of the next unfinished guide step, or null. */
+  nextStep() {
+    return this.steps.find((s) => !this.done.has(s.id))?.id || null;
   }
 
   view() {
@@ -75,14 +85,18 @@ export class Tutorial {
     if (!this.steps.some((s) => s.id === id)) return;
     if (this.done.has(id)) return;
     this.done.add(id);
-    this.game.ui.showTutorial(this.view(), TITLES[this.kind]);
+    this.game.ui.showTutorial(this.view(), this.title());
     const allDone = this.steps.every((s) => this.done.has(s.id));
-    if ((this.kind === 'survivor' && id === 'survive') || allDone) this.finish();
+    if ((this.kind === 'survivor' && id === 'survive') || allDone) { this.finish(); return; }
+    // Checkpoint: say the step is done and what comes next.
+    const next = this.hint();
+    if (next) this.game.ui.toast?.(`Guide ${this.done.size}/${this.steps.length} done. ${next}`, 'good');
   }
 
   finish() {
     if (!this.active) return;
     this.active = false;
+    this.game.ui.hideGoalMarker?.();
     const save = this.game.save;
     if (this.kind === 'monster') save.data.monsterGuideDone = true;
     else save.data.tutorialDone = true;
@@ -99,5 +113,6 @@ export class Tutorial {
   stop() {
     this.active = false;
     this.game.ui?.hideTutorial();
+    this.game.ui?.hideGoalMarker?.();
   }
 }

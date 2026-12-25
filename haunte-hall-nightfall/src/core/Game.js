@@ -11,6 +11,8 @@ import { PostFX } from '../systems/PostFX.js';
 import { MenuScene } from '../systems/MenuScene.js';
 import { createEnvTexture } from '../systems/Environment.js';
 import { ContactShadows } from '../systems/ContactShadows.js';
+import { MaterialLibrary } from './MaterialLibrary.js';
+import { resetRoomMaterials } from '../world/RoomStyles.js';
 import { Input } from '../core/Input.js';
 import { UI } from '../ui/UI.js';
 import { World } from '../world/MapBuilder.js';
@@ -193,6 +195,8 @@ export class Game {
     this.cam = { yaw: Math.PI * 0.26, pitch: 1.02, dist: 30, target: new THREE.Vector3(0, 0, 0), shake: 0 };
     this.effects = new Effects(this.scene, QUALITY[this.save.settings.quality] || QUALITY.medium);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    // Weak phones (Low quality) use the lighter 512 px texture set from the start.
+    MaterialLibrary.setQuality(this.quality);
     this.menuScene = new MenuScene();
 
     this.sun = new THREE.DirectionalLight('#fff1de', 1.35);
@@ -292,6 +296,8 @@ export class Game {
     this.renderer.toneMappingExposure = exposure;
     this.sun.intensity = 1.35;
     this.postfx?.setQuality(q, this.save.settings);
+    // Texture tier: Low draws 512 px maps, Medium and up draw 1024 px maps.
+    if (MaterialLibrary.setQuality(q)) resetRoomMaterials();
     if (this.effects) this.effects.quality = q;
     this.menuScene?.setReducedMotion(Boolean(this.save.settings.reduceMotion));
     this.menuScene?.setQuality(q);
@@ -323,6 +329,7 @@ export class Game {
     document.body.classList.toggle('left-handed', Boolean(this.save.settings.leftHanded));
     document.body.classList.toggle('big-hud', Boolean(this.save.settings.bigHud));
     document.body.classList.toggle('reduce-motion', Boolean(this.save.settings.reduceMotion));
+    document.body.classList.toggle('high-contrast', Boolean(this.save.settings.highContrast));
     document.body.classList.toggle('hide-minimap', this.save.settings.showMinimap === false);
     applyControlLayout(this.save.settings.controlLayout);
     this.applyOrientation();
@@ -4577,6 +4584,7 @@ export class Game {
       this.world?.update(dt, this.cam.target);
     }
     this.updateCamera(dt);
+    this._updateGoalMarker();
     this._updateContactShadows();
     this._updatePostFX(dtRaw);
     this.postfx.render(dt);
@@ -4691,6 +4699,7 @@ export class Game {
     this.world.update(dt, actor || this.cam.target);
     if (this.world.consumeLightning?.()) {
       this.audio.play('thunder', { volume: 0.6 });
+      this.caption('Thunder rolls');
       if (this.phase === 'night') this.shake(0.14);
     }
     if (this.chapter6) this.chapter6.update(dt);
@@ -6105,6 +6114,87 @@ export class Game {
       this.ui.warning(false);
     }
     this.audio.duckMusic(Boolean(this.mode === 'solo' && !this.gladiator && this.phase === 'night' && room && this.monsters.some((m) => m.alive && dist(m.x, m.z, room.door.x, room.door.z) < 8)));
+  }
+
+  /** On-screen guide marker: points at the next first-night goal, or sits on the screen edge. */
+  _updateGoalMarker() {
+    const ui = this.ui;
+    if (!ui?.updateGoalMarker) return;
+    const tut = this.tutorial;
+    if (!tut?.active || this.paused || this.menuScene?.active || this.state !== 'playing') { ui.hideGoalMarker?.(); return; }
+    const step = tut.nextStep?.();
+    if (!step) { ui.hideGoalMarker?.(); return; }
+    const actor = this.actor?.();
+    const rooms = this.world?.rooms || [];
+    const nearestDoor = (list, x, z) => {
+      let best = null, bd = Infinity;
+      for (const r of list) {
+        if (!r.door) continue;
+        const dx = r.door.x - x, dz = r.door.z - z, d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = r; }
+      }
+      return best;
+    };
+    let tx = null, tz = null, label = '';
+    if (tut.kind === 'survivor') {
+      const room = this.playerRoom;
+      if (step === 'claim') {
+        label = 'CLAIM A ROOM';
+        const open = rooms.filter((r) => r.door && r.owner !== 'player');
+        const r = actor ? nearestDoor(open, actor.x, actor.z) : nearestDoor(open, 0, 0);
+        if (r) { tx = r.door.approachX ?? r.door.x; tz = r.door.approachZ ?? r.door.z; }
+      } else if (room) {
+        if (step === 'sleep') {
+          label = 'SLEEP AT THE BED';
+          const bed = (room.structures || []).find((s) => s.kind === 'bed' && s.built && !s.dead);
+          if (bed?.group) { tx = bed.group.position.x; tz = bed.group.position.z; }
+          else { tx = room.center.x; tz = room.center.z; }
+        } else {
+          label = step === 'build' ? 'BUILD IN YOUR ROOM' : step === 'defend' ? 'BUILD A DEFENCE' : 'HOLD YOUR DOOR';
+          tx = room.center.x; tz = room.center.z;
+        }
+      }
+    } else {
+      const open = rooms.filter((r) => r.door && !r.door.diamond);
+      if (step === 'evolve') {
+        label = 'BREAK DOORS FOR BLOOD · EVOLVE';
+      } else if (step === 'kill') {
+        label = 'ATTACK A SURVIVOR';
+        const prey = actor ? this.allSurvivors?.().filter((s) => s && s.alive && s !== actor) : [];
+        if (prey && prey.length && actor) {
+          const p = prey.reduce((a, b) => (dist(actor.x, actor.z, a.x, a.z) <= dist(actor.x, actor.z, b.x, b.z) ? a : b));
+          tx = p.x; tz = p.z;
+        }
+      } else {
+        label = step === 'ability' ? 'USE AN ABILITY' : 'BREAK A ROOM DOOR';
+      }
+      if (tx == null && actor) {
+        const r = nearestDoor(open, actor.x, actor.z);
+        if (r) { tx = r.door.approachX ?? r.door.x; tz = r.door.approachZ ?? r.door.z; }
+      }
+    }
+    if (tx == null || tz == null) { ui.hideGoalMarker?.(); return; }
+    const w = window.innerWidth, h = window.innerHeight;
+    const v = new THREE.Vector3(tx, 1.15, tz).project(this.camera);
+    const behind = v.z > 1;
+    let sx = (v.x * 0.5 + 0.5) * w;
+    let sy = (-v.y * 0.5 + 0.5) * h;
+    const onScreen = !behind && sx > 64 && sx < w - 64 && sy > 100 && sy < h - 96;
+    if (onScreen) {
+      ui.updateGoalMarker({ x: sx, y: sy, label, angle: 90, offscreen: false });
+      return;
+    }
+    // Off screen: pin the arrow to a ring near the edge, pointing toward the goal.
+    let nx = behind ? -v.x : v.x;
+    let ny = behind ? -v.y : v.y;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || (Math.abs(nx) < 1e-4 && Math.abs(ny) < 1e-4)) { nx = 0; ny = -1; }
+    const len = Math.hypot(nx, ny) || 1;
+    const ux = nx / len, uy = ny / len;
+    const scale = Math.min(0.84 / Math.max(Math.abs(ux), 1e-4), 0.72 / Math.max(Math.abs(uy), 1e-4));
+    sx = w / 2 + ux * scale * (w / 2);
+    sy = h / 2 - uy * scale * (h / 2);
+    const angle = Math.atan2(-uy, ux) * 180 / Math.PI;
+    ui.updateGoalMarker({ x: sx, y: sy, label, angle, offscreen: true });
   }
 
   updateCamera(dt) {
